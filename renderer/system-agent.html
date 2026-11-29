@@ -166,7 +166,7 @@
               <textarea
                 id="composerInput"
                 rows="3"
-                placeholder="Напишите задачу… Enter — отправить · Shift+Enter — новая строка"
+                placeholder="Напишите задачу… /skills — навыки проекта"
                 autofocus
               ></textarea>
               <div class="composer-attachments" id="composerAttachments" hidden></div>
@@ -415,10 +415,16 @@
         <form id="externalProviderForm" autocomplete="off">
           <h3>Свой API</h3>
           <p class="section-hint">OpenAI-совместимый провайдер. Запросы, включая приложенный контекст, идут на указанный сервер и оплачиваются у провайдера.</p>
+          <label>Подключение <select id="providerSelect"></select></label>
+          <label>Название <input id="providerName" type="text" maxlength="80" placeholder="Например, DeepSeek для кода"></label>
           <label>URL API <input id="providerUrl" type="url" placeholder="https://api.deepseek.com" required></label>
           <label>Модель <input id="providerModel" type="text" placeholder="Идентификатор у провайдера" required></label>
           <label>API-ключ <input id="providerKey" type="password" autocomplete="new-password"></label>
-          <button type="submit" class="btn-secondary" id="providerSave">Проверить и сохранить</button>
+          <div>
+            <button type="submit" class="btn-secondary" id="providerSave">Проверить и сохранить</button>
+            <button type="button" class="btn-ghost" id="providerUse">Использовать</button>
+            <button type="button" class="btn-ghost" id="providerRemove">Удалить</button>
+          </div>
           <p id="providerStatus" class="muted" role="status"></p>
         </form>
       </section>

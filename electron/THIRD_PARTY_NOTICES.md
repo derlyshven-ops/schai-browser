@@ -18,3 +18,11 @@ is in `licenses/openai-codex-NOTICE.txt`.
 | `agent/exec-sessions.js` | `codex-rs/core/src/unified_exec`, `core/src/tools/handlers/shell_spec.rs` | `exec_command` / `write_stdin` design: yield windows, session ids, output since last read, head+tail truncation | JavaScript implementation; PTY via a small Python helper instead of a native module |
 
 All modifications are by Schai. See the repository LICENSE for Schai Browser and the bundled upstream notices for third-party terms.
+
+## DeepSeek Harness
+
+Copyright 2026 DeepSeek. MIT License. The YAML frontmatter reader in
+`agent/project-skills.js` adapts `parseFrontmatter` and `findClosingFrontmatter`
+from [skill-filesystem](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/skill/skill-filesystem/src/index.ts).
+The original MIT text is in `licenses/deepseek-harness-LICENSE.txt`. Schai
+adds project-local path checks, byte limits and explicit user invocation.

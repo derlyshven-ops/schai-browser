@@ -16,3 +16,4 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: node --test scripts/test-harness-compatibility.js

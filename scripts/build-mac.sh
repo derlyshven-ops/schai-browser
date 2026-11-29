@@ -7,7 +7,7 @@
 #   bash scripts/build-mac.sh --x64        # только Intel
 #   bash scripts/build-mac.sh --arm64      # только Apple Silicon
 #
-# Сборка идёт в .mac-build, отдельно от рабочего профиля браузера.
+# Сборка идёт в локальном кэше macOS, отдельно от синхронизируемых папок.
 
 set -euo pipefail
 
@@ -66,7 +66,8 @@ info "Node.js $(node -v), npm $(npm -v)"
 # ---------------------------------------------------------------- paths ----
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-WORK_DIR="$PROJECT_DIR/.mac-build"
+WORKTREE_ID="$(printf '%s' "$PROJECT_DIR" | shasum -a 256 | cut -c1-16)"
+WORK_DIR="$HOME/Library/Caches/SchaiBrowserBuild/$WORKTREE_ID"
 OUT_DIR="$PROJECT_DIR/dist-mac"
 
 VERSION="$(node -p "require('$PROJECT_DIR/package.json').version")"
@@ -139,9 +140,11 @@ step "Подписываю приложение (ad-hoc)"
 info "Без платного Apple Developer ID. На Apple Silicon подпись обязательна,"
 info "иначе macOS откажется запускать приложение."
 
-xattr -cr "$APP_PATH" 2>/dev/null || true
+xattr -cr "$APP_PATH"
+xattr -r -d com.apple.FinderInfo "$APP_PATH" 2>/dev/null || true
 codesign --force --deep --sign - --timestamp=none "$APP_PATH"
-codesign --verify --deep --strict "$APP_PATH" && info "Подпись валидна."
+codesign --verify --deep --strict "$APP_PATH"
+info "Подпись валидна."
 
 # ----------------------------------------------------------------- dmg ----
 step "Собираю .dmg"

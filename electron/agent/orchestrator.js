@@ -18,6 +18,7 @@ const { chatClassic, chatPremium } = require('./schai-api');
 const { isTransientNetwork, isAbortError, abortError } = require('./http-fetch');
 const { ensureFreshTokens, syncSessionFromBrowser, getUsageSnapshot, cursorEngineAvailable } = require('./schai-session');
 const { MODEL_ID, externalModel, loadExternalProvider, chatExternal } = require('./external-provider');
+const { resolveProjectSkill } = require('./project-skills');
 const delegat = require('./delegat');
 const { prepareSiteChatTurn } = require('./site-capabilities');
 const { googleStatus } = require('./integrations-api');
@@ -2827,7 +2828,9 @@ async function runApiAgent(ctx) {
       modelInfo,
       config,
       systemPrompt,
-      userText: ctx.text,
+      userText: ctx.projectSkill
+        ? [ctx.text, '', `[Навык проекта «${ctx.projectSkill.name}», выбранный пользователем для этой задачи]`, ctx.projectSkill.body].join('\n')
+        : ctx.text,
       history: ctx.history,
       environment,
       imageBase64: attachedVision.imageBase64,
@@ -2926,6 +2929,26 @@ async function handleUserMessage(ctx) {
   const config = loadConfig(ctx.userDataPath);
   ctx.toolProfile = normalizeToolProfile(ctx.toolProfile);
   ctx.workspace = ctx.workspace || config.workspace;
+
+  try {
+    const skill = await resolveProjectSkill(ctx);
+    if (skill?.response) {
+      emitAgentStop(ctx, skill.response);
+      return;
+    }
+    if (skill) {
+      if (isDelegatModel(config.model) || isImageModel(config.model) || isVideoModel(config.model)) {
+        emitAgentStop(ctx, 'Для навыков проекта выберите текстовую модель Schai GPT или свой текстовый API.');
+        return;
+      }
+      ctx = { ...ctx, text: skill.task, projectSkill: skill };
+      ctx.onEvent({ type: 'status', content: `Использую навык проекта «${skill.name}».` });
+    }
+  } catch (err) {
+    if (isAbortError(err) || aborted(ctx)) ctx.onEvent({ type: 'thinking_end' });
+    else emitAgentStop(ctx, String(err.message || err));
+    return;
+  }
 
   // Billing goes through Schai cabinet — never answer / scaffold without auth or tokens.
   try {

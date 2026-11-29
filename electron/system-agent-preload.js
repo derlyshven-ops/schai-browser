@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
     return () => ipcRenderer.removeListener('schai:chrome-theme', listener);
   },
   saveExternalProvider: (form) => ipcRenderer.invoke('schai:system-external-provider-save', form),
+  changeExternalProvider: (payload) => ipcRenderer.invoke('schai:system-external-provider-change', payload),
   setModel: (model) => ipcRenderer.invoke('schai:system-set-model', model),
   setApproval: (mode) => ipcRenderer.invoke('schai:system-set-approval', mode),
   setApiKey: (apiKey) => ipcRenderer.invoke('schai:system-set-api-key', apiKey),

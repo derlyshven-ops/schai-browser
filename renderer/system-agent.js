@@ -1514,15 +1514,48 @@ function setDrawerOpen(open) {
   els.backdrop.hidden = !open;
 }
 
+let externalProviders = [];
+const providerSelect = document.getElementById('providerSelect');
+
 function paintExternalProvider(provider) {
+  document.getElementById('providerName').value = provider?.name || '';
   document.getElementById('providerUrl').value = provider?.url || '';
   document.getElementById('providerModel').value = provider?.model || '';
   const key = document.getElementById('providerKey');
   key.value = '';
   key.placeholder = provider?.hasKey ? 'Ключ сохранён' : 'Ключ провайдера';
+  document.getElementById('providerUse').hidden = !provider;
+  document.getElementById('providerRemove').hidden = !provider;
 }
 
-document.getElementById('externalProviderForm')?.addEventListener('submit', async (event) => {
+function showExternalProviders(config) {
+  externalProviders = config.externalProviders || [];
+  providerSelect.replaceChildren(
+    ...externalProviders.map((provider) => new Option(provider.name, provider.id)),
+    new Option('Новое подключение', 'new')
+  );
+  providerSelect.value = config.externalProvider?.id || 'new';
+  paintExternalProvider(config.externalProvider);
+}
+
+providerSelect.addEventListener('change', () => {
+  paintExternalProvider(externalProviders.find((provider) => provider.id === providerSelect.value));
+  document.getElementById('providerStatus').textContent = '';
+});
+
+function reportProviderError(error) {
+  document.getElementById('providerStatus').textContent = String(error.message || error).replace(/^.*?Error: /, '');
+}
+
+async function refreshProviderControls() {
+  const config = await window.schaiSystem.getConfig();
+  showExternalProviders(config);
+  fillModelSelect(els.setupModelSelect, config.models || [], config.model);
+  fillModelSelect(els.model, config.models || [], config.model);
+  syncModelHints(config.models || [], config.model);
+}
+
+document.getElementById('externalProviderForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = document.getElementById('providerSave');
   const status = document.getElementById('providerStatus');
@@ -1530,24 +1563,45 @@ document.getElementById('externalProviderForm')?.addEventListener('submit', asyn
   status.textContent = 'Проверяю ответ модели…';
   try {
     await window.schaiSystem.saveExternalProvider({
+      id: providerSelect.value,
+      name: document.getElementById('providerName').value,
       url: document.getElementById('providerUrl').value,
       model: document.getElementById('providerModel').value,
       apiKey: document.getElementById('providerKey').value,
     });
-    await refreshSetup();
-    const cfg = await window.schaiSystem.getConfig();
-    fillModelSelect(els.model, cfg.models || [], cfg.model);
-    status.textContent = 'Подключение работает. Выберите «Свой API» в списке моделей.';
-  } catch (err) {
-    status.textContent = String(err.message || err).replace(/^.*?Error: /, '');
+    await refreshProviderControls();
+    status.textContent = 'Подключение работает и выбрано для модели «Свой API».';
+  } catch (error) {
+    reportProviderError(error);
   } finally {
     button.disabled = false;
   }
 });
 
+document.getElementById('providerUse').addEventListener('click', async () => {
+  try {
+    await window.schaiSystem.changeExternalProvider({ action: 'select', id: providerSelect.value });
+    await window.schaiSystem.setModel('external-api');
+    await refreshProviderControls();
+    document.getElementById('providerStatus').textContent = 'Активно для новых сообщений.';
+  } catch (error) {
+    reportProviderError(error);
+  }
+});
+
+document.getElementById('providerRemove').addEventListener('click', async () => {
+  try {
+    await window.schaiSystem.changeExternalProvider({ action: 'remove', id: providerSelect.value });
+    await refreshProviderControls();
+    document.getElementById('providerStatus').textContent = 'Подключение удалено.';
+  } catch (error) {
+    reportProviderError(error);
+  }
+});
+
 async function refreshSetup() {
   const config = await window.schaiSystem.getConfig();
-  paintExternalProvider(config.externalProvider);
+  showExternalProviders(config);
   const memory = config.memory || (await window.schaiSystem.getMemory());
   els.setupWorkspace.textContent = config.workspace || '—';
   els.workspaceLabel.textContent = `Workspace: ${config.workspace || '—'}`;

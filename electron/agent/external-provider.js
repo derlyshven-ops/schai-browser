@@ -13,10 +13,49 @@ function providerPath(userDataPath) {
   return path.join(userDataPath, 'external-provider.bin');
 }
 
+const MAX_PROVIDERS = 20;
+
+function readStore(userDataPath) {
+  let blob;
+  try {
+    blob = fs.readFileSync(providerPath(userDataPath));
+  } catch (err) {
+    if (err.code === 'ENOENT') return { version: 1, activeId: null, providers: [] };
+    throw err;
+  }
+  const data = JSON.parse(secretStore.decryptString(userDataPath, blob));
+  if (data.version === 1 && Array.isArray(data.providers)) return data;
+  if (typeof data.url === 'string' && typeof data.model === 'string') {
+    return { version: 1, activeId: 'legacy', providers: [{ ...data, id: 'legacy', name: data.model }] };
+  }
+  throw new Error('Не удалось прочитать сохранённые подключения.');
+}
+
+function writeStore(userDataPath, store) {
+  const file = providerPath(userDataPath);
+  const temp = `${file}.${randomUUID()}`;
+  try {
+    fs.writeFileSync(temp, secretStore.encryptString(userDataPath, JSON.stringify(store)), { mode: 0o600 });
+    fs.renameSync(temp, file);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+function getExternalProviderSettings(userDataPath) {
+  try {
+    const { activeId, providers } = readStore(userDataPath);
+    const active = providers.find((provider) => provider.id === activeId) || null;
+    return { active: publicProvider(active), providers: providers.map(publicProvider) };
+  } catch (_) {
+    return { active: null, providers: [] };
+  }
+}
+
 function loadExternalProvider(userDataPath) {
   try {
-    const blob = fs.readFileSync(providerPath(userDataPath));
-    return JSON.parse(secretStore.decryptString(userDataPath, blob));
+    const { activeId, providers } = readStore(userDataPath);
+    return providers.find((provider) => provider.id === activeId) || null;
   } catch (_) {
     return null;
   }
@@ -73,25 +112,56 @@ async function chatExternal(provider, { messages, stream = true, onDelta, signal
 }
 
 async function testAndSaveExternalProvider(userDataPath, form) {
-  const provider = normalizeProvider(form, loadExternalProvider(userDataPath));
-  const reply = await chatExternal(provider, {
+  const before = readStore(userDataPath);
+  const editingId = form.id === 'new' ? null : form.id || before.activeId;
+  const previous = before.providers.find((provider) => provider.id === editingId);
+  if (editingId && !previous) throw new Error('Это подключение уже удалено.');
+  const connection = normalizeProvider(form, previous);
+  const name = String(form.name || '').trim().slice(0, 80) || connection.model;
+  const reply = await chatExternal(connection, {
     messages: [{ role: 'user', content: 'Reply with OK.' }],
     signal: AbortSignal.timeout(20_000),
   });
   if (!reply?.content?.trim()) throw new Error('Модель вернула пустой ответ');
-  const file = providerPath(userDataPath);
-  const temp = `${file}.${randomUUID()}`;
-  try {
-    fs.writeFileSync(temp, secretStore.encryptString(userDataPath, JSON.stringify(provider)), { mode: 0o600 });
-    fs.renameSync(temp, file);
-  } finally {
-    fs.rmSync(temp, { force: true });
+
+  const current = readStore(userDataPath);
+  const index = current.providers.findIndex((provider) => provider.id === editingId);
+  if (previous && (index === -1 || JSON.stringify(current.providers[index]) !== JSON.stringify(previous))) {
+    throw new Error('Подключение изменилось во время проверки. Откройте настройки заново.');
   }
+  if (index === -1 && current.providers.length >= MAX_PROVIDERS) throw new Error('Можно сохранить до 20 подключений.');
+  const provider = { ...connection, id: previous?.id || randomUUID(), name };
+  if (index >= 0) current.providers[index] = provider;
+  else current.providers.push(provider);
+  current.activeId = provider.id;
+  writeStore(userDataPath, current);
   return publicProvider(provider);
 }
 
-function publicProvider(provider) {
-  return provider ? { url: provider.url, model: provider.model, hasKey: Boolean(provider.apiKey) } : null;
+function changeExternalProvider(userDataPath, { id, action }) {
+  const store = readStore(userDataPath);
+  if (!store.providers.some((provider) => provider.id === id)) throw new Error('Подключение не найдено.');
+  if (action === 'select') store.activeId = id;
+  else if (action === 'remove') {
+    store.providers = store.providers.filter((provider) => provider.id !== id);
+    if (store.activeId === id) store.activeId = store.providers[0]?.id || null;
+  } else throw new Error('Неизвестное действие с подключением.');
+  writeStore(userDataPath, store);
+  return getExternalProviderSettings(userDataPath);
 }
 
-module.exports = { MODEL_ID, externalModel, loadExternalProvider, publicProvider, testAndSaveExternalProvider, chatExternal };
+function publicProvider(provider) {
+  if (!provider) return null;
+  const { id, name, url, model, apiKey } = provider;
+  return { id, name, url, model, hasKey: Boolean(apiKey) };
+}
+
+module.exports = {
+  MODEL_ID,
+  externalModel,
+  loadExternalProvider,
+  getExternalProviderSettings,
+  testAndSaveExternalProvider,
+  changeExternalProvider,
+  chatExternal,
+};

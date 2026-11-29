@@ -9841,6 +9841,7 @@ function registerIpc() {
     'schai:usage',
     'schai:system-set-model',
     'schai:system-external-provider-save',
+    'schai:system-external-provider-change',
     'schai:system-set-approval',
     'schai:system-set-api-key',
     'schai:system-clear-api-key',
@@ -9956,7 +9957,7 @@ function registerIpc() {
           ((!panelFrame || /^about:blank/i.test(panelFrame)) && isAgentPanelOrigin(senderUrl(event))));
       const allowed =
         fromAgentPanel ||
-        (channel === 'schai:set-agent-page-control' && fromShell) ||
+        ((channel === 'schai:set-agent-page-control' || channel === 'schai:usage') && fromShell) ||
         (pageChannels.has(channel) && fromWebPage) ||
         (ntpChannels.has(channel) && fromNtp) ||
         (systemAgentChannels.has(channel) && fromSystemAgent) ||
@@ -10373,9 +10374,17 @@ function registerIpc() {
     return abortAllAgentWork();
   });
   const externalProvider = require('./agent/external-provider');
-  ipcMain.handle('schai:system-external-provider-save', async (_event, form = {}) => {
-    const result = await externalProvider.testAndSaveExternalProvider(userData(), form);
-    return result;
+  ipcMain.handle('schai:system-external-provider-save', (_event, form = {}) =>
+    externalProvider.testAndSaveExternalProvider(userData(), form)
+  );
+  ipcMain.handle('schai:system-external-provider-change', (_event, payload = {}) => {
+    const dataPath = userData();
+    const settings = externalProvider.changeExternalProvider(dataPath, payload);
+    if (!settings.active && loadConfig(dataPath).model === externalProvider.MODEL_ID) {
+      saveConfig(dataPath, { model: 'schai-gpt' });
+      emitState();
+    }
+    return settings;
   });
   ipcMain.handle('schai:system-config', async () => {
     const cfg = loadConfig(userData());
@@ -10387,13 +10396,14 @@ function registerIpc() {
     // «Делегат» — только если на аккаунте schai.ru подключён бот-делегат корпоративного портала.
     const hasDelegat = await delegatAvailable(userData()).catch(() => false);
     const models = CHAT_MODELS.filter((m) => (!m.cursorOnly || hasCursor) && (!m.delegatOnly || hasDelegat));
-    const external = externalProvider.loadExternalProvider(userData());
-    if (external) models.push(externalProvider.externalModel);
-    const hidden = (cfg.model === externalProvider.MODEL_ID && !external) || (cfg.model === 'schai-cursor' && !hasCursor) || (cfg.model === 'delegat' && !hasDelegat);
+    const external = externalProvider.getExternalProviderSettings(userData());
+    if (external.active) models.push(externalProvider.externalModel);
+    const hidden = (cfg.model === externalProvider.MODEL_ID && !external.active) || (cfg.model === 'schai-cursor' && !hasCursor) || (cfg.model === 'delegat' && !hasDelegat);
     return {
       model: hidden ? 'schai-gpt' : cfg.model || 'schai-gpt',
       delegat: hasDelegat,
-      externalProvider: externalProvider.publicProvider(external),
+      externalProvider: external.active,
+      externalProviders: external.providers,
       models,
       workspace: cfg.workspace || '',
       profileName: cfg.profileName || mem.displayName || '',
