@@ -5,6 +5,6 @@ This product includes adaptations of OpenAI Codex, Copyright 2025 OpenAI,
 licensed under Apache License 2.0. Attribution and upstream notices are in
 electron/THIRD_PARTY_NOTICES.md and electron/licenses/.
 
-This product includes a YAML frontmatter reader adapted from DeepSeek Harness,
+This product includes code adapted from DeepSeek Harness,
 Copyright 2026 DeepSeek, licensed under MIT. See electron/THIRD_PARTY_NOTICES.md
 and electron/licenses/deepseek-harness-LICENSE.txt.

@@ -20,6 +20,7 @@ const { ensureFreshTokens, syncSessionFromBrowser, getUsageSnapshot, cursorEngin
 const { MODEL_ID, externalModel, loadExternalProvider, chatExternal } = require('./external-provider');
 const { resolveProjectSkill } = require('./project-skills');
 const { parsePlanCommand, planningTools, scopePlanningCall } = require('./plan-mode');
+const { SUBAGENT_TOOL, reviewDefinition, normalizeReview, canDelegate } = require('./subagent-review');
 const delegat = require('./delegat');
 const { prepareSiteChatTurn } = require('./site-capabilities');
 const { googleStatus } = require('./integrations-api');
@@ -137,15 +138,13 @@ function profileToolDefs(profile) {
   return toolDefs().filter((tool) => isToolAllowed(profile, tool.name));
 }
 
+function openAiToolDefinition(tool) {
+  const { name, description, parameters = { type: 'object', properties: {} } } = tool;
+  return { type: 'function', function: { name, description, parameters } };
+}
+
 function toolsAsOpenAI(profile = 'system') {
-  return profileToolDefs(profile).map((t) => ({
-    type: 'function',
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters || { type: 'object', properties: {} },
-    },
-  }));
+  return profileToolDefs(profile).map(openAiToolDefinition);
 }
 
 /** Strip large content payloads before sending tool args to the UI. */
@@ -1480,6 +1479,21 @@ async function runGenerationShortcut(ctx, kind) {
   });
 }
 
+async function runReviewStep(step, ctx, onEvent) {
+  try {
+    if (!canDelegate(ctx) || !ctx.runReview) throw new Error('Субагент проверки доступен в основном чате локального проекта Schai GPT.');
+    const args = normalizeReview(step.args);
+    onEvent({ type: 'tool_start', tool: SUBAGENT_TOOL, label: `Субагент · ${args.description}` });
+    const result = await ctx.runReview(args);
+    onEvent({ type: 'tool_result', tool: SUBAGENT_TOOL, ok: true, summary: result.findings.slice(0, 1200) });
+    return { result, tool: SUBAGENT_TOOL, args };
+  } catch (error) {
+    const summary = error.name === 'TimeoutError' ? 'Время проверки субагента истекло.' : String(error.message || error).slice(0, 320);
+    onEvent({ type: 'tool_result', tool: SUBAGENT_TOOL, ok: false, summary });
+    return { error: summary };
+  }
+}
+
 async function runToolStep({ step, ctx, onEvent }) {
   throwIfAborted(ctx);
   const normalized = normalizeAgentToolCall(
@@ -1495,6 +1509,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     return { error: summary };
   }
   assertToolAllowed(ctx.toolProfile, step.tool);
+  if (step.tool === SUBAGENT_TOOL) return runReviewStep(step, ctx, onEvent);
   if (ctx.planOnly) {
     try {
       step = await scopePlanningCall(step, ctx.workspace);
@@ -2798,7 +2813,8 @@ async function runApiAgent(ctx) {
   }
 
   const extraBlocks = [
-    ctx.planOnly ? 'Режим планирования для этого задания. Изучи проект через доступные инструменты чтения. Верни план с файлами, шагами и проверками. Заверши ответ предложением приступить после отдельной команды пользователя.' : '',
+    ctx.reviewOnly ? 'Ты независимый субагент по проверке локального проекта. Читай файлы в пределах проекта и верни конкретные замечания с путями. Если существенных проблем нет, скажи, что удалось проверить.' : '',
+    ctx.planOnly && !ctx.reviewOnly ? 'Режим планирования для этого задания. Изучи проект через доступные инструменты чтения. Верни план с файлами, шагами и проверками. Заверши ответ предложением приступить после отдельной команды пользователя.' : '',
     ctx.toolProfile === 'system' ? projectPromptBlock(ctx.project) : '',
     agentsMd,
     ctx.toolProfile === 'system' && !ctx.planOnly ? memoryPromptBlock(ctx.userDataPath) : '',
@@ -2824,9 +2840,35 @@ async function runApiAgent(ctx) {
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
   const definitions = ctx.planOnly ? planningTools(profileToolDefs(ctx.toolProfile)) : profileToolDefs(ctx.toolProfile);
-  const nativeTools = external?.toolProtocol === 'native'
-    ? toolsAsOpenAI(ctx.toolProfile).filter((tool) => definitions.some((def) => def.name === tool.function.name))
-    : undefined;
+  if (canDelegate(ctx)) {
+    definitions.push(reviewDefinition);
+    let remaining = 2;
+    const runReview = async ({ description, prompt }) => {
+      if (remaining-- <= 0) throw new Error('Лимит субагентов для этого задания исчерпан.');
+      const deadline = AbortSignal.timeout(90_000);
+      const signal = ctx.signal ? AbortSignal.any([ctx.signal, deadline]) : deadline;
+      let findings = '';
+      await runApiAgent({
+        ...ctx,
+        planOnly: true,
+        reviewOnly: true,
+        runReview: undefined,
+        text: prompt,
+        history: [],
+        attachments: [],
+        projectSkill: null,
+        signal,
+        onEvent(event) {
+          if (event.type === 'assistant') findings = event.content;
+        },
+      });
+      signal.throwIfAborted();
+      if (!findings.trim()) throw new Error('Субагент не вернул отчёт.');
+      return { description, findings: findings.slice(0, 12000) };
+    };
+    ctx = { ...ctx, runReview };
+  }
+  const nativeTools = external?.toolProtocol === 'native' ? definitions.map(openAiToolDefinition) : undefined;
   const systemPrompt = buildSystemPrompt({
     native: !!nativeTools,
     profile: ctx.toolProfile,
@@ -2844,6 +2886,7 @@ async function runApiAgent(ctx) {
       config,
       systemPrompt,
       nativeTools,
+      maxRounds: ctx.reviewOnly ? 8 : undefined,
       replayReasoning: !!nativeTools && (new URL(external.url).hostname === 'api.deepseek.com' || /deepseek/i.test(external.model)),
       userText: ctx.projectSkill
         ? [ctx.text, '', `[Навык проекта «${ctx.projectSkill.name}», выбранный пользователем для этой задачи]`, ctx.projectSkill.body].join('\n')
@@ -2949,14 +2992,15 @@ async function handleUserMessage(ctx) {
   ctx.workspace = ctx.workspace || config.workspace;
 
   try {
-    const plan = parsePlanCommand(ctx);
+    const review = String(ctx.text || '').match(/^\/review(?:\s+([\s\S]*))?$/);
+    const plan = parsePlanCommand(review ? { ...ctx, text: '/plan ' + (review[1] || '') } : ctx);
     if (plan) {
       if (isDelegatModel(config.model) || isImageModel(config.model) || isVideoModel(config.model)) {
         emitAgentStop(ctx, 'Для планирования выберите текстовую модель Schai GPT или свой текстовый API.');
         return;
       }
-      ctx = { ...ctx, text: plan, planOnly: true };
-      ctx.onEvent({ type: 'status', content: 'Планирование · только чтение проекта' });
+      ctx = { ...ctx, text: plan, planOnly: true, reviewOnly: !!review };
+      ctx.onEvent({ type: 'status', content: review ? 'Проверка · только чтение проекта' : 'Планирование · только чтение проекта' });
     }
     const skill = await resolveProjectSkill(ctx);
     if (skill?.response) {

@@ -26,3 +26,7 @@ Copyright 2026 DeepSeek. MIT License. The YAML frontmatter reader in
 from [skill-filesystem](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/skill/skill-filesystem/src/index.ts).
 The original MIT text is in `licenses/deepseek-harness-LICENSE.txt`. Schai
 adds project-local path checks, byte limits and explicit user invocation.
+Further adaptations from the same revision:
+
+- `agent/provider-adapters.js`: system prompt and conversation separation from [llm-pi-ai context.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/llm/llm-pi-ai/src/context.ts), converted to CommonJS and bound to Schai's transport.
+- `agent/subagent-review.js`: separate-context delegation contract from [tool-subagent](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/subagent/tool-subagent/src/index.ts), adapted to a bounded read-only review in the current project.

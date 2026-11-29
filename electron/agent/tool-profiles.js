@@ -96,6 +96,7 @@ const CORE_TOOLS = new Set([
   'web_fetch',
   'todo_write',
   'ask_user',
+  'delegate_review',
 ]);
 
 /** Both agents share the full toolbox — sidebar additionally specializes in the open page. */

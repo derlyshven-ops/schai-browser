@@ -659,7 +659,7 @@ function callKey(call) {
  * @param {object} deps      { askModel, runToolStep, describeScreenshot }
  */
 async function runAgentLoop(ctx, opts, deps) {
-  const { classic, tokens, modelInfo, config, systemPrompt, nativeTools } = opts;
+  const { classic, tokens, modelInfo, config, systemPrompt, nativeTools, maxRounds = MAX_ROUNDS } = opts;
   const { askModel, runToolStep } = deps;
   const emit = (e) => ctx.onEvent && ctx.onEvent(e);
   const aborted = () => Boolean(ctx.signal?.aborted);
@@ -734,7 +734,7 @@ async function runAgentLoop(ctx, opts, deps) {
 
   emit({ type: 'thinking', content: `Думаю · ${modelInfo?.label || ''}`.trim(), phase: 'start' });
 
-  for (let round = 0; round < MAX_ROUNDS; round += 1) {
+  for (let round = 0; round < maxRounds; round += 1) {
     if (aborted()) return;
     // Сначала сводка (пока старые результаты целы), обрезка — запасной путь.
     await compactIfNeeded(round);
@@ -1156,7 +1156,7 @@ async function runAgentLoop(ctx, opts, deps) {
   }
   emit({
     type: 'assistant',
-    content: `Достигнут лимит в ${MAX_ROUNDS} шагов — остановился. Напишите «продолжай», и я продолжу с этого места.`,
+    content: `Достигнут лимит в ${maxRounds} шагов — остановился. Напишите «продолжай», и я продолжу с этого места.`,
   });
 }
 

@@ -1530,11 +1530,24 @@ function setDrawerOpen(open) {
 
 let externalProviders = [];
 const providerSelect = document.getElementById('providerSelect');
+const providerApiFormat = document.getElementById('providerApiFormat');
+
+function syncProviderAddressHint() {
+  document.getElementById('providerUrl').placeholder = {
+    'chat-completions': 'https://api.deepseek.com',
+    responses: 'https://api.openai.com/v1',
+    'anthropic-messages': 'https://api.anthropic.com/v1',
+  }[providerApiFormat.value];
+}
+
+providerApiFormat.addEventListener('change', syncProviderAddressHint);
 
 function paintExternalProvider(provider) {
   document.getElementById('providerName').value = provider?.name || '';
   document.getElementById('providerUrl').value = provider?.url || '';
   document.getElementById('providerModel').value = provider?.model || '';
+  providerApiFormat.value = provider?.apiFormat || 'chat-completions';
+  syncProviderAddressHint();
   document.getElementById('providerToolProtocol').value = provider?.toolProtocol || 'native';
   const key = document.getElementById('providerKey');
   key.value = '';
@@ -1583,6 +1596,7 @@ document.getElementById('externalProviderForm').addEventListener('submit', async
       url: document.getElementById('providerUrl').value,
       model: document.getElementById('providerModel').value,
       toolProtocol: document.getElementById('providerToolProtocol').value,
+      apiFormat: document.getElementById('providerApiFormat').value,
       apiKey: document.getElementById('providerKey').value,
     });
     await refreshProviderControls();

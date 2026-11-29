@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const secretStore = require('../secret-store');
 const { chatCompletion } = require('./streaming');
+const { normalizeFormat, setEndpoint, chatByFormat } = require('./provider-adapters');
 const { readNativeCalls, nativeAssistantMessage } = require('./native-tool-calls');
 
 const MODEL_ID = 'external-api';
@@ -62,7 +63,7 @@ function loadExternalProvider(userDataPath) {
   }
 }
 
-function normalizeProvider({ url, model, apiKey, toolProtocol }, previous) {
+function normalizeProvider({ url, model, apiKey, toolProtocol, apiFormat }, previous) {
   let base;
   try {
     base = new URL(String(url || '').trim());
@@ -74,17 +75,42 @@ function normalizeProvider({ url, model, apiKey, toolProtocol }, previous) {
       base.username || base.password || base.search || base.hash) {
     throw new Error('Используйте HTTPS без логина и параметров. Для локального API разрешён HTTP.');
   }
-  base.pathname = base.pathname.replace(/\/+$/, '');
-  if (!base.pathname.endsWith('/chat/completions')) base.pathname += '/chat/completions';
+  const format = normalizeFormat(apiFormat ?? previous?.apiFormat);
+  setEndpoint(base, format);
   const modelId = String(model || '').trim();
   const key = String(apiKey || '').trim() || (base.href === previous?.url ? previous.apiKey : '');
   if (!modelId || modelId.length > 300) throw new Error('Укажите идентификатор модели');
   if ((!key && !loopback) || /\s/.test(key) || key.length > 4096) throw new Error('Укажите API-ключ провайдера');
-  return { url: base.href, model: modelId, apiKey: key, toolProtocol: (toolProtocol ?? previous?.toolProtocol) === 'native' ? 'native' : 'text' };
+  return { url: base.href, model: modelId, apiKey: key, apiFormat: format, toolProtocol: (toolProtocol ?? previous?.toolProtocol) === 'native' ? 'native' : 'text' };
 }
 
 async function chatExternal(provider, { messages, tools, stream = true, onDelta, onActivity, signal }) {
   const { url, model, apiKey } = provider;
+  const request = async (endpoint, options) => {
+    let res;
+    try {
+      res = await fetch(endpoint, { ...options, redirect: 'error', credentials: 'omit' });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      throw new Error('Внешний API недоступен. Проверьте URL и подключение.');
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      const detail = {
+        400: 'Проверьте формат API и настройки модели.',
+        401: 'Ключ отклонён провайдером.',
+        403: 'У ключа нет доступа к модели.',
+        404: 'Проверьте адрес API и название модели.',
+        429: 'Проверьте лимит или баланс у провайдера.',
+      }[res.status] || 'Повторите позже или проверьте статус провайдера.';
+      throw new Error(`Внешний API вернул HTTP ${res.status}. ${detail}`);
+    }
+    return res;
+  };
+  const format = normalizeFormat(provider.apiFormat);
+  if (format !== 'chat-completions') {
+    return chatByFormat({ format, request, endpoint: url, apiKey, model, messages, tools, signal, onDelta });
+  }
   return chatCompletion({
     endpoint: url,
     headers: {
@@ -96,20 +122,7 @@ async function chatExternal(provider, { messages, tools, stream = true, onDelta,
     onDelta,
     onActivity,
     signal,
-    request: async (endpoint, options) => {
-      let res;
-      try {
-        res = await fetch(endpoint, { ...options, redirect: 'error', credentials: 'omit' });
-      } catch (err) {
-        if (signal?.aborted) throw err;
-        throw new Error('Внешний API недоступен. Проверьте URL и подключение.');
-      }
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error(`Внешний API вернул HTTP ${res.status}. Проверьте ключ, модель и баланс у провайдера.`);
-      }
-      return res;
-    },
+    request,
   });
 }
 
@@ -177,7 +190,7 @@ function changeExternalProvider(userDataPath, { id, action }) {
 function publicProvider(provider) {
   if (!provider) return null;
   const { id, name, url, model, apiKey } = provider;
-  return { id, name, url, model, hasKey: Boolean(apiKey), toolProtocol: provider.toolProtocol === 'native' ? 'native' : 'text' };
+  return { id, name, url, model, hasKey: Boolean(apiKey), apiFormat: normalizeFormat(provider.apiFormat), toolProtocol: provider.toolProtocol === 'native' ? 'native' : 'text' };
 }
 
 module.exports = {

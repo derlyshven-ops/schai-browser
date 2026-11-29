@@ -224,3 +224,123 @@ test('Git worktree starts at the selected commit and preserves the dirty origina
   assert.equal(await fs.readFile(path.join(sourcePath,'sample.txt'), 'utf8'), 'uncommitted');
   await assert.rejects(createProjectWorktree({ sourcePath, userDataPath, name: '../invalid' }));
 });
+
+function mockFunction(id, name, args) {
+  return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
+}
+
+for (const apiFormat of ['responses', 'anthropic-messages']) {
+  test(`${apiFormat} profile preserves tool IDs and provider-native turns`, async (context) => {
+    const dir = await tempDirectory(context);
+    const anthropic = apiFormat === 'anthropic-messages';
+    const seen = [];
+    const marker = 'opaque-test-value';
+    const server = createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      seen.push({ path: req.url, headers: req.headers, body });
+      const probeTools = body.tools;
+      let response;
+      if (anthropic) {
+        const content = seen.length === 1 ? [
+          { type: 'thinking', thinking: 'internal test', signature: marker },
+          { type: 'tool_use', id: 'probe-call', name: probeTools[0].name, input: {} },
+        ] : [{ type: 'text', text: 'OK' }];
+        response = { content, stop_reason: seen.length === 1 ? 'tool_use' : 'end_turn' };
+      } else {
+        const output = seen.length === 1 ? [
+          { type: 'reasoning', id: 'rs_test', encrypted_content: marker, summary: [] },
+          { type: 'function_call', id: 'fc_test', call_id: 'probe-call', name: probeTools[0].name, arguments: '{}' },
+        ] : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK' }] }];
+        response = { status: 'completed', output };
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(response));
+    });
+    context.after(() => new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve())));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const provider = await testAndSaveExternalProvider(dir, {
+      id: 'new', url: `http://127.0.0.1:${server.address().port}/v1`,
+      apiKey: 'test-credential', model: 'model-1', toolProtocol: 'native', apiFormat,
+    });
+    assert.equal(provider.apiFormat, apiFormat);
+    assert.equal(provider.apiKey, undefined);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].path, anthropic ? '/v1/messages' : '/v1/responses');
+    if (anthropic) {
+      assert.equal(seen[0].headers['x-api-key'], 'test-credential');
+      assert.equal(seen[0].headers['anthropic-version'], '2023-06-01');
+      assert.ok(!seen[0].headers.authorization);
+      const prior = seen[1].body.messages[1];
+      assert.equal(prior.content[0].signature, marker);
+      assert.equal(seen[1].body.messages[2].content[0].tool_use_id, 'probe-call');
+    } else {
+      assert.equal(seen[0].headers.authorization, 'Bearer test-credential');
+      assert.equal(seen[0].body.store, false);
+      const prior = seen[1].body.input.find((part) => part.type === 'reasoning');
+      assert.equal(prior.encrypted_content, marker);
+      assert.equal(seen[1].body.input.at(-1).call_id, 'probe-call');
+      assert.equal(seen[1].body.input.at(-1).type, 'function_call_output');
+    }
+  });
+}
+
+test('delegated reviewer uses a separate context and returns evidence to the parent chat', async (context) => {
+  const root = await tempDirectory(context);
+  const workspace = path.join(root, 'src');
+  await fs.mkdir(workspace);
+  const target = path.join(workspace, 'example.js');
+  await fs.writeFile(target, 'const revision = 3;\n');
+  const responses = [
+    { tool_calls: [mockFunction('probe', 'connection_check', {})] },
+    { content: 'OK' },
+    { tool_calls: [mockFunction('parent-review', 'delegate_review', { description: 'Проверить код', prompt: 'Прочитай example.js и проверь номер ревизии.' })] },
+    { tool_calls: [
+      mockFunction('child-write', 'write_file', { path: 'example.js', content: 'should not write' }),
+      mockFunction('child-nested', 'delegate_review', { description: 'Рекурсия', prompt: 'Повторить проверку' }),
+      mockFunction('child-read', 'read_file', { path: 'example.js' }),
+    ] },
+    { content: 'В example.js указана ревизия 3.' },
+    { content: 'Независимая проверка подтвердила ревизию 3.' },
+  ];
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const reply = responses[requests.length];
+    assert.ok(reply, 'unexpected reviewer request');
+    requests.push(JSON.parse(Buffer.concat(chunks)));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...reply }, finish_reason: reply.tool_calls ? 'tool_calls' : 'stop' }] }));
+  });
+  context.after(() => new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve())));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await testAndSaveExternalProvider(root, {
+    id: 'new', model: 'mock', url: `http://127.0.0.1:${server.address().port}/v1`, toolProtocol: 'native',
+  });
+  await fs.writeFile(path.join(root, 'schai-config.json'), JSON.stringify({
+    model: 'external-api', workspace, agentApproval: 'auto',
+  }));
+  const { handleUserMessage } = require('../electron/agent/orchestrator');
+  const events = [];
+  await handleUserMessage({
+    text: 'Попроси независимо проверить номер ревизии.', history: [{ role: 'user', content: 'parent private context marker' }],
+    toolProfile: 'system', workspace, userDataPath: root,
+    onEvent: (event) => events.push(event), signal: AbortSignal.timeout(8000),
+  });
+  assert.equal(requests.length, 6);
+  assert.ok(requests[2].tools.some((tool) => tool.function.name === 'delegate_review'));
+  const names = requests[3].tools.map((tool) => tool.function.name);
+  assert.ok(names.includes('read_file'));
+  assert.ok(!names.some((name) => ['delegate_review', 'write_file', 'run_terminal'].includes(name)));
+  assert.doesNotMatch(JSON.stringify(requests[3].messages), /parent private context marker/);
+  const childResults = requests[4].messages.filter((message) => message.role === 'tool');
+  assert.match(childResults[0].content, /Недоступный/);
+  assert.match(childResults[1].content, /Недоступный/);
+  assert.match(childResults[2].content, /revision = 3/);
+  assert.match(requests[5].messages.find((message) => message.tool_call_id === 'parent-review').content, /ревизия 3/);
+  assert.equal(await fs.readFile(target, 'utf8'), 'const revision = 3;\n');
+  assert.ok(events.some((event) => event.type === 'tool_start' && event.tool === 'delegate_review'));
+  assert.ok(events.some((event) => event.type === 'assistant' && /подтвердила/.test(event.content)));
+});

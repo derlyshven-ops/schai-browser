@@ -32,6 +32,7 @@ function nativeAssistantMessage(message, calls) {
     role: 'assistant',
     content: message.content || null,
     tool_calls: calls.map((call) => call.native),
+    ...(message._providerItems ? { _providerItems: message._providerItems } : {}),
     ...(typeof reasoning === 'string' ? { reasoning_content: reasoning } : {}),
   };
 }
