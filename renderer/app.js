@@ -3637,41 +3637,6 @@ function bind() {
   document.getElementById('langAskBtn')?.addEventListener('click', () => {
     void window.schai.pageAskAgent?.();
   });
-  if (!document.getElementById('annotateBtn') && document.getElementById('menuBtn')) {
-    const annotateBtn = document.createElement('button');
-    annotateBtn.type = 'button';
-    annotateBtn.id = 'annotateBtn';
-    annotateBtn.className = 'icon-btn annotate-btn';
-    annotateBtn.textContent = '⌖';
-    annotateBtn.title = 'Пометки: выбрать элемент на странице и написать, что с ним сделать';
-    annotateBtn.setAttribute('aria-label', 'Пометки');
-    document.getElementById('menuBtn').before(annotateBtn);
-    const showAnnotateError = (text) => {
-      // При открытом агенте чат-лента скрыта — ошибку показываем на самой кнопке.
-      annotateBtn.classList.add('error');
-      annotateBtn.title = text;
-      appendMsg('status', text);
-      clearTimeout(annotateBtn._errTimer);
-      annotateBtn._errTimer = setTimeout(() => {
-        annotateBtn.classList.remove('error');
-        annotateBtn.title = 'Пометки: выбрать элемент на странице и написать, что с ним сделать';
-      }, 4000);
-    };
-    annotateBtn.addEventListener('click', async () => {
-      const result = await window.schai.pageAnnotate?.({ action: 'toggle' });
-      if (result && result.ok === false && result.error) showAnnotateError(result.error);
-    });
-    // Пометки — способ говорить с агентом: пока агент открыт, кнопка подсвечена.
-    window.schai.onState?.((st) => {
-      annotateBtn.classList.toggle('agent-on', !!st?.agentOpen);
-    });
-    window.schai.onAnnotateState?.((state) => {
-      annotateBtn.classList.toggle('active', !!state?.on);
-      annotateBtn.title = state?.on
-        ? `Пометки включены${state.count ? ` · ${state.count}` : ''}. Кликните элемент на странице`
-        : 'Пометки: выбрать элемент на странице и написать, что с ним сделать';
-    });
-  }
   document.getElementById('langTranslateBtn')?.addEventListener('click', () => {
     void window.schai.pageTranslate?.();
   });

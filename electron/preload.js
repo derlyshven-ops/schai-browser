@@ -214,12 +214,6 @@ contextBridge.exposeInMainWorld('schai', {
   downloadShelfAction: (payload) => ipcRenderer.invoke('schai:download-shelf-action', payload || {}),
   searchSuggest: (query) => ipcRenderer.invoke('schai:search-suggest', query),
   pageAskAgent: () => ipcRenderer.invoke('schai:page-ask-agent'),
-  pageAnnotate: (payload) => ipcRenderer.invoke('schai:page-annotate', payload || {}),
-  onAnnotateState: (cb) => {
-    const listener = (_e, info) => cb(info);
-    ipcRenderer.on('schai:annotate-state', listener);
-    return () => ipcRenderer.removeListener('schai:annotate-state', listener);
-  },
   pageTranslate: () => ipcRenderer.invoke('schai:page-translate'),
   dismissPageTranslate: (payload) => ipcRenderer.invoke('schai:page-translate-dismiss', payload || {}),
   translateSelection: (text) => ipcRenderer.invoke('schai:translate-selection', { text }),

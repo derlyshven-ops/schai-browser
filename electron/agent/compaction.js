@@ -31,7 +31,7 @@ const SUMMARY_MAX_CHARS = 12000;
 const KEEP_TAIL = 2; // последний ответ модели и результаты его инструментов
 
 function messagesChars(messages) {
-  return messages.reduce((n, m) => n + String(m.content || '').length, 0);
+  return messages.reduce((n, m) => n + String(m.content || '').length + (m.native?.[0]?.reasoning_content?.length || 0), 0);
 }
 
 /** Пора ли сжимать: история подходит к лимиту контекста. */
@@ -42,7 +42,7 @@ function shouldCompact(messages, { budgetChars, maxMessages = 90 } = {}) {
 
 /** Сообщения для запроса сводки (system не нужен: он про инструменты, а не про задачу). */
 function buildCompactRequest(messages) {
-  const body = messages.filter((m) => m.role !== 'system');
+  const body = messages.filter((m) => m.role !== 'system').map(({ role, content }) => ({ role, content }));
   return [...body, { role: 'user', content: COMPACT_PROMPT }];
 }
 

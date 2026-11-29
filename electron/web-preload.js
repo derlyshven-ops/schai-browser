@@ -683,7 +683,6 @@ function installListeners() {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (e.target && e.target.id === 'schai-annotate-host') return;
       if (!e.isTrusted || e.altKey || !hasPrimary(e)) return;
       const key = String(e.key || '').toLowerCase();
       const code = String(e.code || '');

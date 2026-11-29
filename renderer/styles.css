@@ -397,6 +397,16 @@ html, body {
   -webkit-app-region: drag;
 }
 
+.nav-row {
+  gap: 0;
+}
+.nav-row > .url-form {
+  margin-inline: 6px;
+}
+.extensions-strip:empty {
+  display: none;
+}
+
 .brand-row-spacer {
   /* Space lives inside .tabs-cluster so «+» can sit against «Агент» when tabs overflow */
   display: none;
@@ -649,8 +659,7 @@ summary,
 .extensions-strip {
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin: 0 2px;
+  gap: 0;
   -webkit-app-region: no-drag;
 }
 .ext-btn {
@@ -850,26 +859,6 @@ summary,
   height: 34px;
   display: grid;
   place-items: center;
-}
-.annotate-btn {
-  font-size: 18px;
-  line-height: 1;
-}
-.annotate-btn.agent-on {
-  color: #ff8aa0;
-  border-color: rgba(255, 77, 109, 0.4);
-  box-shadow: 0 0 0 1px rgba(255, 77, 109, 0.18), 0 0 10px rgba(255, 77, 109, 0.25);
-}
-.annotate-btn.active {
-  color: #ff4d6d;
-  border-color: rgba(255, 77, 109, 0.75);
-  background: rgba(255, 77, 109, 0.2);
-  box-shadow: 0 0 0 1px rgba(255, 77, 109, 0.35), 0 0 14px rgba(255, 77, 109, 0.45);
-}
-.annotate-btn.error {
-  color: #ffb4b4;
-  border-color: rgba(255, 170, 60, 0.8);
-  background: rgba(255, 170, 60, 0.16);
 }
 .messages-btn {
   position: relative;

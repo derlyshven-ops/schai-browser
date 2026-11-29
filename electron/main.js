@@ -59,7 +59,6 @@ const {
 } = require('./browser/page-agent');
 const pageControl = require('./browser/page-control');
 const pageDrive = require('./browser/page-drive');
-const pageAnnotate = require('./browser/page-annotate');
 const {
   looksLikeReadTabTask,
   formatPageContextBlock,
@@ -9856,6 +9855,7 @@ function registerIpc() {
     'schai:system-project-open',
     'schai:system-project-open-folder',
     'schai:system-project-create-folder',
+    'schai:system-project-create-worktree',
     'schai:system-project-add-ssh',
     'schai:system-project-rename',
     'schai:system-project-remove',
@@ -10521,6 +10521,16 @@ function registerIpc() {
     });
     emitState();
     return proj;
+  });
+  ipcMain.handle('schai:system-project-create-worktree', async (_e, { name } = {}) => {
+    const dataPath = userData();
+    const source = projects.getActiveProject(dataPath);
+    if (source?.type !== 'local' || !source.path) throw new Error('Откройте локальный Git-проект.');
+    const { createProjectWorktree } = require('./agent/git-worktree');
+    const copy = await createProjectWorktree({ sourcePath: source.path, userDataPath: dataPath, name });
+    const project = projects.addLocalProject(dataPath, copy.path, `${source.name} · ${name.trim()}`);
+    emitState();
+    return { project, branch: copy.branch };
   });
   ipcMain.handle('schai:system-project-add-ssh', async (_e, payload) => {
     const { listHostsPublic: listHosts } = require('./agent/ssh-store');
@@ -11767,65 +11777,6 @@ function registerIpc() {
     emitState();
     layout();
     return { ok: true, origin };
-  });
-  function publishAnnotate(state) {
-    try {
-      mainWindow?.webContents?.send('schai:annotate-state', state);
-    } catch (_) {
-      /* shell gone */
-    }
-  }
-  ipcMain.handle('schai:page-annotate', async (_e, payload = {}) => {
-    const action = String(payload?.action || 'toggle');
-    const isSiteTab = (t) => {
-      const w = liveWebContents(t);
-      const u = String(w?.getURL?.() || t?.url || '');
-      return !!(w && t && !t.isNtp && !t.isSystemAgent && !t.isMessages && /^https?:/i.test(u));
-    };
-    // Активная вкладка — сайт; иначе (открыт агент, активна его вкладка) — страница, с которой он работает.
-    let tab = activeTab();
-    if (!isSiteTab(tab)) {
-      const agentTab = resolveAgentPageTab();
-      if (isSiteTab(agentTab)) tab = agentTab;
-    }
-    const wc = liveWebContents(tab);
-    const url = String(wc?.getURL?.() || tab?.url || '');
-    if (!isSiteTab(tab)) return { ok: false, error: 'Откройте вкладку с сайтом — пометки ставятся на странице сайта' };
-    if (action === 'stop' || (action === 'toggle' && pageAnnotate.isActive(wc))) {
-      await pageAnnotate.stop(wc);
-      publishAnnotate({ on: false, count: 0 });
-      return { ok: true, on: false };
-    }
-    // Пометки адресованы агенту — включаем его вместе с ними (16.10.2026, просьба владельца).
-    if (!agentOpen) {
-      hideExtensionAgentSlot();
-      agentOpen = true;
-      ensureAgentPanelView();
-      layout();
-      emitState();
-    }
-    if (tab.id !== activeTabId) {
-      try {
-        await switchTab(tab.id);
-      } catch (_) {
-        /* остаёмся на текущей */
-      }
-    }
-    const title = String(wc.getTitle?.() || tab.title || '');
-    await pageAnnotate.start(wc, {
-      onChange(count) {
-        publishAnnotate({ on: true, count });
-      },
-      onStop() {
-        publishAnnotate({ on: false, count: 0 });
-      },
-      onSend(notes) {
-        publishAnnotate({ on: false, count: 0 });
-        void askInAgentPanel(pageAnnotate.formatAnnotatePrompt(notes, { url, title }));
-      },
-    });
-    publishAnnotate({ on: true, count: 0 });
-    return { ok: true, on: true };
   });
   ipcMain.handle('schai:page-ask-agent', async () => {
     const tab = activeTab();

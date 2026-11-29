@@ -20,6 +20,7 @@ const { normalizeAgentToolCall, publicAssistantText } = require('./stream-filter
 const { osLabel, toolDefs: allToolDefs } = require('./tools');
 const { isToolAllowed } = require('./tool-profiles');
 const compaction = require('./compaction');
+const { readNativeCalls, nativeAssistantMessage, projectNativeMessages } = require('./native-tool-calls');
 
 const MAX_ROUNDS = 60;
 const CONTEXT_BUDGET_CHARS = 140000;
@@ -451,7 +452,7 @@ function groupedToolList(toolDefs) {
   return out.join('\n');
 }
 
-function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = [] }) {
+function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = [], native = false }) {
   const tools = groupedToolList(toolDefs);
   const env = [
     `ОС: ${environment.os || osLabel()}`,
@@ -477,17 +478,22 @@ function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = 
     env,
     '',
     '# Как вызывать инструменты',
-    'Чтобы выполнить действие, напиши блок (можно несколько блоков в одном ответе, если действия не зависят друг от друга):',
-    '<tool_call>',
-    '{"name": "имя_инструмента", "arguments": { ...параметры... }}',
-    '</tool_call>',
-    'Правила вызова:',
-    '- Имя только из списка инструментов ниже. Терминал/shell/bash у тебя ЕСТЬ — это инструмент run_terminal (node, npm, python, git, любые команды).',
-    '- После блоков tool_call ЗАКОНЧИ ответ. Результаты придут в следующем сообщении как <tool_result>. Никогда не выдумывай результаты и не пиши их сам.',
-    '- Если следующий шаг зависит от результата — один вызов за ответ. Независимые (прочитать 3 файла) — несколько блоков сразу.',
-    '- Короткая фраза перед вызовом (что и зачем делаешь) — приветствуется, пользователь её видит. Без JSON вне блоков.',
-    '- Когда задача выполнена — ответ БЕЗ tool_call: краткий итог (что сделано, пути файлов, ссылки, что проверено).',
-    '- «Сейчас посмотрю / проверю / сделаю» без блока tool_call в том же ответе — ошибка: действие должно быть в этом же сообщении.',
+    ...(native ? [
+      'Вызывай нужные функции через инструменты API. Если следующий шаг зависит от результата, дождись результата и вызови его отдельно.',
+      'После последнего действия кратко сообщи итог и всё, что удалось проверить.',
+    ] : [
+      'Чтобы выполнить действие, напиши блок (можно несколько блоков в одном ответе, если действия не зависят друг от друга):',
+      '<tool_call>',
+      '{"name": "имя_инструмента", "arguments": { ...параметры... }}',
+      '</tool_call>',
+      'Правила вызова:',
+      '- Имя только из списка инструментов ниже. Терминал/shell/bash у тебя ЕСТЬ — это инструмент run_terminal (node, npm, python, git, любые команды).',
+      '- После блоков tool_call ЗАКОНЧИ ответ. Результаты придут в следующем сообщении как <tool_result>. Никогда не выдумывай результаты и не пиши их сам.',
+      '- Если следующий шаг зависит от результата — один вызов за ответ. Независимые (прочитать 3 файла) — несколько блоков сразу.',
+      '- Короткая фраза перед вызовом (что и зачем делаешь) — приветствуется, пользователь её видит. Без JSON вне блоков.',
+      '- Когда задача выполнена — ответ БЕЗ tool_call: краткий итог (что сделано, пути файлов, ссылки, что проверено).',
+      '- «Сейчас посмотрю / проверю / сделаю» без блока tool_call в том же ответе — ошибка: действие должно быть в этом же сообщении.',
+    ]),
     '',
     '# Рабочий процесс',
     '1. Пойми задачу. Если она из 3+ шагов — сразу составь план через todo_write и обновляй его по ходу.',
@@ -631,6 +637,7 @@ function pruneTranscript(messages) {
           ? `<tool_result name="${name}" id="${id}">\n${body.slice(0, 300)}\n…[старый результат свёрнут для экономии контекста]\n</tool_result>`
           : `<tool_result name="${name}" id="${id}">\n${body}\n</tool_result>`
     );
+    if (before !== m.content.length) m.pruned = true;
     total -= before - m.content.length;
   }
   return messages;
@@ -652,7 +659,7 @@ function callKey(call) {
  * @param {object} deps      { askModel, runToolStep, describeScreenshot }
  */
 async function runAgentLoop(ctx, opts, deps) {
-  const { classic, tokens, modelInfo, config, systemPrompt } = opts;
+  const { classic, tokens, modelInfo, config, systemPrompt, nativeTools } = opts;
   const { askModel, runToolStep } = deps;
   const emit = (e) => ctx.onEvent && ctx.onEvent(e);
   const aborted = () => Boolean(ctx.signal?.aborted);
@@ -674,7 +681,9 @@ async function runAgentLoop(ctx, opts, deps) {
 
   const messages = [
     { role: 'system', content: systemPrompt },
-    ...history,
+    ...(opts.replayReasoning && history.length
+      ? [{ role: 'user', content: '[Предыдущий диалог]\n' + history.map((m) => `${m.role}: ${m.content}`).join('\n\n') }]
+      : history),
     { role: 'user', content: userContent },
   ];
 
@@ -775,12 +784,14 @@ async function runAgentLoop(ctx, opts, deps) {
           tokens: liveTokens,
           model: modelInfo.id,
           text: classicText,
-          messages: classic ? classicMessages : messages,
+          messages: classic ? classicMessages : nativeTools ? projectNativeMessages(messages, KEEP_RECENT_MESSAGES) : messages,
+          tools: nativeTools,
           imageBase64: classic ? imageForRound : null,
           stream: config.stream !== false,
           webSearch: false,
           skillId: null,
           signal: ac.signal,
+          onActivity: arm,
           onDelta: (d, full) => {
             arm();
             onDelta(d, full);
@@ -825,19 +836,23 @@ async function runAgentLoop(ctx, opts, deps) {
 
     const content = String(msg?.content || streamed || '');
     if (DEBUG) console.error(`[agent-loop] round ${round} raw:\n${content.slice(0, 3000)}\n---`);
-    const { prose, calls: rawCalls } = parseToolCalls(content);
+    const nativeCalls = nativeTools ? readNativeCalls(msg) : [];
+    const { prose, calls: rawCalls } = nativeTools
+      ? { prose: content, calls: nativeCalls }
+      : parseToolCalls(content);
     let executionProse = prose;
     let stopHookInjected = false;
 
     // normalize alias names (shell → run_terminal, ls → list_folder, …)
     const calls = rawCalls
       .map((c) => {
+        if (c.native && (c.invalidArgs || !defsByName.has(c.name))) return c;
         const norm = normalizeAgentToolCall({ tool: c.name, args: c.args }, ctx.text || '');
-        return norm?.tool ? { name: norm.tool, args: norm.args || {} } : c;
+        return norm?.tool ? { ...c, name: norm.tool, args: norm.args || {} } : c;
       })
       .filter((c) => c.name);
 
-    if (!calls.length && brokenJsonNudges < 2 && looksLikeBrokenToolJson(content)) {
+    if (!nativeTools && !calls.length && brokenJsonNudges < 2 && looksLikeBrokenToolJson(content)) {
       brokenJsonNudges += 1;
       if (DEBUG) console.error('[agent-loop] broken tool JSON → nudge');
       emit({ type: 'stream_clear' });
@@ -958,29 +973,40 @@ async function runAgentLoop(ctx, opts, deps) {
     const assistantRecord = [executionProse.trim(), ...calls.map((c, i) => serializeCall(c, callCounter + i + 1))]
       .filter(Boolean)
       .join('\n');
-    messages.push({ role: 'assistant', content: assistantRecord });
+    messages.push({
+      role: 'assistant',
+      content: assistantRecord,
+      ...(nativeCalls.length ? { native: [nativeAssistantMessage(msg, nativeCalls)] } : {}),
+    });
 
     const resultBlocks = [];
+    const nativeResults = [];
+    const recordNativeResult = (call, content) => {
+      if (call.native) nativeResults.push({ role: 'tool', tool_call_id: call.native.id, content });
+    };
     let endTurn = false;
     for (const call of calls) {
       if (aborted()) return;
       callCounter += 1;
       const id = String(callCounter);
 
-      if (!isToolAllowed(ctx.toolProfile, call.name)) {
+      if (call.invalidArgs) {
+        const invalid = { error: 'Параметры должны быть JSON-объектом. Исправьте вызов.' };
+        recordNativeResult(call, JSON.stringify(invalid));
+        resultBlocks.push(serializeResult(call.name, id, invalid));
+        continue;
+      }
+      if (!isToolAllowed(ctx.toolProfile, call.name) || (call.native && (!defsByName.has(call.native.function.name) || !defsByName.has(call.name)))) {
         const known = [...defsByName.keys()];
         const parts = String(call.name).toLowerCase().split(/[^a-zа-я0-9]+/i).filter((x) => x.length > 2);
         const similar = known
           .filter((n) => parts.some((p) => n.includes(p)))
           .slice(0, 8);
-        resultBlocks.push(
-          serializeResult(call.name, id, {
-            error:
-              `Неизвестный инструмент «${call.name}».` +
-              (similar.length ? ` Похожие доступные: ${similar.join(', ')}.` : '') +
-              ` Полный список: ${known.join(', ')}.`,
-          })
-        );
+        const unknown = { error: `Недоступный инструмент «${call.name}».` +
+          (similar.length ? ` Похожие доступные: ${similar.join(', ')}.` : '') +
+          ` Доступные инструменты: ${known.join(', ')}.` };
+        recordNativeResult(call, JSON.stringify(unknown));
+        resultBlocks.push(serializeResult(call.name, id, unknown));
         continue;
       }
 
@@ -1071,24 +1097,30 @@ async function runAgentLoop(ctx, opts, deps) {
         result: clampResult(call.name, payload).slice(0, 1800),
       });
 
-      let block = serializeResult(call.name, id, payload);
+      let toolFeedback = '';
       const argIssues = describeArgIssues(defsByName.get(call.name), call.args);
-      if (argIssues) block += `\n${argIssues}`;
+      if (argIssues) toolFeedback += `\n${argIssues}`;
       const toolUses = perToolCount.get(call.name) || 0;
       if (toolUses === TOOL_SPAM_THRESHOLD || (toolUses > TOOL_SPAM_THRESHOLD && toolUses % 6 === 0)) {
-        block +=
+        toolFeedback +=
           `\n[Внимание: ${call.name} вызван уже ${toolUses} раз за эту задачу. Перечитай описание параметров инструмента, ` +
           'объединяй запросы и переходи к следующему шагу задачи пользователя.]';
       }
       if (sameCount >= SAME_CALL_WARN) {
-        block +=
+        toolFeedback +=
           `\n[Внимание: вызов ${call.name} с теми же аргументами повторён ${sameCount} раз подряд. ` +
           'Результат уже известен — смени подход или дай итог пользователю.]';
       }
-      resultBlocks.push(block);
+      recordNativeResult(call, clampResult(call.name, payload) + toolFeedback);
+      resultBlocks.push(serializeResult(call.name, id, payload) + toolFeedback);
     }
     if (endTurn) return;
     if (deferredCalls.length) {
+      for (const call of deferredCalls) {
+        recordNativeResult(call, defsByName.has(call.native?.function.name)
+          ? 'Вызов отложен. Сначала проверь результат предыдущего инструмента.'
+          : 'Недоступный инструмент. Выберите функцию из доступных.');
+      }
       resultBlocks.push(
         `[Не выполнено ${deferredCalls.length} вызов(ов): ${deferredCalls.map((c) => c.name).join(', ')} — они были написаны ДО получения результата выше ` +
           '(ref элементов, содержимое файлов). Посмотри результат и вызови их заново с реальными данными, по одному шагу за раз.]'
@@ -1102,6 +1134,7 @@ async function runAgentLoop(ctx, opts, deps) {
         : '';
     messages.push({
       role: 'user',
+      ...(nativeResults.length ? { native: nativeResults } : {}),
       content:
         resultBlocks.join('\n') +
         (round < 2

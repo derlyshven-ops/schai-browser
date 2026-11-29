@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   listProjects: () => ipcRenderer.invoke('schai:system-projects'),
   openProject: (id) => ipcRenderer.invoke('schai:system-project-open', id),
   openProjectFolder: () => ipcRenderer.invoke('schai:system-project-open-folder'),
+  createProjectWorktree: (name) => ipcRenderer.invoke('schai:system-project-create-worktree', { name }),
   createProjectFolder: (payload) =>
     ipcRenderer.invoke('schai:system-project-create-folder', payload || {}),
   addProjectSsh: (payload) => ipcRenderer.invoke('schai:system-project-add-ssh', payload || {}),

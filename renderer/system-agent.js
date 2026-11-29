@@ -408,6 +408,20 @@ async function handleProjectAction(act) {
       await loadActiveChat();
       return;
     }
+    if (act === 'create-worktree') {
+      const name = await askAgentTextPrompt({
+        title: 'Рабочая копия Git',
+        message: 'Имя новой папки и ветки. Копия создаётся из последнего коммита текущего проекта.',
+        value: 'agent-task',
+      });
+      if (!name?.trim()) return;
+      const { project, branch } = await window.schaiSystem.createProjectWorktree(name);
+      await refreshProjectList();
+      await applyActiveProject(project);
+      await loadActiveChat();
+      appendStatus(`Открыта рабочая копия Git · ${branch}`);
+      return;
+    }
     if (act === 'add-ssh') {
       const hosts = await window.schaiSystem.sshList();
       if (!hosts?.length) {
@@ -1521,6 +1535,7 @@ function paintExternalProvider(provider) {
   document.getElementById('providerName').value = provider?.name || '';
   document.getElementById('providerUrl').value = provider?.url || '';
   document.getElementById('providerModel').value = provider?.model || '';
+  document.getElementById('providerToolProtocol').value = provider?.toolProtocol || 'native';
   const key = document.getElementById('providerKey');
   key.value = '';
   key.placeholder = provider?.hasKey ? 'Ключ сохранён' : 'Ключ провайдера';
@@ -1567,6 +1582,7 @@ document.getElementById('externalProviderForm').addEventListener('submit', async
       name: document.getElementById('providerName').value,
       url: document.getElementById('providerUrl').value,
       model: document.getElementById('providerModel').value,
+      toolProtocol: document.getElementById('providerToolProtocol').value,
       apiKey: document.getElementById('providerKey').value,
     });
     await refreshProviderControls();

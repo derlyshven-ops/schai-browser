@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const secretStore = require('../secret-store');
 const { chatCompletion } = require('./streaming');
+const { readNativeCalls, nativeAssistantMessage } = require('./native-tool-calls');
 
 const MODEL_ID = 'external-api';
 const externalModel = { id: MODEL_ID, label: 'Свой API', kind: 'external', modality: 'text' };
@@ -61,7 +62,7 @@ function loadExternalProvider(userDataPath) {
   }
 }
 
-function normalizeProvider({ url, model, apiKey }, previous) {
+function normalizeProvider({ url, model, apiKey, toolProtocol }, previous) {
   let base;
   try {
     base = new URL(String(url || '').trim());
@@ -79,10 +80,10 @@ function normalizeProvider({ url, model, apiKey }, previous) {
   const key = String(apiKey || '').trim() || (base.href === previous?.url ? previous.apiKey : '');
   if (!modelId || modelId.length > 300) throw new Error('Укажите идентификатор модели');
   if ((!key && !loopback) || /\s/.test(key) || key.length > 4096) throw new Error('Укажите API-ключ провайдера');
-  return { url: base.href, model: modelId, apiKey: key };
+  return { url: base.href, model: modelId, apiKey: key, toolProtocol: (toolProtocol ?? previous?.toolProtocol) === 'native' ? 'native' : 'text' };
 }
 
-async function chatExternal(provider, { messages, stream = true, onDelta, signal }) {
+async function chatExternal(provider, { messages, tools, stream = true, onDelta, onActivity, signal }) {
   const { url, model, apiKey } = provider;
   return chatCompletion({
     endpoint: url,
@@ -90,9 +91,10 @@ async function chatExternal(provider, { messages, stream = true, onDelta, signal
       'Content-Type': 'application/json',
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
-    body: { model, messages },
+    body: { model, messages, ...(tools?.length ? { tools } : {}) },
     stream,
     onDelta,
+    onActivity,
     signal,
     request: async (endpoint, options) => {
       let res;
@@ -118,11 +120,33 @@ async function testAndSaveExternalProvider(userDataPath, form) {
   if (editingId && !previous) throw new Error('Это подключение уже удалено.');
   const connection = normalizeProvider(form, previous);
   const name = String(form.name || '').trim().slice(0, 80) || connection.model;
-  const reply = await chatExternal(connection, {
-    messages: [{ role: 'user', content: 'Reply with OK.' }],
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!reply?.content?.trim()) throw new Error('Модель вернула пустой ответ');
+  const native = connection.toolProtocol === 'native';
+  const probe = {
+    type: 'function',
+    function: {
+      name: 'connection_check',
+      description: 'Check this API connection.',
+      parameters: { type: 'object', properties: {} },
+    },
+  };
+  const signal = AbortSignal.timeout(30_000);
+  const messages = [{ role: 'user', content: native ? 'Call the connection_check function once, then reply OK.' : 'Reply with OK.' }];
+  const reply = await chatExternal(connection, { messages, tools: native ? [probe] : undefined, signal });
+  if (native) {
+    const calls = readNativeCalls(reply);
+    const [call] = calls;
+    if (calls.length !== 1 || call.name !== 'connection_check' || call.invalidArgs) {
+      throw new Error('Модель не вернула нативный вызов. Попробуйте текстовый режим инструментов.');
+    }
+    const followup = await chatExternal(connection, {
+      messages: [...messages, nativeAssistantMessage(reply, calls), { role: 'tool', tool_call_id: call.native.id, content: 'OK' }],
+      tools: [probe],
+      signal,
+    });
+    if (!followup?.content?.trim() || followup.tool_calls?.length) throw new Error('Модель не обработала результат инструмента.');
+  } else if (!reply?.content?.trim()) {
+    throw new Error('Модель вернула пустой ответ');
+  }
 
   const current = readStore(userDataPath);
   const index = current.providers.findIndex((provider) => provider.id === editingId);
@@ -153,7 +177,7 @@ function changeExternalProvider(userDataPath, { id, action }) {
 function publicProvider(provider) {
   if (!provider) return null;
   const { id, name, url, model, apiKey } = provider;
-  return { id, name, url, model, hasKey: Boolean(apiKey) };
+  return { id, name, url, model, hasKey: Boolean(apiKey), toolProtocol: provider.toolProtocol === 'native' ? 'native' : 'text' };
 }
 
 module.exports = {

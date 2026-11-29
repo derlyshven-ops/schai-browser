@@ -19,6 +19,7 @@ const { isTransientNetwork, isAbortError, abortError } = require('./http-fetch')
 const { ensureFreshTokens, syncSessionFromBrowser, getUsageSnapshot, cursorEngineAvailable } = require('./schai-session');
 const { MODEL_ID, externalModel, loadExternalProvider, chatExternal } = require('./external-provider');
 const { resolveProjectSkill } = require('./project-skills');
+const { parsePlanCommand, planningTools, scopePlanningCall } = require('./plan-mode');
 const delegat = require('./delegat');
 const { prepareSiteChatTurn } = require('./site-capabilities');
 const { googleStatus } = require('./integrations-api');
@@ -1494,6 +1495,14 @@ async function runToolStep({ step, ctx, onEvent }) {
     return { error: summary };
   }
   assertToolAllowed(ctx.toolProfile, step.tool);
+  if (ctx.planOnly) {
+    try {
+      step = await scopePlanningCall(step, ctx.workspace);
+    } catch (error) {
+      onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary: error.message });
+      return { error: error.message };
+    }
+  }
   const def = toolDefs().find((t) => t.name === step.tool);
   onEvent({
     type: 'tool_start',
@@ -2762,8 +2771,8 @@ async function runApiAgent(ctx) {
 
   // Emit progress before context collection/API work so the UI never looks frozen.
   ctx.onEvent({ type: 'thinking', content: 'Анализирую задачу…', phase: 'context' });
-  const openFileBlock = ctx.toolProfile === 'system' ? await openFileContext(ctx) : '';
-  const attachedVision = external ? { note: '', imageBase64: null } : await attachmentVision(ctx, tokens, classic);
+  const openFileBlock = ctx.toolProfile === 'system' && !ctx.planOnly ? await openFileContext(ctx) : '';
+  const attachedVision = external || ctx.planOnly ? { note: '', imageBase64: null } : await attachmentVision(ctx, tokens, classic);
   ctx.attachmentNote = attachedVision.note || ''; // stop hook видит текст ошибки со скриншота
 
   // Project rules (.schai/rules.json) for the active workspace.
@@ -2789,15 +2798,16 @@ async function runApiAgent(ctx) {
   }
 
   const extraBlocks = [
+    ctx.planOnly ? 'Режим планирования для этого задания. Изучи проект через доступные инструменты чтения. Верни план с файлами, шагами и проверками. Заверши ответ предложением приступить после отдельной команды пользователя.' : '',
     ctx.toolProfile === 'system' ? projectPromptBlock(ctx.project) : '',
     agentsMd,
-    ctx.toolProfile === 'system' ? memoryPromptBlock(ctx.userDataPath) : '',
-    ctx.toolProfile === 'system' ? ideContextBlock(ctx.ideContext) : '',
+    ctx.toolProfile === 'system' && !ctx.planOnly ? memoryPromptBlock(ctx.userDataPath) : '',
+    ctx.toolProfile === 'system' && !ctx.planOnly ? ideContextBlock(ctx.ideContext) : '',
     openFileBlock,
-    attachmentsBlock((ctx.attachments || []).filter((a) => !(ctx.ideContext?.viewer?.path && a?.path === ctx.ideContext.viewer.path))),
+    ctx.planOnly ? '' : attachmentsBlock((ctx.attachments || []).filter((a) => !(ctx.ideContext?.viewer?.path && a?.path === ctx.ideContext.viewer.path))),
     attachedVision.note,
     projectRules,
-    ctx.tabContext?.selection
+    !ctx.planOnly && ctx.tabContext?.selection
       ? `[Выделенный текст на странице]\n${String(ctx.tabContext.selection).slice(0, 4000)}`
       : '',
   ].filter(Boolean);
@@ -2813,9 +2823,14 @@ async function runApiAgent(ctx) {
       integrations: tokens.access_token ? await integrationsStatusLine(ctx) : '',
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
+  const definitions = ctx.planOnly ? planningTools(profileToolDefs(ctx.toolProfile)) : profileToolDefs(ctx.toolProfile);
+  const nativeTools = external?.toolProtocol === 'native'
+    ? toolsAsOpenAI(ctx.toolProfile).filter((tool) => definitions.some((def) => def.name === tool.function.name))
+    : undefined;
   const systemPrompt = buildSystemPrompt({
+    native: !!nativeTools,
     profile: ctx.toolProfile,
-    toolDefs: profileToolDefs(ctx.toolProfile),
+    toolDefs: definitions,
     environment,
     extraBlocks,
   });
@@ -2828,6 +2843,8 @@ async function runApiAgent(ctx) {
       modelInfo,
       config,
       systemPrompt,
+      nativeTools,
+      replayReasoning: !!nativeTools && (new URL(external.url).hostname === 'api.deepseek.com' || /deepseek/i.test(external.model)),
       userText: ctx.projectSkill
         ? [ctx.text, '', `[Навык проекта «${ctx.projectSkill.name}», выбранный пользователем для этой задачи]`, ctx.projectSkill.body].join('\n')
         : ctx.text,
@@ -2838,9 +2855,10 @@ async function runApiAgent(ctx) {
     {
       askModel: external ? (opts) => chatExternal(external, opts) : askModel,
       runToolStep,
+      toolDefs: () => definitions,
       refreshTokens: external ? undefined : () => ensureFreshTokens(ctx.userDataPath),
       describeScreenshot: external ? undefined : (base64) => describeScreenshotForModel(tokens, base64, ctx.signal),
-      reviewCompletion: external ? undefined : ({ proposedAnswer, ledger }) =>
+      reviewCompletion: external || ctx.planOnly ? undefined : ({ proposedAnswer, ledger }) =>
         reviewAgentCompletion(ctx, {
           classic,
           tokens,
@@ -2931,6 +2949,15 @@ async function handleUserMessage(ctx) {
   ctx.workspace = ctx.workspace || config.workspace;
 
   try {
+    const plan = parsePlanCommand(ctx);
+    if (plan) {
+      if (isDelegatModel(config.model) || isImageModel(config.model) || isVideoModel(config.model)) {
+        emitAgentStop(ctx, 'Для планирования выберите текстовую модель Schai GPT или свой текстовый API.');
+        return;
+      }
+      ctx = { ...ctx, text: plan, planOnly: true };
+      ctx.onEvent({ type: 'status', content: 'Планирование · только чтение проекта' });
+    }
     const skill = await resolveProjectSkill(ctx);
     if (skill?.response) {
       emitAgentStop(ctx, skill.response);
@@ -3026,7 +3053,7 @@ async function handleUserMessage(ctx) {
     }
     const fallback = localPlan(ctx.text, ctx.toolProfile, ctx.history);
     const pageTask = looksLikeOpenPageTask(ctx.text) || looksLikeYandexMusicTask(ctx.text);
-    if (fallback?.length && !pageTask) {
+    if (!ctx.planOnly && fallback?.length && !pageTask) {
       ctx.onEvent({
         type: 'status',
         content: 'API сейчас недоступен — делаю задачу на ПК…',

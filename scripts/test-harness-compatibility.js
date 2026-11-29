@@ -95,3 +95,132 @@ test('explicit skills resolve project precedence and skip blocked or linked file
   }
   await assert.rejects(resolveProjectSkill({ ...ctx, project: { type: 'ssh' }, text: '/skills' }), /локальной папкой/);
 });
+
+test('tool API round-trip replays reasoning and defers actions until observations return', async (context) => {
+  const dir = await tempDirectory(context);
+  const workspace = path.join(dir, 'project');
+  await fs.mkdir(workspace);
+  const target = path.join(workspace, 'calc.js');
+  await fs.writeFile(target, 'module.exports = 1;\n');
+
+  const requests = [];
+  const patch = '*** Begin Patch\n*** Update File: calc.js\n@@\n-module.exports = 1;\n+module.exports = 2;\n*** End Patch\n';
+  const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+  const read = call('read-1', 'read_file', { path: 'calc.js' });
+  const edit = call('edit-1', 'apply_patch', { patch });
+  const invalid = { ...call('invalid-1', 'read_file', {}), function: { name: 'read_file', arguments: '[' } };
+  const mockResponses = [
+    { tool_calls: [call('connect-1', 'connection_check', {})], reasoning_content: 'probe' },
+    { content: 'OK' },
+    { tool_calls: [read, edit], reasoning_content: 'step reasoning' },
+    { tool_calls: [call('edit-2', 'apply_patch', { patch })], reasoning_content: 'second reasoning' },
+    { content: 'Изменено.' },
+    { tool_calls: [invalid, edit], reasoning_content: 'plan-only reasoning' },
+    { content: 'План проверки.' },
+  ];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    const delta = mockResponses[requests.length];
+    requests.push(body);
+    assert.ok(delta, 'unexpected request');
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const event = (part, finish_reason) => 'data: ' + JSON.stringify({ choices: [{ delta: part, finish_reason }] }) + '\n\n';
+    if (delta.tool_calls) {
+      const pieces = delta.tool_calls.map((tool, index) => ({
+        ...tool, index, function: { ...tool.function, arguments: tool.function.arguments.slice(0, 6) },
+      }));
+      res.write(event({ reasoning_content: delta.reasoning_content, tool_calls: pieces }));
+      res.write(event({ tool_calls: delta.tool_calls.map((tool, index) => ({
+        index, function: { arguments: tool.function.arguments.slice(6) },
+      })) }));
+    } else {
+      res.write(event(delta));
+    }
+    res.end(event({}, delta.tool_calls ? 'tool_calls' : 'stop') + 'data: [DONE]');
+  });
+  context.after(() => new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve())));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await testAndSaveExternalProvider(dir, {
+    id: 'new', model: 'deepseek-compatible-mock', toolProtocol: 'native',
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+  });
+  assert.equal(requests[1].messages.find((m) => m.role === 'assistant').reasoning_content, 'probe');
+  assert.equal(requests[1].messages.at(-1).tool_call_id, 'connect-1');
+  await fs.writeFile(path.join(dir, 'schai-config.json'), JSON.stringify({
+    model: 'external-api', workspace, agentApproval: 'auto',
+  }));
+  const { handleUserMessage } = require('../electron/agent/orchestrator');
+  const events = [];
+  const ask = (text) => handleUserMessage({
+    text, workspace, userDataPath: dir, toolProfile: 'system', onEvent: (event) => events.push(event),
+    history: [{ role: 'assistant', content: 'Previous answer' }],
+    signal: AbortSignal.timeout(10_000),
+  });
+  await ask('Измени calc.js, чтобы он экспортировал число 2.');
+  assert.match(await fs.readFile(target, 'utf8'), /exports = 2/);
+  const reply = requests[3].messages.find((m) => m.role === 'assistant' && m.tool_calls);
+  assert.equal(reply.reasoning_content, 'step reasoning');
+  assert.deepEqual(reply.tool_calls, [read, edit]);
+  const toolResults = requests[3].messages.filter((m) => m.role === 'tool');
+  assert.deepEqual(toolResults.map((m) => m.tool_call_id), ['read-1', 'edit-1']);
+  assert.match(toolResults[1].content, /отложен/);
+  assert.equal(events.filter((e) => e.type === 'tool_start' && e.tool === 'apply_patch').length, 1);
+  assert.equal(events.some((e) => JSON.stringify(e).includes('step reasoning')), false);
+  assert.equal(requests[2].messages.some((m) => m.role === 'assistant'), false);
+
+  await ask('/plan Опиши план для проверки calc.js');
+  assert.ok(!requests[5].tools.some((tool) => ['apply_patch', 'run_terminal'].includes(tool.function.name)));
+  const refused = requests[6].messages.filter((m) => m.role === 'tool');
+  assert.match(refused[0].content, /JSON-объект/);
+  assert.match(refused[1].content, /Недоступный/);
+  assert.equal(events.filter((e) => e.type === 'tool_start' && e.tool === 'apply_patch').length, 1);
+  assert.equal(requests.length, 7);
+});
+
+test('native transport rejects truncated calls rather than acting on partial arguments', async () => {
+  const { streamChatCompletion } = require('../electron/agent/streaming');
+  const delta = { tool_calls: [{ index: 0, id: 'partial', type: 'function', function: { name: 'read_file', arguments: '{}' } }] };
+  await assert.rejects(streamChatCompletion({
+    endpoint: 'http://127.0.0.1',
+    headers: {},
+    body: { messages: [] },
+    request: async () => new Response('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+  }), /до подтверждения/);
+});
+
+test('planning prevents writes and follows only paths within the actual project', async (context) => {
+  const { scopePlanningCall } = require('../electron/agent/plan-mode');
+  const dir = await tempDirectory(context);
+  const workspace = path.join(dir, 'workspace');
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(dir, 'outside.js'), 'example');
+  await fs.symlink(path.join(dir, 'outside.js'), path.join(workspace, 'linked.js'));
+  await fs.writeFile(path.join(workspace, 'inside.js'), 'example');
+  assert.equal((await scopePlanningCall({ tool: 'read_file', args: { path: 'inside.js' } }, workspace)).args.path, path.join(workspace, 'inside.js'));
+  await assert.rejects(scopePlanningCall({ tool: 'read_file', args: { path: 'linked.js' } }, workspace), /только файлы проекта/);
+  await assert.rejects(scopePlanningCall({ tool: 'write_file', args: { path: 'inside.js' } }, workspace), /только чтение/);
+});
+
+test('Git worktree starts at the selected commit and preserves the dirty original', async (context) => {
+  const { runGit } = require('../electron/agent/git-service');
+  const { createProjectWorktree } = require('../electron/agent/git-worktree');
+  const dir = await tempDirectory(context);
+  const sourcePath = path.join(dir, 'source');
+  const userDataPath = path.join(dir, 'profile');
+  await fs.mkdir(sourcePath);
+  await fs.mkdir(userDataPath);
+  assert.equal((await runGit(sourcePath, ['init'])).ok, true);
+  await fs.writeFile(path.join(sourcePath, 'sample.txt'), 'committed');
+  assert.equal((await runGit(sourcePath, ['add', 'sample.txt'])).ok, true);
+  assert.equal((await runGit(sourcePath, ['-c','user.name=Test','-c','user.email=test@example.com','-c','commit.gpgsign=false','commit','-m','Fixture'])).ok, true);
+  await fs.writeFile(path.join(sourcePath, 'sample.txt'), 'uncommitted');
+  const copy = await createProjectWorktree({ sourcePath, userDataPath, name: 'test-copy' });
+  assert.match(copy.branch, /^schai\/test-copy-/);
+  assert.equal(await fs.readFile(path.join(copy.path,'sample.txt'), 'utf8'), 'committed');
+  assert.equal(await fs.readFile(path.join(sourcePath,'sample.txt'), 'utf8'), 'uncommitted');
+  await assert.rejects(createProjectWorktree({ sourcePath, userDataPath, name: '../invalid' }));
+});

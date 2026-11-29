@@ -54,6 +54,7 @@
             <div class="project-menu" id="projectMenu" hidden>
               <button type="button" data-project-act="open-folder">Открыть папку…</button>
               <button type="button" data-project-act="create-folder">Создать папку…</button>
+              <button type="button" data-project-act="create-worktree">Создать рабочую копию Git…</button>
               <button type="button" data-project-act="add-ssh">Подключить SSH…</button>
             </div>
           </div>
@@ -166,7 +167,7 @@
               <textarea
                 id="composerInput"
                 rows="3"
-                placeholder="Напишите задачу… /skills — навыки проекта"
+                placeholder="Напишите задачу… /plan — план · /skills — навыки"
                 autofocus
               ></textarea>
               <div class="composer-attachments" id="composerAttachments" hidden></div>
@@ -419,6 +420,12 @@
           <label>Название <input id="providerName" type="text" maxlength="80" placeholder="Например, DeepSeek для кода"></label>
           <label>URL API <input id="providerUrl" type="url" placeholder="https://api.deepseek.com" required></label>
           <label>Модель <input id="providerModel" type="text" placeholder="Идентификатор у провайдера" required></label>
+          <label>Инструменты
+            <select id="providerToolProtocol">
+              <option value="native">Нативные вызовы API</option>
+              <option value="text">Текстовый режим</option>
+            </select>
+          </label>
           <label>API-ключ <input id="providerKey" type="password" autocomplete="new-password"></label>
           <div>
             <button type="submit" class="btn-secondary" id="providerSave">Проверить и сохранить</button>
