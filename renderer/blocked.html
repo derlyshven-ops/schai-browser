@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Сайт заблокирован</title>
+    <style>
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background: #3b0a10;
+        color: #fff6f7;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        padding: 32px 20px;
+        background:
+          radial-gradient(900px 420px at 50% -10%, rgba(255, 40, 70, 0.35), transparent 55%),
+          linear-gradient(180deg, #5a1018, #2a070c 70%);
+      }
+      .card {
+        width: min(640px, 100%);
+        padding: 28px 28px 24px;
+        border-radius: 18px;
+        border: 1px solid rgba(255, 180, 180, 0.22);
+        background: rgba(18, 6, 8, 0.72);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      }
+      .kicker {
+        margin: 0 0 8px;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffb4b8;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-size: 28px;
+        line-height: 1.15;
+      }
+      .url {
+        margin: 0 0 16px;
+        word-break: break-all;
+        color: #ffd6d8;
+        font-size: 13px;
+      }
+      p {
+        margin: 0 0 14px;
+        line-height: 1.45;
+        color: #ffe7e8;
+      }
+      .reasons {
+        margin: 0 0 18px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.28);
+        font-size: 13px;
+        display: none;
+      }
+      .reasons.show { display: block; }
+      .reasons li { margin: 0 0 6px; }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      button {
+        min-height: 40px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 10px;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .primary { background: #fff; color: #3b0a10; }
+      .ghost { background: rgba(255,255,255,0.08); color: #fff; }
+      .danger { background: transparent; color: #ffc7ca; text-decoration: underline; }
+      .note { margin-top: 16px; font-size: 12px; color: #e8b4b7; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <p class="kicker">Schai Защита</p>
+      <h1>Этот сайт опасен</h1>
+      <p class="url" id="blockedUrl"></p>
+      <p>
+        Переход заблокирован: фишинг, вредонос или кража данных.
+        Можно вернуться назад или открыть сайт на свой страх и риск.
+      </p>
+      <ul class="reasons" id="reasons"></ul>
+      <div class="actions">
+        <button type="button" class="primary" id="backBtn">Назад</button>
+        <button type="button" class="ghost" id="detailsBtn">Подробнее</button>
+        <button type="button" class="danger" id="proceedBtn">Всё равно открыть</button>
+      </div>
+      <p class="note" id="sourceNote"></p>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const target = params.get('u') || params.get('url') || '';
+      const reasons = String(params.get('reasons') || '')
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const source = params.get('source') || '';
+      document.getElementById('blockedUrl').textContent = target;
+      const box = document.getElementById('reasons');
+      if (reasons.length) {
+        box.innerHTML = reasons.map((r) => `<li>${r.replace(/[<>&]/g, '')}</li>`).join('');
+      }
+      const note = document.getElementById('sourceNote');
+      if (source === 'google') {
+        note.textContent = 'Проверено через Google Safe Browsing.';
+      } else if (source === 'local') {
+        note.textContent = 'Локальные признаки Schai. Полная база Google недоступна без ключа API.';
+      } else {
+        note.textContent = 'Проверка Schai. Решение можно отменить только вручную.';
+      }
+      document.getElementById('detailsBtn').addEventListener('click', () => {
+        box.classList.toggle('show');
+      });
+      document.getElementById('backBtn').addEventListener('click', () => {
+        window.schaiBlocked?.back();
+      });
+      document.getElementById('proceedBtn').addEventListener('click', () => {
+        window.schaiBlocked?.proceed();
+      });
+    </script>
+  </body>
+</html>

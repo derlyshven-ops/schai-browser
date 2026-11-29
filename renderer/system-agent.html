@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob: data:; img-src 'self' data: blob: file:; media-src 'self' blob: file:; frame-src 'self' file: blob:; font-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Schai Agent</title>
+    <link rel="stylesheet" href="system-agent.css" />
+    <link
+      rel="stylesheet"
+      data-name="vs/editor/editor.main"
+      href="../node_modules/monaco-editor/min/vs/editor/editor.main.css"
+    />
+  </head>
+  <body>
+    <header class="topbar" aria-label="Верхняя панель">
+      <div class="topbar-left">
+        <span class="topbar-logo" data-open-schai title="Открыть schai.ru" role="link" tabindex="0"><span class="dot"></span></span>
+        <span class="topbar-app">Schai Agent</span>
+        <span class="topbar-sep" aria-hidden="true">/</span>
+        <button type="button" class="chip" id="topProjectBtn" title="Проект"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span id="topProjectName">Проект</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      </div>
+      <div class="topbar-right">
+        <span class="pill pill-ok billing-tokens" id="billingTokens" title="Остаток токенов на schai.ru" aria-live="polite"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span id="billingTokensText">токены: —</span></span>
+        <button type="button" class="btn-primary btn-compact" id="openTariffsBtn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Токены</button>
+        <button type="button" class="chip chip-profile" id="profileChip" title="Профиль на schai.ru"><span class="avatar" id="profileAvatar">S</span><span id="profileName">schai.ru</span><span id="billingStatus" hidden>Агент работает через аккаунт schai.ru</span></button>
+        <button type="button" class="btn-icon-sm" id="topSettingsBtn" title="Настройки: ПК, SSH, память" aria-label="Настройки"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      </div>
+    </header>
+    <div class="app">
+      <nav class="activity" aria-label="Разделы">
+        <button type="button" class="act active" id="actChat" title="Чаты" aria-label="Чаты"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H8l-5 3 1.5-4.5A8 8 0 1 1 21 12z"/></svg></button>
+        <button type="button" class="act" data-layout-toggle="editor" title="Файлы" aria-label="Файлы"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+        <button type="button" class="act" data-layout-toggle="explorer" title="Проводник" aria-label="Проводник"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 20V10"/></svg></button>
+        <button type="button" class="act" data-layout-toggle="panels" title="Терминал" aria-label="Терминал"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5M12 17h7"/></svg></button>
+        <span class="act-spacer" aria-hidden="true"></span>
+        <button type="button" class="act" data-open-setup="ssh" title="Серверы по SSH" aria-label="Серверы по SSH"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></button>
+        <button type="button" class="act" data-open-setup="memory" title="Память помощника" aria-label="Память помощника"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a4 4 0 0 0-4 4v1a4 4 0 0 0-3 4 4 4 0 0 0 3 4v1a4 4 0 0 0 8 0v-1a4 4 0 0 0 3-4 4 4 0 0 0-3-4V7a4 4 0 0 0-4-4z"/><path d="M12 3v18"/></svg></button>
+      </nav>
+      <aside class="rail" id="agentRail" aria-label="Проекты и чаты">
+        <div class="rail-top">
+          <div class="brand" data-open-schai title="Открыть schai.ru" role="link" tabindex="0">
+            <img src="assets/logo.png" alt="Schai" />
+            <div>
+              <strong>Schai</strong>
+              <span>Agent · IDE</span>
+            </div>
+          </div>
+          <div class="project-new-wrap">
+            <button type="button" class="btn-primary" id="newProjectBtn">Новый проект ▾</button>
+            <div class="project-menu" id="projectMenu" hidden>
+              <button type="button" data-project-act="open-folder">Открыть папку…</button>
+              <button type="button" data-project-act="create-folder">Создать папку…</button>
+              <button type="button" data-project-act="add-ssh">Подключить SSH…</button>
+            </div>
+          </div>
+          <p class="section-hint rail-section-label">Проекты</p>
+          <div class="project-list" id="projectList"></div>
+          <div class="rail-bots" id="railBots" hidden>
+            <p class="section-hint rail-section-label">Боты schai.ru</p>
+            <div class="bot-list" id="botList"></div>
+          </div>
+        </div>
+        <div class="rail-chats">
+          <div class="rail-chats-head">
+            <p class="section-hint rail-section-label">Чаты проекта</p>
+            <button type="button" class="btn-ghost btn-compact" id="newChatBtn">Новый чат</button>
+          </div>
+          <div class="chat-list" id="chatList"></div>
+        </div>
+        <div class="rail-foot">
+          <button type="button" class="btn-ghost" id="openSetupBtn">ПК · SSH · Память</button>
+          <p class="local-note">Проекты, чаты и память — только на этом ПК</p>
+        </div>
+      </aside>
+
+      <div
+        class="split-v"
+        id="splitRail"
+        role="separator"
+        aria-orientation="vertical"
+        title="Потяните, чтобы изменить ширину меню"
+      ></div>
+
+      <div class="workspace hide-panels hide-editor show-explorer">
+        <div class="center-column">
+          <div class="view-bar" aria-label="Вид окна">
+            <div class="view-toggles" title="Что показать на экране">
+              <button type="button" class="btn-ghost btn-compact" data-layout-toggle="editor">Файлы</button>
+              <button type="button" class="btn-ghost btn-compact" data-layout-toggle="explorer">Проводник</button>
+              <button type="button" class="btn-ghost btn-compact" data-layout-toggle="panels">Терминал</button>
+            </div>
+            <span class="view-bar-hint">Тяните края блоков мышью, чтобы изменить размер</span>
+          </div>
+
+          <section class="editor-pane" aria-label="Редактор файлов">
+            <div class="editor-toolbar">
+              <div class="editor-tabs" id="editorTabs"></div>
+              <div class="editor-actions">
+                <button type="button" class="btn-ghost btn-compact" id="editorPreviewBtn" title="Открыть в браузере Schai">
+                  В браузере
+                </button>
+                <button type="button" class="btn-ghost btn-compact" id="editorSaveBtn" disabled>
+                  Сохранить
+                </button>
+              </div>
+            </div>
+            <div class="editor-body">
+              <div class="editor-host" id="editorHost"></div>
+              <div class="editor-viewer" id="editorViewer" hidden>
+                <div class="editor-viewer-head">
+                  <span id="editorViewerName"></span><span class="editor-viewer-kind" id="editorViewerKind"></span>
+                  <span class="editor-viewer-actions">
+                    <button type="button" class="btn-ghost btn-compact" id="editorViewerOpen" title="Открыть файл в программе macOS по умолчанию">Открыть в программе</button>
+                    <button type="button" class="btn-ghost btn-compact" id="editorViewerClose" title="Закрыть просмотр">✕</button>
+                  </span>
+                </div>
+                <div class="editor-viewer-body" id="editorViewerBody"></div>
+              </div>
+              <div class="editor-empty visible" id="editorEmpty">
+                <h2>Перетащите файл сюда</h2>
+                <p>Документ, таблица, PDF, фото или код: файл откроется здесь, а чат останется справа. Или выберите файл в проводнике. Правки и сохранение попросите у помощника в чате.</p>
+              </div>
+            </div>
+          </section>
+
+          <div class="split-h" id="splitEditor" role="separator" aria-orientation="horizontal" title="Потяните, чтобы изменить высоту файлов"></div>
+
+          <main class="stage" aria-label="Чат помощника">
+            <header class="stage-head">
+              <div>
+                <h1 id="chatTitle">Новый чат</h1>
+                <p id="workspaceLabel">Workspace: —</p>
+              </div>
+              <div class="head-actions">
+                <div class="mode-pill" title="Помощник может выполнять действия на вашем ПК после подтверждения">
+                  <span class="dot"></span>
+                  Помощник
+                </div>
+              </div>
+            </header>
+
+
+
+            <div class="stage-scroll" id="stageScroll">
+              <section class="transcript" id="transcript" aria-live="polite"></section>
+
+              <section class="empty" id="emptyState">
+                <img src="assets/logo.png" alt="Schai" data-open-schai title="Открыть schai.ru" />
+                <h2 class="stencil">Чем займёмся?</h2>
+                <p>Файлы, сайт, сервер или задачи на этом ПК. Помощник сам выберет инструменты и покажет каждый шаг.</p>
+                <div class="suggestions">
+                  <button type="button" data-query="Что находится на рабочем столе?"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Что на рабочем столе</button>
+                  <button type="button" data-query="Покажи статус git"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5c0-4-3-5.5-7-5.5H8"/></svg>Статус проекта</button>
+                  <button type="button" data-query="Построй индекс и найди auth"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Найти в коде</button>
+                  <button type="button" data-query="Что находится в workspace?"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Папка проекта</button>
+                  <button type="button" data-query="Проверь, что с сервером schai.ru: место на диске, нагрузка, ошибки в логах"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Что с сервером</button>
+                </div>
+              </section>
+            </div>
+
+            <form class="composer" id="composerForm">
+              <textarea
+                id="composerInput"
+                rows="3"
+                placeholder="Напишите задачу… Enter — отправить · Shift+Enter — новая строка"
+                autofocus
+              ></textarea>
+              <div class="composer-attachments" id="composerAttachments" hidden></div>
+              <div class="composer-bar">
+                <div class="composer-left">
+                  <button type="button" class="btn-icon" id="attachFileBtn" title="Прикрепить файл" aria-label="Прикрепить файл"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg></button>
+                  <label class="model-wrap">
+                    <span>Модель</span>
+                    <select id="modelSelect"></select>
+                  </label>
+                  <span class="hint" id="modelPriceHint">Стоимость спишется токенами Schai</span>
+                  <span class="hint bot-mode-hint" id="botModeHint"></span>
+                  <div class="approval-seg" id="approvalSeg" role="group" aria-label="Подтверждение действий" title="Ручной — спрашивать перед каждым действием. Авто — спрашивать только перед опасными (удаление, sudo, ключи, системные папки).">
+                    <button type="button" class="seg active" data-approval="manual">Ручной</button>
+                    <button type="button" class="seg" data-approval="auto">Авто</button>
+                  </div>
+                </div>
+                <button type="submit" class="btn-send" id="sendBtn" title="Отправить (Enter)" aria-label="Отправить"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+              </div>
+            </form>
+          </main>
+        </div>
+
+        <div class="split-v" id="splitExplorer" role="separator" aria-orientation="vertical" title="Потяните, чтобы изменить ширину проводника"></div>
+
+        <aside class="explorer" id="explorerRoot" aria-label="Проводник файлов">
+          <div class="explorer-head">
+            <div class="explorer-title">Проводник</div>
+            <button type="button" class="btn-icon" id="explorerRefreshBtn" title="Обновить список">↻</button>
+          </div>
+          <p class="section-hint">
+            Папки и файлы на этом Mac или на SSH-сервере. Клик по файлу открывает его в центре.
+          </p>
+          <label class="explorer-source">
+            <span>Откуда смотреть</span>
+            <select id="explorerSource"></select>
+          </label>
+          <div class="explorer-places" id="explorerPlaces"></div>
+          <div class="explorer-path" id="explorerPath" title=""></div>
+          <div class="explorer-tree" id="explorerTree"></div>
+          <p class="explorer-error" id="explorerError" hidden></p>
+        </aside>
+
+        <div class="split-h split-panels" id="splitPanels" role="separator" aria-orientation="horizontal" title="Потяните, чтобы изменить высоту терминала"></div>
+
+        <section class="ide-panels" aria-label="Нижняя панель">
+          <div class="panel-tabs">
+            <button type="button" class="panel-tab active" data-panel="terminal">Терминал</button>
+            <button type="button" class="panel-tab" data-panel="composer" hidden>Правки</button>
+            <button type="button" class="panel-tab" data-panel="git" hidden>Git</button>
+            <button type="button" class="panel-tab" data-panel="search" hidden>Поиск</button>
+            <button type="button" class="panel-tab" data-panel="checkpoints" hidden>Снимки</button>
+            <button type="button" class="panel-tab" data-panel="rules" hidden>Правила</button>
+            <button type="button" class="panel-tab" data-panel="mcp" hidden>Подключения</button>
+            <button type="button" class="panel-tab" data-panel="jobs" hidden>Фон</button>
+            <button type="button" class="panel-tab" data-panel="debug" hidden>Отладка</button>
+            <button type="button" class="panel-close" id="panelCloseBtn" title="Скрыть панель">×</button>
+          </div>
+
+          <div class="panel-page active" data-panel="terminal">
+            <p class="section-hint">
+              Командная строка компьютера. Введите команду (например <code>dir</code> или
+              <code>git status</code>) и нажмите «Выполнить». Нужна только если помощник или вы
+              запускаете команды вручную.
+            </p>
+            <div class="panel-actions">
+              <input id="termCommand" type="text" placeholder="Команда… например: dir" />
+              <button type="button" class="btn-secondary btn-compact" id="termRunBtn">Выполнить</button>
+            </div>
+            <pre id="termOutput" class="panel-scroll mono term-output"></pre>
+          </div>
+
+          <div class="panel-page" data-panel="composer">
+            <p class="section-hint">
+              Массовые правки сразу в нескольких файлах. Обычно это делает помощник из чата.
+              «Предпросмотр» покажет изменения, «Применить» запишет их и сделает снимок на всякий случай.
+            </p>
+            <textarea
+              id="composerInputPanel"
+              rows="4"
+              placeholder="План правок от помощника или JSON {files:[{path,content}]}"
+            ></textarea>
+            <div class="panel-actions">
+              <button type="button" class="btn-secondary btn-compact" id="composerPreviewBtn">
+                Предпросмотр
+              </button>
+              <button type="button" class="btn-primary btn-compact" id="composerApplyBtn">
+                Применить + снимок
+              </button>
+            </div>
+            <div id="composerDiffBox" class="panel-scroll mono"></div>
+          </div>
+
+          <div class="panel-page" data-panel="git">
+            <p class="section-hint">
+              История изменений проекта (Git). «Обновить» — что изменилось. «Сохранить версию» —
+              зафиксировать текущее состояние с коротким описанием. «PR» — запрос на слияние в
+              удалённый репозиторий (если настроен).
+            </p>
+            <div class="panel-actions">
+              <button type="button" class="btn-ghost btn-compact" id="gitRefreshBtn">Обновить</button>
+              <input id="gitCommitMsg" type="text" placeholder="Кратко: что изменили" />
+              <button type="button" class="btn-secondary btn-compact" id="gitCommitBtn">
+                Сохранить версию
+              </button>
+              <button type="button" class="btn-ghost btn-compact" id="gitPrBtn">PR</button>
+            </div>
+            <pre id="gitStatusBox" class="panel-scroll mono"></pre>
+            <pre id="gitDiffBox" class="panel-scroll mono"></pre>
+            <p id="gitCommitResult" class="muted"></p>
+          </div>
+
+              <div class="panel-page" data-panel="search">
+                <p class="section-hint">
+                  Семантический поиск (нейросеть MiniLM embeddings). Сначала «Построить индекс»,
+                  затем опишите смысл — например «проверка входа пользователя».
+                </p>
+                <div class="panel-actions">
+                  <button type="button" class="btn-secondary btn-compact" id="indexBuildBtn">
+                    Построить индекс
+                  </button>
+                  <input id="indexQuery" type="text" placeholder="Что ищем в проекте…" />
+                  <button type="button" class="btn-ghost btn-compact" id="indexSearchBtn">Найти</button>
+                  <button type="button" class="btn-ghost btn-compact" id="lspStatusBtn">LSP</button>
+                  <span id="indexStatus" class="muted"></span>
+                </div>
+                <pre id="lspStatusBox" class="panel-scroll mono" hidden></pre>
+                <pre id="indexResults" class="panel-scroll mono"></pre>
+              </div>
+
+          <div class="panel-page" data-panel="checkpoints">
+            <p class="section-hint">
+              Точки восстановления. Перед крупными правками помощник может сделать снимок —
+              отсюда можно вернуть файлы назад одной кнопкой.
+            </p>
+            <div id="checkpointList" class="panel-scroll"></div>
+          </div>
+
+          <div class="panel-page" data-panel="rules">
+            <p class="section-hint">
+              Постоянные указания для помощника: как писать, чего не делать, стиль ответов.
+              Каждое правило — с новой строки. Сохраняется в папке проекта.
+            </p>
+            <label class="muted">Правила (по строке)</label>
+            <textarea id="rulesText" rows="4" placeholder="Например: отвечай кратко · не удаляй файлы без спроса"></textarea>
+            <label class="muted">Заметки (по строке)</label>
+            <textarea id="memoriesText" rows="3" placeholder="Что важно помнить о проекте"></textarea>
+            <div class="panel-actions">
+              <button type="button" class="btn-secondary btn-compact" id="rulesSaveBtn">
+                Сохранить правила
+              </button>
+              <span id="rulesSaveStatus" class="muted"></span>
+            </div>
+          </div>
+
+          <div class="panel-page" data-panel="mcp">
+            <p class="section-hint">
+              Внешние сервисы для помощника (MCP). Обычно подключает администратор или поддержка:
+              укажите название и адрес/команду, затем «Добавить». Если не знаете, что это —
+              можно не трогать.
+            </p>
+            <div id="mcpList" class="panel-scroll"></div>
+            <div class="panel-actions">
+              <input id="mcpName" type="text" placeholder="Название" />
+              <input id="mcpUrl" type="text" placeholder="Адрес https://…" />
+              <input id="mcpCommand" type="text" placeholder="Команда запуска (опц.)" />
+              <button type="button" class="btn-ghost btn-compact" id="mcpAddBtn">Добавить</button>
+              <span id="mcpProbeStatus" class="muted"></span>
+            </div>
+          </div>
+
+              <div class="panel-page" data-panel="jobs">
+                <p class="section-hint">
+                  Долгие задачи в фоне, пока вы продолжаете работать в чате. Опишите задачу и нажмите
+                  «Запустить» — прогресс появится в списке ниже.
+                </p>
+                <div class="panel-actions">
+                  <input id="bgPrompt" type="text" placeholder="Что сделать в фоне…" />
+                  <button type="button" class="btn-secondary btn-compact" id="bgStartBtn">Запустить</button>
+                </div>
+                <div id="jobsList" class="panel-scroll"></div>
+              </div>
+
+              <div class="panel-page" data-panel="debug">
+                <p class="section-hint">
+                  Отладка идёт во встроенном браузере Schai — не в Chrome и не во внешнем окне.
+                  Укажите адрес сайта (например http://localhost:3000) или откройте HTML-файл кнопкой
+                  «В браузере» в редакторе.
+                </p>
+                <div class="panel-actions">
+                  <input id="debugUrl" type="text" placeholder="http://localhost:3000" />
+                  <button type="button" class="btn-secondary btn-compact" id="debugOpenBtn">
+                    Открыть в Schai
+                  </button>
+                  <button type="button" class="btn-ghost btn-compact" id="debugDevtoolsBtn">
+                    + инструменты
+                  </button>
+                </div>
+                <p id="debugStatus" class="muted"></p>
+              </div>
+            </section>
+      </div>
+    </div>
+
+    <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+    <div class="drop-overlay" id="dropOverlay" hidden aria-hidden="true"><div class="drop-card">Отпустите, чтобы открыть файл и показать его помощнику</div></div>
+    <footer class="statusbar" aria-label="Состояние">
+      <div class="status-left">
+        <span class="status-item"><span class="dot ok" aria-hidden="true"></span>ПК готов</span>
+        <span class="status-item" id="statusSsh">SSH: —</span>
+        <span class="status-item" id="statusMemory">Память: вкл</span>
+      </div>
+      <div class="status-right">
+        <span class="status-item" id="statusModel">Schai GPT</span>
+        <span class="status-item ok-text" id="statusTokens">токены: —</span>
+        <span class="status-item" id="statusVersion"></span>
+      </div>
+    </footer>
+    <aside class="drawer" id="setupDrawer" hidden aria-label="Настройки агента">
+      <div class="drawer-head">
+        <h2>Настройки</h2>
+        <button type="button" class="btn-ghost" id="closeSetupBtn">Закрыть</button>
+      </div>
+
+      <section class="drawer-block">
+        <h3>Папка проекта</h3>
+        <p class="section-hint">
+          Рабочая папка, с которой работает помощник и проводник. Обычно это рабочий стол или
+          папка вашего проекта.
+        </p>
+        <p class="muted" id="setupWorkspace">—</p>
+        <button type="button" class="btn-secondary" id="pickWorkspaceBtn">Выбрать папку</button>
+      </section>
+
+      <section class="drawer-block">
+        <h3>Модели и стоимость</h3>
+        <p class="section-hint">
+          Те же модели, что на schai.ru: текст, картинки и видео. Рядом с названием — расход
+          токенов. Списание идёт с баланса вашего аккаунта Schai.
+        </p>
+        <label>
+          Модель по умолчанию
+          <select id="setupModelSelect"></select>
+        </label>
+        <p class="muted" id="setupModelHint">—</p>
+        <form id="externalProviderForm" autocomplete="off">
+          <h3>Свой API</h3>
+          <p class="section-hint">OpenAI-совместимый провайдер. Запросы, включая приложенный контекст, идут на указанный сервер и оплачиваются у провайдера.</p>
+          <label>URL API <input id="providerUrl" type="url" placeholder="https://api.deepseek.com" required></label>
+          <label>Модель <input id="providerModel" type="text" placeholder="Идентификатор у провайдера" required></label>
+          <label>API-ключ <input id="providerKey" type="password" autocomplete="new-password"></label>
+          <button type="submit" class="btn-secondary" id="providerSave">Проверить и сохранить</button>
+          <p id="providerStatus" class="muted" role="status"></p>
+        </form>
+      </section>
+
+      <section class="drawer-block">
+        <h3>Память на ПК</h3>
+        <p class="section-hint">
+          Как к вам обращаться и что помнить между чатами. Хранится только на этом компьютере.
+        </p>
+        <label>
+          Как обращаться
+          <input id="memoryName" type="text" placeholder="Имя" />
+        </label>
+        <label>
+          Заметки о вас
+          <textarea id="memoryNotes" rows="4" placeholder="Предпочтения, контекст, важные детали…"></textarea>
+        </label>
+        <button type="button" class="btn-secondary" id="saveMemoryBtn">Сохранить память</button>
+      </section>
+
+      <section class="drawer-block">
+        <h3>Интеграции schai.ru</h3>
+        <p class="section-hint">
+          Яндекс.Метрика, Google (почта/календарь/диск) и РСЯ подключаются в Личном помощнике на
+          сайте. Агент Desktop читает их через ваш вход Schai.
+        </p>
+        <p class="muted" id="integrationsHint">
+          Войдите на schai.ru в этом браузере, затем спросите в чате: «статус метрики» или «брифинг».
+        </p>
+      </section>
+
+      <section class="drawer-block">
+        <h3>SSH-серверы</h3>
+        <p class="section-hint">
+          Удалённые компьютеры по SSH. После добавления их можно выбрать в проводнике справа
+          (источник) и работать с файлами на сервере.
+        </p>
+        <div class="ssh-list" id="sshList"></div>
+        <form class="ssh-form" id="sshForm">
+          <div class="ssh-grid">
+            <input name="name" type="text" placeholder="Название" required />
+            <input name="host" type="text" placeholder="host / IP" required />
+            <input name="port" type="number" placeholder="22" value="22" />
+            <input name="username" type="text" placeholder="user" required />
+            <input name="password" type="password" placeholder="пароль (опц.)" />
+            <input name="privateKey" type="text" placeholder="путь к ключу или PEM (опц.)" />
+          </div>
+          <button type="submit" class="btn-secondary">Добавить / обновить</button>
+        </form>
+      </section>
+    </aside>
+
+    <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
+    <script src="ide/editor-host.js"></script>
+    <script src="ide/lsp-bridge.js"></script>
+    <script src="ide/explorer.js"></script>
+    <script src="ide/panels.js"></script>
+    <script src="ide/splitters.js"></script>
+    <script src="ide/layout.js"></script>
+    <script src="ide/at-mentions.js"></script>
+    <script src="ide/inline-edit.js"></script>
+    <script src="markdown.js"></script>
+    <script src="system-agent.js"></script>
+    <div id="agentTextPrompt" class="agent-text-prompt" hidden>
+      <div class="agent-text-prompt-card">
+        <h2 id="agentTextPromptTitle">Ввод</h2>
+        <p id="agentTextPromptMessage"></p>
+        <input id="agentTextPromptInput" type="text" autocomplete="off" spellcheck="false" />
+        <div class="agent-text-prompt-actions">
+          <button type="button" id="agentTextPromptCancel">Отмена</button>
+          <button type="button" id="agentTextPromptOk" class="primary">Сохранить</button>
+        </div>
+      </div>
+    </div>
+    <style>
+      .agent-text-prompt {
+        position: fixed;
+        inset: 0;
+        z-index: 10050;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.55);
+      }
+      .agent-text-prompt[hidden] {
+        display: none !important;
+      }
+      .agent-text-prompt-card {
+        width: min(400px, calc(100vw - 32px));
+        padding: 20px;
+        border-radius: 14px;
+        background: #171820;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .agent-text-prompt-card h2 {
+        margin: 0 0 8px;
+        font-size: 16px;
+      }
+      .agent-text-prompt-card p {
+        margin: 0 0 10px;
+        font-size: 13px;
+        opacity: 0.75;
+      }
+      .agent-text-prompt-card input {
+        width: 100%;
+        box-sizing: border-box;
+        margin-bottom: 14px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: #0f1015;
+        color: inherit;
+      }
+      .agent-text-prompt-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .agent-text-prompt-actions button {
+        border: 0;
+        border-radius: 10px;
+        padding: 8px 12px;
+        cursor: pointer;
+        background: rgba(255, 255, 255, 0.08);
+        color: inherit;
+      }
+      .agent-text-prompt-actions button.primary {
+        background: #ff5a87;
+        color: #fff;
+      }
+    </style>
+  </body>
+</html>

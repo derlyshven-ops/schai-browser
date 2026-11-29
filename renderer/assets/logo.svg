@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Schai">
+  <defs>
+    <linearGradient id="ring" x1="18%" y1="12%" x2="82%" y2="88%">
+      <stop offset="0%" stop-color="#ff6b93"/>
+      <stop offset="50%" stop-color="#ff3366"/>
+      <stop offset="100%" stop-color="#d91a4d"/>
+    </linearGradient>
+    <linearGradient id="core" x1="30%" y1="20%" x2="70%" y2="80%">
+      <stop offset="0%" stop-color="#ff7a9c"/>
+      <stop offset="55%" stop-color="#ff3366"/>
+      <stop offset="100%" stop-color="#c41445"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="42" fill="none" stroke="url(#ring)" stroke-width="8"/>
+  <circle cx="64" cy="64" r="20" fill="url(#core)"/>
+  <circle cx="58" cy="58" r="5.5" fill="#ffffff" fill-opacity="0.25"/>
+</svg>

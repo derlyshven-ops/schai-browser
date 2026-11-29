@@ -1,0 +1,113 @@
+# macOS build config for Schai Desktop.
+#
+# Self-contained on purpose: `electron-builder --config electron-builder.mac.yml`
+# ignores the `build` block in package.json, so the Windows pipeline (nsis /
+# portable / signAndEditExecutable / forceCodeSigning) cannot leak into a Mac
+# build and vice versa.
+#
+# Only the `dir` target is produced here. scripts/build-mac.sh then ad-hoc
+# signs the .app (required on Apple Silicon) and wraps it into a .dmg with
+# hdiutil — far fewer moving parts than electron-builder's dmg-builder.
+
+appId: ru.schai.desktop
+productName: Schai
+copyright: Copyright © Schai
+
+directories:
+  output: out-build-mac
+  buildResources: build
+
+icon: build/icon.icns
+
+files:
+  - electron/**/*
+  - renderer/**/*
+  - resources/**/*
+  - '!resources/extensions/**'
+  - package.json
+  - LICENSE
+  - NOTICE
+  - build/icon.icns
+  - build/icon.png
+  - build/icon-512.png
+  - '!**/node_modules/monaco-editor/dev/**'
+  - '!**/node_modules/monaco-editor/esm/**'
+  - '!**/node_modules/monaco-editor/min-maps/**'
+  - '!**/node_modules/@xenova/transformers/.cache/**'
+  - '!**/node_modules/onnxruntime-web/**'
+
+extraResources:
+  - from: build/update-public-key.pem
+    to: update-public-key.pem
+
+asarUnpack:
+  - '**/node_modules/ssh2/**/*'
+  - '**/node_modules/@xenova/transformers/**/*'
+  - '**/node_modules/onnxruntime-node/**/*'
+  - '**/node_modules/sharp/**/*'
+  - '**/node_modules/@img/**/*'
+
+extraMetadata:
+  main: electron/main.js
+
+# No Apple Developer certificate — the app is ad-hoc signed by build-mac.sh
+# instead. Leaving this true would abort the build outright.
+forceCodeSigning: false
+
+protocols:
+  - name: Schai
+    schemes:
+      - schai
+  - name: Web site URL
+    role: Viewer
+    schemes:
+      - http
+      - https
+
+fileAssociations:
+  - ext: html
+    name: HTML Document
+    role: Viewer
+    rank: Alternate
+  - ext: htm
+    name: HTML Document
+    role: Viewer
+    rank: Alternate
+  - ext: xhtml
+    name: XHTML Document
+    role: Viewer
+    rank: Alternate
+  - ext: svg
+    name: SVG Image
+    role: Viewer
+    rank: Alternate
+
+# Восстановлено 16.10.2026 по Info.plist опубликованной 0.45.190 (исходный файл удалён при чистке Mac).
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dir
+  identity: null
+  minimumSystemVersion: '11.0'
+  extendInfo:
+    NSAppleEventsUsageDescription: Schai-агент управляет приложениями по вашему запросу.
+    NSCameraUsageDescription: Schai запрашивает камеру для сайтов, которым вы дали разрешение.
+    NSMicrophoneUsageDescription: Schai запрашивает микрофон для сайтов и голосового ввода агента.
+    NSLocationWhenInUseUsageDescription: Schai передаёт геопозицию сайтам, которым вы дали разрешение.
+    NSDesktopFolderUsageDescription: Schai-агенту нужен доступ к папке «Рабочий стол» для работы с вашими файлами.
+    NSDocumentsFolderUsageDescription: Schai-агенту нужен доступ к папке «Документы» для работы с вашими файлами.
+    NSDownloadsFolderUsageDescription: Schai сохраняет загрузки в папку «Загрузки».
+    NSUserNotificationsUsageDescription: Schai показывает уведомления сайтов, которым вы дали разрешение.
+    NSUserNotificationAlertStyle: alert
+    NSCameraUseContinuityCameraDeviceType: true
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: HTML document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - public.html
+      - CFBundleTypeName: XHTML document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - public.xhtml

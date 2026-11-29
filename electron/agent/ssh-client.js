@@ -1,0 +1,297 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { verifyOrPromptHostKey } = require('./ssh-host-keys');
+
+function loadSsh2() {
+  try {
+    return require('ssh2');
+  } catch (err) {
+    throw new Error(
+      'SSH недоступен: модуль ssh2 не установлен в этой сборке. Переустановите Schai.'
+    );
+  }
+}
+
+function expandKeyPath(input) {
+  let p = String(input || '').trim();
+  if (!p) return '';
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/') || p.startsWith('~\\')) p = path.join(os.homedir(), p.slice(2));
+  return path.resolve(p);
+}
+
+function looksLikePem(text) {
+  return /BEGIN[\w\s]+PRIVATE KEY/.test(String(text || ''));
+}
+
+function looksLikeKeyPath(text) {
+  const s = String(text || '').trim();
+  if (!s || looksLikePem(s)) return false;
+  if (s.includes('\n')) return false;
+  if (s.startsWith('~')) return true;
+  if (/^[A-Za-z]:[\\/]/.test(s)) return true;
+  if (s.startsWith('/') || s.startsWith('\\')) return true;
+  if (/\.(pem|key|ppk)$/i.test(s)) return true;
+  if (s.includes('/') || s.includes('\\')) return true;
+  return false;
+}
+
+function resolvePrivateKey(privateKey) {
+  const raw = String(privateKey || '');
+  if (!raw.trim()) return '';
+  if (looksLikePem(raw)) return raw;
+  if (!looksLikeKeyPath(raw)) return raw;
+  const filePath = expandKeyPath(raw);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`SSH ключ не найден: ${filePath}`);
+  }
+  return fs.readFileSync(filePath, 'utf8');
+}
+
+function connect(hostConfig) {
+  return new Promise((resolve, reject) => {
+    const { Client } = loadSsh2();
+    const conn = new Client();
+    const cfg = {
+      host: hostConfig.host,
+      port: hostConfig.port || 22,
+      username: hostConfig.username,
+      readyTimeout: 20000,
+      hostHash: 'sha256',
+      hostVerifier: (hashedKey, callback) => {
+        verifyOrPromptHostKey({
+          userDataPath: hostConfig.userDataPath,
+          host: hostConfig.host,
+          port: hostConfig.port || 22,
+          keyHash: hashedKey,
+          win: hostConfig.win,
+          noPrompt: !!hostConfig.noPrompt,
+        })
+          .then((ok) => callback(!!ok))
+          .catch(() => callback(false));
+      },
+    };
+    if (hostConfig.privateKey) {
+      try {
+        cfg.privateKey = resolvePrivateKey(hostConfig.privateKey);
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      if (hostConfig.passphrase) cfg.passphrase = hostConfig.passphrase;
+    } else if (hostConfig.password) {
+      cfg.password = hostConfig.password;
+    } else {
+      reject(new Error('Для SSH нужен пароль или private key'));
+      return;
+    }
+    conn
+      .on('ready', () => resolve(conn))
+      .on('error', reject)
+      .connect(cfg);
+  });
+}
+
+function getSftp(conn) {
+  return new Promise((resolve, reject) => {
+    conn.sftp((err, sftp) => (err ? reject(err) : resolve(sftp)));
+  });
+}
+
+async function sshExec(hostConfig, command, timeoutMs = 30000) {
+  const conn = await connect(hostConfig);
+  try {
+    return await new Promise((resolve, reject) => {
+      let stdout = '';
+      let stderr = '';
+      const timer = setTimeout(() => {
+        conn.end();
+        reject(new Error('SSH timeout'));
+      }, timeoutMs);
+      conn.exec(command, (err, stream) => {
+        if (err) {
+          clearTimeout(timer);
+          reject(err);
+          return;
+        }
+        stream
+          .on('close', (code) => {
+            clearTimeout(timer);
+            resolve({
+              code,
+              stdout: stdout.slice(0, 4000),
+              stderr: stderr.slice(0, 2000),
+            });
+          })
+          .on('data', (d) => {
+            stdout += d.toString('utf8');
+          });
+        stream.stderr.on('data', (d) => {
+          stderr += d.toString('utf8');
+        });
+      });
+    });
+  } finally {
+    conn.end();
+  }
+}
+
+async function sftpList(hostConfig, remotePath) {
+  const conn = await connect(hostConfig);
+  try {
+    const sftp = await getSftp(conn);
+    const target = String(remotePath || '.').trim() || '.';
+    const list = await new Promise((resolve, reject) => {
+      sftp.readdir(target, (err, entries) => (err ? reject(err) : resolve(entries || [])));
+    });
+    const items = list
+      .map((entry) => {
+        const attrs = entry.attrs || {};
+        const isDir = typeof attrs.isDirectory === 'function'
+          ? attrs.isDirectory()
+          : !!(attrs.mode & 0o040000) || String(entry.longname || '').startsWith('d');
+        const name = entry.filename;
+        const joined =
+          target === '.'
+            ? name
+            : `${String(target).replace(/\/+$/, '')}/${name}`.replace(/\/+/g, '/');
+        return {
+          name,
+          type: isDir ? 'folder' : 'file',
+          path: joined,
+        };
+      })
+      .filter((item) => item.name !== '.' && item.name !== '..')
+      .sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
+        return a.name.localeCompare(b.name, 'ru', { sensitivity: 'base' });
+      });
+    return { path: target, root: 'ssh', hostId: hostConfig.id || null, items };
+  } finally {
+    conn.end();
+  }
+}
+
+async function sftpRead(hostConfig, remotePath, opts = {}) {
+  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : 512 * 1024;
+  const maxChars = Number(opts.maxChars) > 0 ? Number(opts.maxChars) : 20000;
+  const conn = await connect(hostConfig);
+  try {
+    const sftp = await getSftp(conn);
+    const buf = await new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      const stream = sftp.createReadStream(remotePath);
+      stream.on('data', (c) => {
+        total += c.length;
+        if (total > maxBytes) {
+          stream.destroy();
+          reject(new Error(`Удалённый файл > ${Math.round(maxBytes / 1024)} КБ`));
+          return;
+        }
+        chunks.push(c);
+      });
+      stream.on('error', reject);
+      stream.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+    return {
+      path: remotePath,
+      root: 'ssh',
+      hostId: hostConfig.id || null,
+      content: buf.toString('utf8').slice(0, maxChars),
+      size: buf.length,
+    };
+  } finally {
+    conn.end();
+  }
+}
+
+async function sftpWrite(hostConfig, remotePath, content) {
+  const conn = await connect(hostConfig);
+  try {
+    const sftp = await getSftp(conn);
+    await new Promise((resolve, reject) => {
+      const stream = sftp.createWriteStream(remotePath);
+      stream.on('error', reject);
+      stream.on('close', resolve);
+      stream.end(Buffer.from(String(content ?? ''), 'utf8'));
+    });
+    return { path: remotePath, root: 'ssh', hostId: hostConfig.id || null, ok: true };
+  } finally {
+    conn.end();
+  }
+}
+
+async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {
+  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : 16 * 1024 * 1024;
+  const buf = Buffer.isBuffer(localBuffer) ? localBuffer : Buffer.from(localBuffer || []);
+  if (buf.length > maxBytes) {
+    throw new Error(`Файл > ${Math.round(maxBytes / 1024 / 1024)} МБ`);
+  }
+  const conn = await connect(hostConfig);
+  try {
+    const sftp = await getSftp(conn);
+    await new Promise((resolve, reject) => {
+      const stream = sftp.createWriteStream(remotePath);
+      stream.on('error', reject);
+      stream.on('close', resolve);
+      stream.end(buf);
+    });
+    return {
+      path: remotePath,
+      root: 'ssh',
+      hostId: hostConfig.id || null,
+      ok: true,
+      bytes: buf.length,
+    };
+  } finally {
+    conn.end();
+  }
+}
+
+async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
+  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : 8 * 1024 * 1024;
+  const conn = await connect(hostConfig);
+  try {
+    const sftp = await getSftp(conn);
+    const buf = await new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      const stream = sftp.createReadStream(remotePath);
+      stream.on('data', (c) => {
+        total += c.length;
+        if (total > maxBytes) {
+          stream.destroy();
+          reject(new Error(`Удалённый файл > ${Math.round(maxBytes / 1024 / 1024)} МБ`));
+          return;
+        }
+        chunks.push(c);
+      });
+      stream.on('error', reject);
+      stream.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+    return {
+      path: remotePath,
+      root: 'ssh',
+      hostId: hostConfig.id || null,
+      buffer: buf,
+      size: buf.length,
+    };
+  } finally {
+    conn.end();
+  }
+}
+
+module.exports = {
+  sshExec,
+  sftpList,
+  sftpRead,
+  sftpWrite,
+  sftpUpload,
+  sftpReadBuffer,
+  resolvePrivateKey,
+  looksLikeKeyPath,
+};

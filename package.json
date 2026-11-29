@@ -1,0 +1,38 @@
+{
+  "name": "schai-browser",
+  "version": "0.45.209",
+  "description": "Schai Browser — браузер на Chromium со встроенным ИИ-агентом Schai GPT",
+  "main": "electron/main.js",
+  "author": "Schai",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@xenova/transformers": "^2.17.2",
+    "electron-updater": "^6.3.9",
+    "monaco-editor": "^0.52.2",
+    "pdfjs-dist": "^6.4.299",
+    "ssh2": "^1.16.0"
+  },
+  "enginesMeta": {
+    "electron": "43.2.0",
+    "chromium": "142.0.7444.177",
+    "syncedAt": "2026-08-02T22:15:33.444Z"
+  },
+  "productName": "Schai",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/derlyshven-ops/schai-browser.git"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "electron . --user-data-dir=./.dev-profile",
+    "test": "node scripts/test-agent-loop.js",
+    "build:mac": "bash scripts/build-mac.sh"
+  },
+  "devDependencies": {
+    "electron": "43.2.0",
+    "electron-builder": "26.15.3"
+  }
+}

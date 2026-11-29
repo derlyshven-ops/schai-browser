@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https: http:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Schai</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="shell agent-closed">
+      <header class="chrome">
+        <div class="brand-row">
+          <div class="tabs-cluster" id="tabsCluster">
+            <div class="tabs-shell" id="tabsShell">
+              <div class="tabs" id="tabs" aria-label="Вкладки"></div>
+            </div>
+            <button class="icon-btn new-tab-btn" id="newTabBtn" type="button" title="Новая вкладка (ПКМ — меню)">+</button>
+          </div>
+          <div class="brand-row-spacer" aria-hidden="true"></div>
+          <button class="agent-toggle" id="agentToggle" type="button" title="Агент">
+            <svg class="chrome-ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm0 2.2a6.8 6.8 0 0 1 6.4 4.6H5.6A6.8 6.8 0 0 1 12 5.2zm-7.3 6.6h14.6A7 7 0 0 1 12 19a7 7 0 0 1-7.3-7.2zM8 12a16 16 0 0 0 .4 3.2A16 16 0 0 0 12 16.8a16 16 0 0 0 3.6-1.6A16 16 0 0 0 16 12H8z"/>
+            </svg>
+            <span>Агент</span>
+          </button>
+          <div class="win-controls" aria-label="Управление окном">
+            <button type="button" class="win-btn" id="winMinBtn" title="Свернуть">─</button>
+            <button type="button" class="win-btn" id="winMaxBtn" title="Развернуть">□</button>
+            <button type="button" class="win-btn win-close" id="winCloseBtn" title="Закрыть">×</button>
+          </div>
+        </div>
+        <div class="nav-row">
+          <button class="icon-btn" id="backBtn" title="Назад">←</button>
+          <button class="profile-chip profile-chip-nav" id="profileChipNav" type="button" title="Профиль Schai">
+            <img id="profileAvatarNav" class="profile-avatar hidden" alt="" referrerpolicy="no-referrer" />
+            <span id="profileFallbackNav" class="profile-fallback">S</span>
+          </button>
+          <button class="icon-btn" id="forwardBtn" title="Вперёд">→</button>
+          <button class="icon-btn" id="reloadBtn" title="Обновить">↻</button>
+          <form id="urlForm" class="url-form">
+            <input
+              id="urlInput"
+              type="text"
+              spellcheck="false"
+              placeholder="Адрес, поиск или вопрос агенту"
+              autocomplete="off"
+              aria-autocomplete="list"
+              aria-controls="urlSuggest"
+              aria-expanded="false"
+              role="combobox"
+            />
+            <div
+              id="urlSuggest"
+              class="url-suggest hidden"
+              role="listbox"
+              aria-label="Подсказки из закладок и истории"
+            ></div>
+            <div class="zoom-controls" title="Масштаб страницы">
+              <button type="button" class="zoom-btn" id="zoomOutBtn" aria-label="Уменьшить">−</button>
+              <button type="button" class="zoom-label" id="zoomLabel" title="Сбросить масштаб">100%</button>
+              <button type="button" class="zoom-btn" id="zoomInBtn" aria-label="Увеличить">+</button>
+            </div>
+          </form>
+          <span class="incognito-badge hidden" id="incognitoBadge" title="История, cookies и данные сайтов не сохраняются">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.3 7.5 1.1-2h5.2l1.1 2H19v2H5v-2h3.3ZM7.5 11A3.5 3.5 0 1 1 4 14.5 3.5 3.5 0 0 1 7.5 11Zm9 0a3.5 3.5 0 1 1-3.5 3.5 3.5 3.5 0 0 1 3.5-3.5Zm-5.7 2.5h2.4v2h-2.4v-2ZM7.5 13A1.5 1.5 0 1 0 9 14.5 1.5 1.5 0 0 0 7.5 13Zm9 0a1.5 1.5 0 1 0 1.5 1.5 1.5 1.5 0 0 0-1.5-1.5Z"/></svg>
+            <span>Инкогнито</span>
+          </span>
+          <span class="mask-badge hidden" id="maskBadge" title="Вкладка Маска: изолированная session, модульный антидетект">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4.4 0 8 2.7 8 6.2V12c0 2.2-1.3 4.2-3.4 5.5L15 21l-1.2-2.1c-.6.1-1.2.2-1.8.2-4.4 0-8-2.7-8-6.2S7.6 3 12 3Zm-3.2 6.2a1.3 1.3 0 1 0 1.3 1.3 1.3 1.3 0 0 0-1.3-1.3Zm6.4 0a1.3 1.3 0 1 0 1.3 1.3 1.3 1.3 0 0 0-1.3-1.3ZM9.2 14.2c.9.8 1.8 1.2 2.8 1.2s1.9-.4 2.8-1.2"/></svg>
+            <span>Маска</span>
+          </span>
+          <button
+            class="icon-btn messages-btn"
+            id="messagesBtn"
+            title="Чаты Schai"
+            type="button"
+            aria-label="Чаты"
+          >
+            <svg class="messages-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 4h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8l-4 3v-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm2 4v2h12V8H6zm0 4v2h8v-2H6z"
+              />
+            </svg>
+            <span class="messages-badge hidden" id="messagesBadge">0</span>
+          </button>
+          <button class="icon-btn download-btn" id="downloadBtn" title="Загрузки" type="button">
+            <span aria-hidden="true">↓</span>
+            <span class="download-badge hidden" id="downloadBadge">1</span>
+          </button>
+          <button class="icon-btn" id="bookmarkBtn" title="В закладки">☆</button>
+          <div class="extensions-strip" id="extensionsStrip" aria-label="Расширения"></div>
+          <button class="icon-btn menu-btn" id="menuBtn" title="Меню браузера" type="button">⋮</button>
+        </div>
+
+        <div class="bookmarks-bar-row" id="bookmarksBarRow">
+          <div class="bookmarks-bar" id="bookmarksBar" title="Панель закладок"></div>
+          <span class="bm-all-btn-spacer" aria-hidden="true"></span>
+          <button type="button" class="bm-all-btn" id="bookmarksAllBtn">Все закладки</button>
+        </div>
+
+        <div class="password-save-bar hidden" id="passwordSaveBar" role="dialog" aria-live="polite">
+          <div class="password-save-copy">
+            <strong id="passwordSaveTitle">Сохранить пароль?</strong>
+            <span id="passwordSaveMeta"></span>
+          </div>
+          <div class="password-save-actions">
+            <button type="button" id="pwSaveBtn" class="pw-btn primary">Сохранить</button>
+            <button type="button" id="pwNeverBtn" class="pw-btn">Никогда</button>
+            <button type="button" id="pwDismissBtn" class="pw-btn ghost">Не сейчас</button>
+          </div>
+        </div>
+
+        <div class="password-save-bar password-autofill-bar hidden" id="passwordAutofillBar" role="dialog" aria-live="polite">
+          <div class="password-save-copy">
+            <strong>Подставить пароль?</strong>
+            <span id="passwordAutofillMeta"></span>
+          </div>
+          <div class="password-save-actions password-autofill-actions">
+            <select id="passwordAutofillAccounts" class="pw-btn password-autofill-accounts" aria-label="Сохранённый аккаунт" hidden></select>
+            <button type="button" id="pwAutofillBtn" class="pw-btn primary">Подставить</button>
+            <button type="button" id="pwAutofillDismiss" class="pw-btn ghost">Не сейчас</button>
+          </div>
+        </div>
+
+        <div class="lang-bar hidden" id="langBar" role="status">
+          <span class="lang-bar-text" id="langBarText">Страница на другом языке — перевести?</span>
+          <button type="button" class="lang-bar-btn primary" id="langTranslateBtn">Перевести</button>
+          <button type="button" class="lang-bar-btn" id="langNeverBtn">Не переводить</button>
+          <button type="button" class="lang-bar-btn" id="langAskBtn">Спросить агента</button>
+          <button type="button" class="find-close" id="langBarClose" title="Закрыть" aria-label="Закрыть">×</button>
+        </div>
+
+        <div class="lang-bar pay-bar hidden" id="payBar" role="status">
+          <span class="lang-bar-text" id="payBarText">Оплата не прошла (405). Открыть сайт без блокировки?</span>
+          <button type="button" class="lang-bar-btn primary" id="payBarYes">Без блокировки</button>
+          <button type="button" class="find-close" id="payBarClose" title="Скрыть" aria-label="Скрыть">×</button>
+        </div>
+
+        <div class="find-bar hidden" id="findBar" role="search" aria-label="Найти на странице">
+          <input
+            id="findInput"
+            type="search"
+            placeholder="Найти на странице"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Найти на странице"
+          />
+          <span class="find-count" id="findCount" aria-live="polite"></span>
+          <button type="button" class="find-nav" id="findPrevBtn" title="Назад">↑</button>
+          <button type="button" class="find-nav" id="findNextBtn" title="Далее">↓</button>
+          <button type="button" class="find-close" id="findCloseBtn" title="Закрыть" aria-label="Закрыть">×</button>
+        </div>
+
+        <div class="update-banner hidden" id="updateBanner" role="status" aria-live="polite">
+          <div class="update-banner-copy">
+            <strong id="updateBannerTitle">Доступно обновление Schai</strong>
+            <span id="updateBannerText">Можно скачать и установить новую версию.</span>
+          </div>
+          <div class="update-banner-actions">
+            <button type="button" class="btn-primary" id="updateBannerInstallBtn">Обновить</button>
+            <button type="button" class="btn-ghost" id="updateBannerLaterBtn">Позже</button>
+          </div>
+        </div>
+
+        <div class="vault-lock-bar hidden" id="vaultLockBar" role="dialog" aria-live="polite">
+          <div class="password-save-copy">
+            <strong>Хранилище паролей заблокировано</strong>
+            <span>Введите мастер-пароль, чтобы сохранять и подставлять пароли</span>
+          </div>
+          <div class="password-save-actions vault-unlock-row">
+            <input id="vaultUnlockInput" type="password" placeholder="Мастер-пароль" autocomplete="current-password" />
+            <button type="button" id="vaultUnlockBtn" class="pw-btn primary">Разблокировать</button>
+            <button type="button" id="vaultUnlockDismiss" class="pw-btn ghost">Скрыть</button>
+          </div>
+        </div>
+
+      </header>
+
+      <div class="mask-suggestion-backdrop hidden" id="maskSuggestion" role="dialog" aria-modal="true" aria-labelledby="maskSuggestionTitle">
+        <div class="mask-suggestion-card">
+          <button class="mask-suggestion-close" id="maskSuggestionClose" type="button" aria-label="Закрыть">×</button>
+          <div class="mask-suggestion-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3c4.4 0 8 2.7 8 6.2V12c0 2.2-1.3 4.2-3.4 5.5L15 21l-1.2-2.1c-.6.1-1.2.2-1.8.2-4.4 0-8-2.7-8-6.2S7.6 3 12 3Zm-3.2 6.2a1.3 1.3 0 1 0 1.3 1.3 1.3 1.3 0 0 0-1.3-1.3Zm6.4 0a1.3 1.3 0 1 0 1.3 1.3 1.3 1.3 0 0 0-1.3-1.3ZM9.2 14.2c.9.8 1.8 1.2 2.8 1.2s1.9-.4 2.8-1.2"/></svg>
+          </div>
+          <div class="mask-suggestion-label">Совместимость сайта</div>
+          <h2 id="maskSuggestionTitle">Не удалось войти?</h2>
+          <p id="maskSuggestionText">
+            Сайт может ограничивать нестандартные браузеры. Попробуйте открыть его в Маске с эмуляцией Google Chrome.
+          </p>
+          <div class="mask-suggestion-host" id="maskSuggestionHost"></div>
+          <div class="mask-suggestion-actions">
+            <button class="mask-suggestion-secondary" id="maskSuggestionDismiss" type="button">Не сейчас</button>
+            <button class="mask-suggestion-primary" id="maskSuggestionOpen" type="button">
+              Открыть в Маске
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="mask-suggestion-backdrop hidden" id="importOnboarding" role="dialog" aria-modal="true" aria-labelledby="importOnboardingTitle">
+        <div class="mask-suggestion-card import-onboarding-card">
+          <button class="mask-suggestion-close" id="importOnboardingClose" type="button" aria-label="Закрыть">×</button>
+          <div class="mask-suggestion-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M5 19h14"/></svg>
+          </div>
+          <div class="mask-suggestion-label">Переезд в Schai</div>
+          <h2 id="importOnboardingTitle">Импортировать из другого браузера?</h2>
+          <p>
+            Можно перенести закладки, историю и пароли из Chrome, Edge или Яндекс Браузера.
+            Позже это всегда доступно в Настройках → «Импорт из браузера».
+          </p>
+          <label class="import-onboarding-field">
+            <span>Профиль</span>
+            <select id="importOnboardingProfile"></select>
+          </label>
+          <div class="import-onboarding-checks">
+            <label><input id="importOnboardingBookmarks" type="checkbox" checked /> Закладки</label>
+            <label><input id="importOnboardingHistory" type="checkbox" checked /> История</label>
+            <label><input id="importOnboardingPasswords" type="checkbox" checked /> Пароли</label>
+          </div>
+          <p class="import-onboarding-status" id="importOnboardingStatus">Закройте исходный браузер перед импортом.</p>
+          <div class="mask-suggestion-actions">
+            <button class="mask-suggestion-secondary" id="importOnboardingLater" type="button">Позже</button>
+            <button class="mask-suggestion-secondary" id="importOnboardingSettings" type="button">В настройках</button>
+            <button class="mask-suggestion-primary" id="importOnboardingRun" type="button">Импортировать</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage" id="stage" aria-hidden="true"></div>
+      <div
+        class="devtools-resizer hidden"
+        id="devtoolsResizer"
+        role="separator"
+        aria-label="Изменить высоту инструментов разработчика"
+      ></div>
+
+      <div class="browser-panel hidden" id="browserPanel">
+        <div class="browser-panel-head">
+          <h2 id="browserPanelTitle">Настройки</h2>
+          <button class="icon-btn" id="browserPanelClose" type="button">×</button>
+        </div>
+        <div class="browser-panel-body" id="browserPanelBody"></div>
+        <div
+          class="browser-panel-resizer"
+          id="browserPanelResizer"
+          role="separator"
+          aria-orientation="vertical"
+          title="Потяните, чтобы изменить ширину"
+        ></div>
+      </div>
+
+      <div class="download-shelf hidden" id="downloadShelf" aria-label="Загрузки">
+        <div class="download-shelf-items" id="downloadShelfItems"></div>
+      </div>
+
+      <aside class="agent" id="agentPanel">
+        <div
+          class="agent-resizer"
+          id="agentResizer"
+          role="separator"
+          aria-orientation="vertical"
+          title="Потяните, чтобы изменить ширину"
+        ></div>
+        <div class="agent-head">
+          <img class="agent-mini-logo" src="assets/logo.png" alt="Schai" data-open-schai title="Открыть schai.ru" />
+          <label class="agent-page-toggle" title="Агент управляет страницей">
+            <input id="agentPageHeadToggle" type="checkbox" />
+            <span>Агент управляет страницей</span>
+          </label>
+          <span class="agent-acting-line hidden" id="agentActingLine" aria-live="polite"></span>
+          <span class="token-pill" id="tokenPill" title="Токены на сервере Schai">токены: —</span>
+        </div>
+
+        <div class="chat" id="chat"></div>
+
+        <div class="composer">
+          <div class="composer-model">
+            <label>
+              Модель
+              <select id="modelSelect"></select>
+            </label>
+          </div>
+          <textarea
+            id="chatInput"
+            rows="2"
+            placeholder="Спросите об открытой странице…"
+          ></textarea>
+          <button id="sendBtn">Спросить</button>
+        </div>
+      </aside>
+    </div>
+
+    <div class="text-prompt-backdrop hidden" id="bookmarksModal" role="dialog" aria-modal="true" aria-labelledby="bookmarksModalTitle">
+      <div class="bookmarks-modal-card">
+        <div class="bookmarks-modal-head">
+          <h2 id="bookmarksModalTitle">Все закладки</h2>
+          <button type="button" class="bookmarks-modal-close" id="bookmarksModalClose" title="Закрыть" aria-label="Закрыть">×</button>
+        </div>
+        <input
+          id="bookmarksModalSearch"
+          type="search"
+          placeholder="Поиск по названию или адресу"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Поиск закладок"
+        />
+        <div class="bookmarks-modal-list" id="bookmarksModalList" role="list"></div>
+      </div>
+    </div>
+
+    <div class="text-prompt-backdrop hidden" id="textPrompt" role="dialog" aria-modal="true">
+      <div class="text-prompt-card">
+        <h2 id="textPromptTitle">Ввод</h2>
+        <p id="textPromptMessage"></p>
+        <input id="textPromptInput" type="text" autocomplete="off" spellcheck="false" />
+        <div class="text-prompt-actions">
+          <button type="button" class="text-prompt-secondary" id="textPromptCancel">Отмена</button>
+          <button type="button" class="text-prompt-primary" id="textPromptOk">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="update-dialog-backdrop hidden" id="checkoutExceptionDialog" role="dialog" aria-modal="true">
+      <div class="update-dialog-card">
+        <p class="update-dialog-kicker">Оплата на сайте</p>
+        <h2>Для платежа может понадобиться более слабая защита</h2>
+        <p id="checkoutExceptionLead" class="update-dialog-lead"></p>
+        <p class="update-dialog-lead">Сайт вернул ошибку 405 (метод не разрешён). Отключение блокировки — на ваш страх и риск.</p>
+        <div class="update-dialog-actions checkout-exception-actions">
+          <button type="button" class="update-dialog-primary" id="checkoutExceptionYes">Открыть без блокировки (на свой страх и риск)</button>
+          <button type="button" class="update-dialog-secondary" id="checkoutExceptionNo">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="update-dialog-backdrop hidden" id="externalProtocolDialog" role="dialog" aria-modal="true">
+      <div class="update-dialog-card external-protocol-card">
+        <h2 id="externalProtocolTitle">Открыть приложение?</h2>
+        <p id="externalProtocolLead" class="update-dialog-lead"></p>
+        <label class="external-protocol-remember">
+          <input type="checkbox" id="externalProtocolRemember" />
+          <span id="externalProtocolRememberLabel"></span>
+        </label>
+        <div class="update-dialog-actions external-protocol-actions">
+          <button type="button" class="update-dialog-primary" id="externalProtocolOpen">Открыть приложение</button>
+          <button type="button" class="update-dialog-secondary" id="externalProtocolCancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="update-dialog-backdrop hidden" id="offlineDialog" role="dialog" aria-modal="true">
+      <div class="update-dialog-card">
+        <p class="update-dialog-kicker">Нет сети</p>
+        <h2>Похоже, у вас нет интернета</h2>
+        <p id="offlineDialogLead" class="update-dialog-lead">Проверьте соединение и нажмите «Повторить».</p>
+        <div class="update-dialog-actions">
+          <button type="button" class="update-dialog-primary" id="offlineRetry">Повторить</button>
+          <button type="button" class="update-dialog-secondary" id="offlineClose">Закрыть</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="update-dialog-backdrop hidden" id="downloadDangerDialog" role="dialog" aria-modal="true">
+      <div class="update-dialog-card download-danger-card">
+        <p class="update-dialog-kicker">Опасный файл</p>
+        <h2 id="downloadDangerTitle">Этот файл может быть опасен</h2>
+        <p id="downloadDangerLead" class="update-dialog-lead"></p>
+        <p class="update-dialog-lead">Проверка по расширению и имени, не полная антивирусная проверка. Не открывайте, если не доверяете источнику.</p>
+        <div class="update-dialog-actions">
+          <button type="button" class="update-dialog-secondary" id="downloadDangerReject">Не открывать</button>
+          <button type="button" class="update-dialog-primary" id="downloadDangerKeep">Оставить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="update-dialog-backdrop hidden" id="updateDialog" role="dialog" aria-modal="true" aria-labelledby="updateDialogTitle">
+      <div class="update-dialog-card">
+        <button type="button" class="update-dialog-close" id="updateDialogClose" title="Закрыть" aria-label="Закрыть">×</button>
+        <p class="update-dialog-kicker">Schai Browser</p>
+        <h2 id="updateDialogTitle">Доступно обновление</h2>
+        <p id="updateDialogLead" class="update-dialog-lead">Можно скачать и установить новую версию.</p>
+        <ul id="updateDialogNotes" class="update-dialog-notes" hidden></ul>
+        <div class="update-dialog-actions">
+          <button type="button" class="update-dialog-secondary" id="updateDialogLater">Позже</button>
+          <button type="button" class="update-dialog-primary" id="updateDialogInstall">Обновить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="chrome-tip hidden" id="chromeTip" role="tooltip"></div>
+    <div class="chrome-toast hidden" id="chromeToast" role="status" aria-live="polite"></div>
+
+    <script src="markdown.js"></script>
+    <script src="search-query.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

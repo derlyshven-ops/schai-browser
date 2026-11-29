@@ -1,0 +1,4 @@
+* text=auto
+*.cer -text -diff
+*.png -text
+*.icns -text

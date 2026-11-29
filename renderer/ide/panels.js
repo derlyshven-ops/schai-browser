@@ -1,0 +1,325 @@
+'use strict';
+
+(function () {
+  const state = {
+    tab: 'composer',
+    termId: null,
+    preview: [],
+    mentions: [],
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function setTab(name) {
+    state.tab = name;
+    document.querySelectorAll('.panel-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.panel === name);
+    });
+    document.querySelectorAll('.panel-page').forEach((page) => {
+      page.classList.toggle('active', page.dataset.panel === name);
+    });
+    if (name === 'git') void refreshGit();
+    if (name === 'terminal') void ensureTerminal();
+    if (name === 'checkpoints') void refreshCheckpoints();
+    if (name === 'mcp') void refreshMcp();
+    if (name === 'jobs') void refreshJobs();
+    if (name === 'rules') void refreshRules();
+  }
+
+  async function ensureTerminal() {
+    const out = $('termOutput');
+    if (!out) return;
+    if (!state.termId) {
+      const session = await window.schaiSystem.termCreate({});
+      state.termId = session.id;
+      out.textContent += `\n[terminal ${session.id} @ ${session.cwd}]\n`;
+    }
+  }
+
+  async function refreshGit() {
+    const box = $('gitStatusBox');
+    const diffBox = $('gitDiffBox');
+    if (!box) return;
+    box.textContent = 'Загрузка…';
+    try {
+      const st = await window.schaiSystem.gitStatus();
+      if (!st.ok) {
+        box.textContent = st.error || 'Не git-репозиторий';
+        if (diffBox) diffBox.textContent = '';
+        return;
+      }
+      box.textContent =
+        `branch ${st.branch}\n` +
+        ((st.files || []).map((f) => `${f.code} ${f.path}`).join('\n') || 'clean working tree');
+      const d = await window.schaiSystem.gitDiff({});
+      if (diffBox) diffBox.textContent = d.diff || '(no diff)';
+    } catch (err) {
+      box.textContent = err.message || String(err);
+    }
+  }
+
+  async function refreshCheckpoints() {
+    const box = $('checkpointList');
+    if (!box) return;
+    const list = await window.schaiSystem.checkpoints();
+    box.innerHTML = '';
+    for (const item of list || []) {
+      const row = document.createElement('div');
+      row.className = 'panel-row';
+      row.innerHTML = `<span></span><button type="button" class="btn-ghost btn-compact">Вернуть</button>`;
+      row.querySelector('span').textContent = `${item.label} · ${new Date(
+        item.createdAt
+      ).toLocaleString('ru-RU')}`;
+      row.querySelector('button').addEventListener('click', async () => {
+        await window.schaiSystem.checkpointRestore(item.id);
+        row.querySelector('span').textContent += ' · восстановлено';
+      });
+      box.appendChild(row);
+    }
+    if (!(list || []).length) {
+      box.textContent = 'Снимков пока нет — они появятся после крупных правок помощника.';
+    }
+  }
+
+  async function refreshMcp() {
+    const box = $('mcpList');
+    if (!box) return;
+    const data = await window.schaiSystem.mcpList();
+    box.innerHTML = '';
+    for (const item of data.catalog || []) {
+      const row = document.createElement('label');
+      row.className = 'panel-row mcp-row';
+      row.innerHTML = `<input type="checkbox" /><div><strong></strong><p></p></div>`;
+      row.querySelector('strong').textContent = item.name;
+      row.querySelector('p').textContent = item.description;
+      const input = row.querySelector('input');
+      input.checked = !!item.enabled;
+      input.addEventListener('change', () =>
+        void window.schaiSystem.mcpSet(item.id, input.checked)
+      );
+      box.appendChild(row);
+    }
+  }
+
+  async function refreshJobs() {
+    const box = $('jobsList');
+    if (!box) return;
+    const list = await window.schaiSystem.bgList();
+    box.innerHTML = '';
+    for (const job of list || []) {
+      const row = document.createElement('div');
+      row.className = 'panel-row';
+      row.textContent = `${job.status} · ${job.title} · ${job.resultPreview || ''}`;
+      box.appendChild(row);
+    }
+    if (!(list || []).length) box.textContent = 'Нет фоновых задач';
+  }
+
+  async function refreshRules() {
+    const rules = await window.schaiSystem.rulesGet();
+    const rulesEl = $('rulesText');
+    const memEl = $('memoriesText');
+    if (rulesEl) rulesEl.value = (rules.rules || []).join('\n');
+    if (memEl) memEl.value = (rules.memories || []).join('\n');
+  }
+
+  async function runComposerPreview() {
+    const text = $('composerInputPanel')?.value || '';
+    const preview = await window.schaiSystem.composerPreview({ text });
+    state.preview = preview || [];
+    const box = $('composerDiffBox');
+    if (!box) return;
+    box.innerHTML = '';
+    for (const file of state.preview) {
+      const block = document.createElement('details');
+      block.open = true;
+      block.className = 'diff-block';
+      block.innerHTML = `<summary></summary><pre></pre>`;
+      block.querySelector('summary').textContent = `${file.changed ? '●' : '○'} ${file.path}`;
+      block.querySelector('pre').textContent = file.diff || '(no changes)';
+      box.appendChild(block);
+    }
+    if (!state.preview.length) box.textContent = 'Нет файлов в плане. Используйте JSON files[] или fence path=…';
+  }
+
+  async function applyComposer() {
+    if (!state.preview.length) await runComposerPreview();
+    const files = state.preview.map((p) => ({ path: p.path, content: p.after }));
+    if (!files.length) return;
+    const result = await window.schaiSystem.composerApply({
+      files,
+      label: 'ui-composer',
+    });
+    const box = $('composerDiffBox');
+    if (box) {
+      box.textContent = `Применено файлов: ${result.applied?.length || 0}. Снимок: ${result.checkpointId || '—'}`;
+    }
+    for (const file of files) {
+      window.SchaiEditor?.openFile?.({
+        root: 'local',
+        path: file.path,
+        content: file.content,
+        force: true,
+      });
+    }
+  }
+
+  function bind() {
+    document.querySelectorAll('.panel-tab').forEach((btn) => {
+      btn.addEventListener('click', () => setTab(btn.dataset.panel));
+    });
+    $('composerPreviewBtn')?.addEventListener('click', () => void runComposerPreview());
+    $('composerApplyBtn')?.addEventListener('click', () => void applyComposer());
+    $('gitRefreshBtn')?.addEventListener('click', () => void refreshGit());
+    $('gitCommitBtn')?.addEventListener('click', async () => {
+      const msg = $('gitCommitMsg')?.value?.trim();
+      if (!msg) return;
+      const res = await window.schaiSystem.gitCommit(msg);
+      $('gitCommitResult').textContent = res.ok ? res.stdout || 'OK' : res.error || res.stderr;
+      void refreshGit();
+    });
+    $('gitPrBtn')?.addEventListener('click', async () => {
+      const title = $('gitCommitMsg')?.value?.trim() || 'Update';
+      const res = await window.schaiSystem.gitPr({ title, body: 'Created from Schai IDE' });
+      $('gitCommitResult').textContent = res.ok ? res.url : res.error;
+    });
+    $('termRunBtn')?.addEventListener('click', async () => {
+      await ensureTerminal();
+      const cmd = $('termCommand')?.value || '';
+      await window.schaiSystem.termRun(state.termId, cmd);
+      $('termCommand').value = '';
+    });
+    $('termCommand')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('termRunBtn')?.click();
+      }
+    });
+    $('indexBuildBtn')?.addEventListener('click', async () => {
+      $('indexStatus').textContent = 'Индексация embeddings…';
+      const r = await window.schaiSystem.indexBuild();
+      $('indexStatus').textContent = `Готово: ${r.fileCount} файлов · ${r.kind || ''} · ${r.backend || ''}`;
+    });
+    $('indexSearchBtn')?.addEventListener('click', async () => {
+      const q = $('indexQuery')?.value || '';
+      const r = await window.schaiSystem.indexSearch(q);
+      $('indexResults').textContent = (r.hits || [])
+        .map((h) => `${Math.round((h.score || 0) * 100)}% · ${h.relative}\n  ${h.snippet || ''}`)
+        .join('\n\n') || 'Ничего не найдено. Попробуйте другие слова или сначала постройте индекс.';
+      if (r.backend && $('indexStatus')) {
+        $('indexStatus').textContent = `${r.kind || 'index'} · ${r.backend}`;
+      }
+    });
+    $('lspStatusBtn')?.addEventListener('click', async () => {
+      const box = $('lspStatusBox');
+      if (!box) return;
+      box.hidden = false;
+      box.textContent = 'Проверяю language servers…';
+      try {
+        const list = await window.schaiSystem.lspStatus();
+        box.textContent = (list || [])
+          .map(
+            (s) =>
+              `${s.key}: ${s.available ? 'найден' : 'нет'} ${s.running ? '(запущен)' : ''} ${
+                s.command || ''
+              }`
+          )
+          .join('\n');
+      } catch (err) {
+        box.textContent = err.message || String(err);
+      }
+    });
+    $('rulesSaveBtn')?.addEventListener('click', async () => {
+      const rules = ($('rulesText')?.value || '')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const memories = ($('memoriesText')?.value || '')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await window.schaiSystem.rulesSave({ rules, memories });
+      $('rulesSaveStatus').textContent = 'Сохранено в .schai/rules.json';
+    });
+    $('bgStartBtn')?.addEventListener('click', async () => {
+      const prompt = $('bgPrompt')?.value?.trim();
+      if (!prompt) return;
+      await window.schaiSystem.bgStart({ title: 'Background', prompt });
+      void refreshJobs();
+    });
+    const openDebug = async (devtools) => {
+      const url = $('debugUrl')?.value?.trim();
+      if (!url) {
+        if ($('debugStatus')) $('debugStatus').textContent = 'Укажите адрес, например http://localhost:3000';
+        return;
+      }
+      try {
+        const result = await window.schaiSystem.openInBrowser({ url, devtools });
+        if ($('debugStatus')) {
+          $('debugStatus').textContent = devtools
+            ? `Открыто с инструментами: ${result.url}`
+            : `Открыто в браузере Schai: ${result.url}`;
+        }
+      } catch (err) {
+        if ($('debugStatus')) $('debugStatus').textContent = err.message || String(err);
+      }
+    };
+    $('debugOpenBtn')?.addEventListener('click', () => void openDebug(false));
+    $('debugDevtoolsBtn')?.addEventListener('click', () => void openDebug(true));
+    $('debugUrl')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void openDebug(false);
+      }
+    });
+    $('mcpAddBtn')?.addEventListener('click', async () => {
+      const name = $('mcpName')?.value?.trim() || 'Custom';
+      const url = $('mcpUrl')?.value?.trim() || '';
+      const command = $('mcpCommand')?.value?.trim() || '';
+      const saved = await window.schaiSystem.mcpAdd({
+        name,
+        url,
+        command,
+        transport: command ? 'stdio' : 'http',
+      });
+      const server = (saved.servers || []).slice(-1)[0];
+      if (server?.id && window.schaiSystem.mcpProbe) {
+        try {
+          const probe = await window.schaiSystem.mcpProbe(server.id);
+          const tools = (probe.tools || []).length;
+          const resources = (probe.resources || []).length;
+          const prompts = (probe.prompts || []).length;
+          $('mcpProbeStatus').textContent = `OK · tools ${tools} · resources ${resources} · prompts ${prompts}`;
+        } catch (err) {
+          $('mcpProbeStatus').textContent = err.message || String(err);
+        }
+      }
+      void refreshMcp();
+    });
+
+    window.schaiSystem.onTermEvent?.((ev) => {
+      if (ev.type === 'data' && ev.id === state.termId) {
+        const out = $('termOutput');
+        if (out) {
+          out.textContent += ev.text;
+          out.scrollTop = out.scrollHeight;
+        }
+      }
+    });
+    window.schaiSystem.onBgEvent?.(() => void refreshJobs());
+  }
+
+  window.SchaiPanels = {
+    init() {
+      bind();
+      setTab('terminal');
+    },
+    setTab,
+    getMentions: () => state.mentions.slice(),
+    setMentions(list) {
+      state.mentions = list || [];
+    },
+  };
+})();

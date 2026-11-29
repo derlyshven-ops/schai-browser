@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Schai GCM Sender",
+  "version": "1.0.0",
+  "description": "Public schai.ru Firebase messagingSenderId for Chromium GCM. Not a Google Chrome API key and not a Firebase server key.",
+  "gcm_sender_id": "651636101369",
+  "background": {
+    "service_worker": "sw.js"
+  }
+}

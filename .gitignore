@@ -1,0 +1,29 @@
+# сборки и установщики
+dist-mac/
+out-build*/
+out-upd*/
+release/
+publish/
+app/
+*.dmg
+*.zip
+*.exe
+# зависимости
+node_modules/
+# секреты — ключ подписи обновлений хранится в ~/.schai, не в проекте
+secrets/
+*.pem
+!build/update-public-key.pem
+.env*
+# журналы ночных прогонов (могут содержать данные из чатов)
+scripts/nightly/logs/
+scripts/nightly/tmp/
+scripts/nightly/backup-*/
+# система
+.DS_Store
+
+# Локальные сборки, профили и данные инструментов
+.mac-build/
+.dev-profile/
+*.log
+*.dmg.sha256
