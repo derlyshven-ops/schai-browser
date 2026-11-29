@@ -76,7 +76,7 @@ function isDangerousStep(tool, args = {}) {
   return false;
 }
 
-async function askPermission(win, { title, detail, diff, toolName, defaultAllow, auto, dangerous } = {}) {
+async function askPermission(win, { title, detail, diff, toolName, defaultAllow, auto, dangerous, remember = true } = {}) {
   // E2E / headless: SCHAI_AUTO_ALLOW=1 skips OS dialogs.
   if (process.env.SCHAI_AUTO_ALLOW === '1' || process.env.SCHAI_AUTO_ALLOW === 'true') {
     return true;
@@ -89,7 +89,7 @@ async function askPermission(win, { title, detail, diff, toolName, defaultAllow,
   }
 
   const key = sessionKey(title, detail);
-  if (sessionAllows.get(key) === true) return true;
+  if (remember && sessionAllows.get(key) === true) return true;
 
   const parent = win || BrowserWindow.getFocusedWindow();
   let messageDetail = detail || '';
@@ -116,7 +116,7 @@ async function askPermission(win, { title, detail, diff, toolName, defaultAllow,
   const ok = result.response === 0;
   // Запоминаем только «Разрешить». Отказ раньше тоже запоминался до перезапуска приложения,
   // и все следующие правки того же файла молча отклонялись в ту же секунду (15.10.2026).
-  if (ok) sessionAllows.set(key, true);
+  if (ok && remember) sessionAllows.set(key, true);
   return ok;
 }
 

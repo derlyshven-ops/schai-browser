@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   },
   cancel: () => ipcRenderer.invoke('schai:system-ask-cancel'),
   getConfig: () => ipcRenderer.invoke('schai:system-config'),
+  setAgentPlugin: (id, enabled) => ipcRenderer.invoke('schai:system-set-agent-plugin', id, enabled),
   usage: () => ipcRenderer.invoke('schai:usage'),
   onChromeTheme: (cb) => {
     const listener = (_e, theme) => cb(theme);

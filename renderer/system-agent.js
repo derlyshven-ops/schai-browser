@@ -1629,8 +1629,33 @@ document.getElementById('providerRemove').addEventListener('click', async () => 
   }
 });
 
+function syncAgentPlugins(config) {
+  for (const input of document.querySelectorAll('[data-agent-plugin]')) {
+    input.checked = config.agentPlugins?.[input.dataset.agentPlugin] === true;
+  }
+}
+
+for (const input of document.querySelectorAll('[data-agent-plugin]')) {
+  input.addEventListener('change', async () => {
+    const requested = input.checked;
+    const status = document.getElementById('agentPluginStatus');
+    input.disabled = true;
+    status.textContent = '';
+    try {
+      const agentPlugins = await window.schaiSystem.setAgentPlugin(input.dataset.agentPlugin, requested);
+      input.checked = agentPlugins[input.dataset.agentPlugin] === true;
+    } catch (error) {
+      input.checked = !requested;
+      status.textContent = String(error.message || error);
+    } finally {
+      input.disabled = false;
+    }
+  });
+}
+
 async function refreshSetup() {
   const config = await window.schaiSystem.getConfig();
+  syncAgentPlugins(config);
   showExternalProviders(config);
   const memory = config.memory || (await window.schaiSystem.getMemory());
   els.setupWorkspace.textContent = config.workspace || '—';
@@ -2060,6 +2085,7 @@ async function init() {
   }
 
   const config = await window.schaiSystem.getConfig();
+  syncAgentPlugins(config);
   fillModelSelect(els.model, config.models || [], config.model);
   applyApprovalMode(config.approval);
   fillModelSelect(els.setupModelSelect, config.models || [], config.model);

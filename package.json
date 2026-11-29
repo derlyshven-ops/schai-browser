@@ -1,11 +1,12 @@
 {
   "name": "schai-browser",
-  "version": "0.45.212",
+  "version": "0.45.213",
   "description": "Schai Browser — браузер на Chromium со встроенным ИИ-агентом Schai GPT",
   "main": "electron/main.js",
   "author": "Schai",
   "license": "Apache-2.0",
   "dependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
     "@xenova/transformers": "^2.17.2",
     "electron-updater": "^6.3.9",
     "monaco-editor": "^0.52.2",

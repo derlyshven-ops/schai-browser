@@ -21,6 +21,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { handleUserMessage } = require('./agent/orchestrator');
 const { loadConfig, saveConfig } = require('./agent/config');
+const { PLUGINS, pluginSettings } = require('./agent/agent-plugins');
 const { pickWorkspace } = require('./agent/permissions');
 const { loadTokens, saveTokens, clearTokens } = require('./agent/auth');
 const {
@@ -8976,6 +8977,7 @@ async function runChatMessage(
   try {
   await handleUserMessage({
     text,
+    conversationId: isSystem ? conversationId : null,
     history,
     toolProfile: profile,
     userDataPath: userData(),
@@ -9837,6 +9839,7 @@ function registerIpc() {
     'schai:system-bot-send',
     'schai:system-ask-cancel',
     'schai:system-config',
+    'schai:system-set-agent-plugin',
     'schai:usage',
     'schai:system-set-model',
     'schai:system-external-provider-save',
@@ -10418,9 +10421,16 @@ function registerIpc() {
       theme: cfg.chromeTheme === 'light' ? 'light' : 'dark',
       appVersion: app.getVersion(),
       approval: cfg.agentApproval === 'auto' ? 'auto' : 'manual',
+      agentPlugins: pluginSettings(cfg),
     };
   });
   // Режим подтверждений агента: «Ручной» (каждое действие) или «Авто» (только опасные).
+  ipcMain.handle('schai:system-set-agent-plugin', (_event, id, enabled) => {
+    if (!Object.hasOwn(PLUGINS, id) || typeof enabled !== 'boolean') throw new Error('Неизвестная настройка плагина.');
+    const agentPlugins = { ...pluginSettings(loadConfig(userData())), [id]: enabled };
+    saveConfig(userData(), { agentPlugins });
+    return agentPlugins;
+  });
   ipcMain.handle('schai:system-set-approval', async (_event, mode) => {
     const value = String(mode || '') === 'auto' ? 'auto' : 'manual';
     saveConfig(userData(), { agentApproval: value });

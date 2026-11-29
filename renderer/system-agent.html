@@ -167,7 +167,7 @@
               <textarea
                 id="composerInput"
                 rows="3"
-                placeholder="Напишите задачу… /plan — план · /review — проверка · /skills — навыки"
+                placeholder="Напишите задачу… /plan — план · /team — команда · /skills — навыки"
                 autofocus
               ></textarea>
               <div class="composer-attachments" id="composerAttachments" hidden></div>
@@ -324,6 +324,11 @@
           </div>
 
           <div class="panel-page" data-panel="mcp">
+            <label><input type="checkbox" data-agent-plugin="agent-team" /> Команда субагентов</label>
+            <p class="section-hint"><code>/team задача</code> запускает проверку локального проекта. <code>/team-status</code> показывает состояние последней команды в этом чате.</p>
+            <label><input type="checkbox" data-agent-plugin="mcp-discovery" /> Поиск инструментов MCP</label>
+            <p class="section-hint">Schai GPT находит инструменты подключённых серверов и спрашивает разрешение перед поиском и вызовом.</p>
+            <span id="agentPluginStatus" class="muted" aria-live="polite"></span>
             <p class="section-hint">
               Внешние сервисы для помощника (MCP). Обычно подключает администратор или поддержка:
               укажите название и адрес/команду, затем «Добавить». Если не знаете, что это —

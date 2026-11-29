@@ -30,3 +30,11 @@ Further adaptations from the same revision:
 
 - `agent/provider-adapters.js`: system prompt and conversation separation from [llm-pi-ai context.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/llm/llm-pi-ai/src/context.ts), converted to CommonJS and bound to Schai's transport.
 - `agent/subagent-review.js`: separate-context delegation contract from [tool-subagent](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/subagent/tool-subagent/src/index.ts), adapted to a bounded read-only review in the current project.
+- `agent/team-review.js`: dependency validation and task-board semantics adapted from [agent-team/task-graph.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/team/agent-team/src/task-graph.ts).
+- `agent/mcp-discovery.js`: per-agent on-demand MCP tool loading adapted from [mcp-client/tool-loading.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/mcp/mcp-client/src/tool-loading.ts).
+
+## Cordis and Cosmokit
+
+Schai GPT uses `@deepseek-ai/cordis` for its plugin scopes. Cordis and its
+`@deepseek-ai/cosmokit` dependency are copyright 2021-present Shigma,
+licensed under MIT. The full license is in `licenses/cordis-LICENSE.txt`.

@@ -344,3 +344,126 @@ test('delegated reviewer uses a separate context and returns evidence to the par
   assert.ok(events.some((event) => event.type === 'tool_start' && event.tool === 'delegate_review'));
   assert.ok(events.some((event) => event.type === 'assistant' && /подтвердила/.test(event.content)));
 });
+
+test('team graph validates all tasks before starting and snapshots only their state', async (context) => {
+  const { normalizeTasks, runTeamReview, readTeamBoard } = require('../electron/agent/team-review');
+  const userDataPath = await tempDirectory(context);
+  const task = (id, dependsOn) => ({ id, title: id, prompt: 'private prompt ' + id, dependsOn });
+  assert.throws(() => normalizeTasks([task('a', ['b']), task('b', ['a'])]), /циклическая/);
+  assert.throws(() => normalizeTasks([task('a', ['b', 'b']), task('b')]), /разных зависимостей/);
+  assert.throws(() => normalizeTasks([task('a', ['c']), task('b')]), /отсутствующую/);
+  const tasks = normalizeTasks([task('b', ['a']), task('a'), task('c'), task('d', ['c'])]);
+  let running = 0;
+  let maxRunning = 0;
+  const conversationId = '../conversation-a';
+  const result = await runTeamReview({
+    userDataPath, conversationId,
+    async runReview({ description, prompt }) {
+      maxRunning = Math.max(maxRunning, ++running);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 12));
+        if (description === 'c') throw new Error('fixture reviewer failed');
+        if (description === 'b') assert.match(prompt, /finding a/);
+        return { findings: 'finding ' + description };
+      } finally {
+        running -= 1;
+      }
+    },
+  }, tasks);
+  assert.equal(maxRunning, 2);
+  assert.deepEqual(result.tasks.map((item) => item.state), ['completed', 'completed', 'failed', 'blocked']);
+  const persisted = await readTeamBoard({ userDataPath, conversationId });
+  assert.deepEqual(persisted.tasks.map((item) => item.state), result.tasks.map((item) => item.state));
+  assert.doesNotMatch(JSON.stringify(persisted), /private prompt|finding a/);
+  assert.equal(await readTeamBoard({ userDataPath, conversationId: 'conversation-b' }), null);
+});
+
+test('team cancellation leaves completed branches intact and cancels pending work', async (context) => {
+  const { normalizeTasks, runTeamReview, readTeamBoard } = require('../electron/agent/team-review');
+  const userDataPath = await tempDirectory(context);
+  const ac = new AbortController();
+  const conversationId = 'cancelled';
+  const tasks = normalizeTasks([
+    { id: 'a', title: 'Done', prompt: 'Read a' },
+    { id: 'b', title: 'Running', prompt: 'Read b' },
+    { id: 'c', title: 'Pending', prompt: 'Read c', dependsOn: ['b'] },
+  ]);
+  const result = await runTeamReview({
+    userDataPath, conversationId, signal: ac.signal,
+    onProgress(progress) {
+      if (progress === 'Done — готово') ac.abort();
+    },
+    async runReview({ description }) {
+      if (description === 'Done') return { findings: 'done' };
+      if (description === 'Running') {
+        await new Promise((resolve) => ac.signal.addEventListener('abort', resolve, { once: true }));
+        ac.signal.throwIfAborted();
+      }
+      throw new Error('Unexpected pending task');
+    },
+  }, tasks);
+  assert.deepEqual(result.tasks.map((item) => item.state), ['completed', 'cancelled', 'cancelled']);
+  assert.equal((await readTeamBoard({ userDataPath, conversationId })).tasks[1].state, 'cancelled');
+});
+
+test('Cordis scope only advertises enabled tools and unregisters them on disposal', async () => {
+  const { openAgentPlugins } = require('../electron/agent/agent-plugins');
+  const ctx = { conversationId: 'chat', planOnly: false };
+  const dependencies = { runReview() {}, confirmMcp() {} };
+  const settings = { agentPlugins: { 'mcp-discovery': true } };
+  const first = await openAgentPlugins(ctx, settings, dependencies);
+  const second = await openAgentPlugins({ ...ctx, planOnly: true }, settings, dependencies);
+  assert.deepEqual([...first.tools.keys()], ['team_review', 'mcp_find_tools', 'mcp_use_tool']);
+  assert.deepEqual([...second.tools.keys()], ['team_review']);
+  await first.close();
+  assert.equal(first.tools.size, 0);
+  assert.equal(second.tools.size, 1);
+  await second.close();
+  const defaults = await openAgentPlugins(ctx, {}, dependencies);
+  assert.deepEqual([...defaults.tools.keys()], ['team_review']);
+  await defaults.close();
+});
+
+test('MCP discovery only reaches configured enabled servers and asks again before each call', async () => {
+  const { createMcpDiscovery } = require('../electron/agent/mcp-discovery');
+  const server = { id: 'allowed', name: 'Allowed', url: 'https://example.invalid/mcp', enabled: true };
+  const disabled = { id: 'disabled', enabled: false };
+  const requests = [];
+  let allow = false;
+  let config = [server, disabled];
+  const plugin = createMcpDiscovery({}, async ({ title, detail }) => {
+    requests.push({ title, detail });
+    return allow;
+  }, {
+    loadEnabled: () => ({ servers: config }),
+    list: async (s) => {
+      assert.equal(s, server);
+      requests.push('list');
+      return [{ name: 'project_status', description: 'Check the project', inputSchema: { type: 'object' } }];
+    },
+    call: async (s, name, args) => {
+      assert.equal(s, server);
+      requests.push({ name, args });
+      return { content: [{ type: 'text', text: 'status result' }] };
+    },
+  });
+  const [search, invoke] = plugin.tools.map((item) => item.execute);
+  await assert.rejects(search({ query: 'status' }), /отклонил/);
+  assert.equal(requests.includes('list'), false);
+  allow = true;
+  const found = await search({ query: 'status' });
+  const offer = found.result.tools[0];
+  assert.equal(offer.name, 'project_status');
+  assert.equal(offer.inputSchema.type, 'object');
+  await assert.rejects(invoke({ key: 'invented', arguments: {} }), /Сначала найдите/);
+  allow = false;
+  const call = { key: offer.key, arguments: { project: 'A' } };
+  await assert.rejects(invoke(call), /отклонил/);
+  allow = true;
+  assert.match(JSON.stringify(await invoke(call)), /status result/);
+  assert.match(requests.at(-2).detail, /"project": "A"/);
+  config = [{ ...server, url: 'https://changed.invalid/mcp' }];
+  await assert.rejects(invoke(call), /изменился/);
+  plugin.close();
+  await assert.rejects(invoke(call), /Сначала найдите/);
+});

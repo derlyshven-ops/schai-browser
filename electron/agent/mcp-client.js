@@ -232,6 +232,7 @@ async function mcpHttpRequest(server, method, params = {}) {
   const res = await fetch(url, {
     method: 'POST',
     headers,
+    signal: AbortSignal.timeout(20_000),
     body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
   });
   const session = res.headers.get('mcp-session-id');
@@ -326,20 +327,19 @@ class McpHttpSession {
 /** @type {Map<string, McpSession|McpHttpSession>} */
 const sessions = new Map();
 
-function sessionIdOf(server) {
-  return server.id || server.name || server.command || server.url || 'default';
+function serverIdentity(server) {
+  return JSON.stringify([server.id, server.name, server.url, server.endpoint, server.transport, server.command, server.args, server.headers]);
 }
 
 function getSession(server) {
-  const id = sessionIdOf(server);
-  if (!sessions.has(id)) {
-    const transport = server.transport || (server.command ? 'stdio' : 'http');
-    sessions.set(
-      id,
-      transport === 'stdio' || server.command ? new McpSession(server) : new McpHttpSession(server)
-    );
-  }
-  return sessions.get(id);
+  const id = server.id || server.name || server.command || server.url || 'default';
+  const previous = sessions.get(id);
+  if (previous && serverIdentity(previous.server) === serverIdentity(server)) return previous;
+  previous?.stop?.();
+  const transport = server.transport || (server.command ? 'stdio' : 'http');
+  const session = transport === 'stdio' || server.command ? new McpSession(server) : new McpHttpSession(server);
+  sessions.set(id, session);
+  return session;
 }
 
 async function listRemoteTools(server) {
@@ -402,6 +402,7 @@ module.exports = {
   McpSession,
   McpHttpSession,
   McpStdioClient: McpSession,
+  serverIdentity,
   listRemoteTools,
   callRemoteTool,
   listRemoteResources,
