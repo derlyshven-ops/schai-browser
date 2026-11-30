@@ -398,10 +398,10 @@ html, body {
 }
 
 .nav-row {
-  gap: 0;
+  gap: 5px;
 }
 .nav-row > .url-form {
-  margin-inline: 6px;
+  margin-inline: 1px;
 }
 .extensions-strip:empty {
   display: none;
@@ -659,7 +659,7 @@ summary,
 .extensions-strip {
   display: flex;
   align-items: center;
-  gap: 0;
+  gap: 5px;
   -webkit-app-region: no-drag;
 }
 .ext-btn {
@@ -3031,6 +3031,23 @@ summary,
   font-size: 11px;
   color: var(--muted);
   word-break: break-all;
+}
+
+.download-row .list-main:not(:disabled) {
+  cursor: pointer;
+}
+.download-row .list-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.download-location-status {
+  margin: 0;
+  padding: 6px 2px;
+  color: var(--text);
+  font-size: 13px;
+}
+.download-location-status:empty {
+  display: none;
 }
 
 .list-main small.password-reveal {

@@ -1604,7 +1604,7 @@ function closePanel() {
   syncOverlay();
 }
 
-function listRow({ title, subtitle, onOpen, onRemove }) {
+function listRow({ title, subtitle, onOpen, openLabel, onRemove }) {
   const row = document.createElement('div');
   row.className = 'list-row';
   const main = document.createElement('button');
@@ -1613,7 +1613,9 @@ function listRow({ title, subtitle, onOpen, onRemove }) {
   main.innerHTML = `<strong>${escapeHtml(title || '')}</strong><small>${escapeHtml(
     subtitle || ''
   )}</small>`;
-  main.addEventListener('click', onOpen);
+  if (openLabel) main.title = openLabel;
+  if (onOpen) main.addEventListener('click', onOpen);
+  else main.disabled = true;
   row.appendChild(main);
   if (onRemove) {
     const del = document.createElement('button');
@@ -1902,19 +1904,38 @@ async function openPanel(kind) {
 
   if (kind === 'downloads') {
     browserPanelTitle.textContent = 'Загрузки';
+    const status = document.createElement('p');
+    status.className = 'download-location-status';
+    status.setAttribute('role', 'status');
+    browserPanelBody.appendChild(status);
     const items = await window.schai.downloadsList();
+    if (!status.isConnected) return;
     if (!items.length) {
       browserPanelBody.innerHTML = '<p class="empty">Загрузок пока нет.</p>';
       return;
     }
+    const states = {
+      completed: 'Скачано',
+      cancelled: 'Отменено',
+      interrupted: 'Прервано',
+    };
     for (const d of items) {
-      browserPanelBody.appendChild(
-        listRow({
-          title: d.filename,
-          subtitle: `${d.state || ''} ${d.path || ''}`,
-          onOpen: () => window.schai.openDownload(d.path),
-        })
-      );
+      const row = listRow({
+        title: d.filename,
+        subtitle: [states[d.state] || '', d.path].filter(Boolean).join(' · '),
+        openLabel: d.path ? 'Показать в папке' : 'Путь загрузки недоступен',
+        onOpen: d.id && d.path ? async () => {
+          status.textContent = '';
+          try {
+            const result = await window.schai.showDownloadLocation(d.id);
+            if (!result.ok) status.textContent = result.error;
+          } catch {
+            status.textContent = 'Не удалось открыть папку загрузки.';
+          }
+        } : null,
+      });
+      row.classList.add('download-row');
+      browserPanelBody.appendChild(row);
     }
   }
 

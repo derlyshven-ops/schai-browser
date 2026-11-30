@@ -254,7 +254,7 @@ contextBridge.exposeInMainWorld('schai', {
     ipcRenderer.on('schai:nav-fail', listener);
     return () => ipcRenderer.removeListener('schai:nav-fail', listener);
   },
-  openDownload: (filePath) => ipcRenderer.invoke('schai:open-download', filePath),
+  showDownloadLocation: (id) => ipcRenderer.invoke('schai:download-show-location', id),
   onDownloadsShelf: (cb) => {
     const listener = (_e, items) => cb(items);
     ipcRenderer.on('schai:downloads-shelf', listener);

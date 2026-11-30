@@ -11939,19 +11939,24 @@ function registerIpc() {
     emitState();
     return { ok: true, adblock: false };
   });
-  ipcMain.handle('schai:open-download', async (_e, filePath) => {
-    const wanted = path.resolve(String(filePath || ''));
-    const downloadsRoot = path.resolve(app.getPath('downloads'));
-    const known = browserData
-      .listDownloads(userData())
-      .some((d) => d.path && path.resolve(d.path) === wanted);
-    const underDownloads =
-      wanted === downloadsRoot ||
-      wanted.startsWith(downloadsRoot + path.sep);
-    if (!known || !underDownloads || !fs.existsSync(wanted)) {
-      throw new Error('Файл загрузки не найден в списке Schai');
+  ipcMain.handle('schai:download-show-location', async (_event, id) => {
+    const download = typeof id === 'string' && browserData.listDownloads(userData()).find((row) => row.id === id);
+    if (typeof download?.path !== 'string' || !path.isAbsolute(download.path)) {
+      return { ok: false, error: 'Путь загрузки недоступен.' };
     }
-    shell.showItemInFolder(wanted);
+    const file = path.normalize(download.path);
+    if (download.state === 'completed') {
+      const stat = await fs.promises.stat(file).catch(() => null);
+      if (stat?.isFile()) {
+        shell.showItemInFolder(file);
+        return { ok: true };
+      }
+    }
+    const folder = path.dirname(file);
+    const stat = await fs.promises.stat(folder).catch(() => null);
+    if (!stat?.isDirectory()) return { ok: false, error: 'Папка загрузки не найдена.' };
+    const error = await shell.openPath(folder);
+    return error ? { ok: false, error: 'Не удалось открыть папку загрузки.' } : { ok: true };
   });
   ipcMain.handle('schai:clear-browsing-data', async () => {
     await webSession().clearCache();
