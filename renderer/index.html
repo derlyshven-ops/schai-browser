@@ -95,6 +95,10 @@
           </button>
           <button class="icon-btn download-btn" id="downloadBtn" title="Загрузки" type="button">
             <span aria-hidden="true">↓</span>
+            <svg id="downloadRing" class="download-ring hidden" viewBox="0 0 32 32" aria-hidden="true">
+              <circle class="download-ring-track" cx="16" cy="16" r="13"></circle>
+              <circle class="download-ring-fill" cx="16" cy="16" r="13" pathLength="100"></circle>
+            </svg>
             <span class="download-badge hidden" id="downloadBadge">1</span>
           </button>
           <button class="icon-btn" id="bookmarkBtn" title="В закладки">☆</button>
@@ -262,6 +266,7 @@
 
       <div class="download-shelf hidden" id="downloadShelf" aria-label="Загрузки">
         <div class="download-shelf-items" id="downloadShelfItems"></div>
+        <button id="downloadShelfCollapse" class="download-shelf-collapse" type="button" aria-label="Свернуть панель загрузок" title="Свернуть панель загрузок">⌄</button>
       </div>
 
       <aside class="agent" id="agentPanel">

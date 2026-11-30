@@ -211,6 +211,7 @@ contextBridge.exposeInMainWorld('schai', {
   },
   downloadsList: () => ipcRenderer.invoke('schai:downloads-list'),
   downloadsShelf: () => ipcRenderer.invoke('schai:downloads-shelf'),
+  collapseDownloadShelf: (collapsed) => ipcRenderer.invoke('schai:download-shelf-collapse', collapsed),
   downloadShelfAction: (payload) => ipcRenderer.invoke('schai:download-shelf-action', payload || {}),
   searchSuggest: (query) => ipcRenderer.invoke('schai:search-suggest', query),
   pageAskAgent: () => ipcRenderer.invoke('schai:page-ask-agent'),
@@ -256,7 +257,7 @@ contextBridge.exposeInMainWorld('schai', {
   },
   showDownloadLocation: (id) => ipcRenderer.invoke('schai:download-show-location', id),
   onDownloadsShelf: (cb) => {
-    const listener = (_e, items) => cb(items);
+    const listener = (_e, items, collapsed) => cb(items, collapsed);
     ipcRenderer.on('schai:downloads-shelf', listener);
     return () => ipcRenderer.removeListener('schai:downloads-shelf', listener);
   },

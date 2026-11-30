@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { createServer } = require('node:http');
+const { spawn } = require('node:child_process');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -345,7 +346,7 @@ test('delegated reviewer uses a separate context and returns evidence to the par
   assert.ok(events.some((event) => event.type === 'assistant' && /подтвердила/.test(event.content)));
 });
 
-test('team graph validates all tasks before starting and snapshots only their state', async (context) => {
+test('team graph validates tasks and status omits private prompts and findings', async (context) => {
   const { normalizeTasks, runTeamReview, readTeamBoard } = require('../electron/agent/team-review');
   const userDataPath = await tempDirectory(context);
   const task = (id, dependsOn) => ({ id, title: id, prompt: 'private prompt ' + id, dependsOn });
@@ -357,7 +358,7 @@ test('team graph validates all tasks before starting and snapshots only their st
   let maxRunning = 0;
   const conversationId = '../conversation-a';
   const result = await runTeamReview({
-    userDataPath, conversationId,
+    userDataPath, conversationId, workspace: userDataPath, engineId: 'fixture',
     async runReview({ description, prompt }) {
       maxRunning = Math.max(maxRunning, ++running);
       try {
@@ -389,7 +390,7 @@ test('team cancellation leaves completed branches intact and cancels pending wor
     { id: 'c', title: 'Pending', prompt: 'Read c', dependsOn: ['b'] },
   ]);
   const result = await runTeamReview({
-    userDataPath, conversationId, signal: ac.signal,
+    userDataPath, conversationId, workspace: userDataPath, engineId: 'fixture', signal: ac.signal,
     onProgress(progress) {
       if (progress === 'Done — готово') ac.abort();
     },
@@ -466,4 +467,65 @@ test('MCP discovery only reaches configured enabled servers and asks again befor
   await assert.rejects(invoke(call), /изменился/);
   plugin.close();
   await assert.rejects(invoke(call), /Сначала найдите/);
+});
+
+test('team resumes from durable results after the process is killed mid-task', { timeout: 8000 }, async (context) => {
+  const { deleteTeamBoard, readTeamBoard, runTeamReview } = require('../electron/agent/team-review');
+  const userDataPath = await tempDirectory(context);
+  const workspace = path.join(userDataPath, 'workspace');
+  await fs.mkdir(workspace);
+  const options = { userDataPath, workspace, conversationId: 'restart-fixture', engineId: 'original-profile' };
+  const entry = require.resolve('../electron/agent/team-review');
+  const source = `
+    const { runTeamReview, normalizeTasks } = require(process.argv[1]);
+    const options = JSON.parse(process.argv[2]);
+    const timer = setInterval(() => {}, 250);
+    runTeamReview({
+      ...options,
+      runReview({ description }) {
+        if (description === 'First') return Promise.resolve({ findings: 'SAVED_FINDING' });
+        process.stdout.write('committed\\n');
+        return new Promise(() => {});
+      },
+    }, normalizeTasks([
+      { id: 'a', title: 'First', prompt: 'PRIVATE_TASK' },
+      { id: 'b', title: 'Second', prompt: 'Second task', dependsOn: ['a'] },
+    ])).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearInterval(timer));
+  `;
+  const child = spawn(process.execPath, ['-e', source, entry, JSON.stringify(options)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  context.after(() => child.kill('SIGKILL'));
+  await new Promise((resolve, reject) => {
+    child.stdout.on('data', (chunk) => {
+      if (chunk.toString().includes('committed')) child.kill('SIGKILL');
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('exit', (_code, signal) => signal === 'SIGKILL' ? resolve() : reject(new Error(stderr)));
+  });
+  const dir = path.join(userDataPath, 'agent-team');
+  const [filename] = (await fs.readdir(dir)).filter((name) => name.endsWith('.bin'));
+  const encrypted = await fs.readFile(path.join(dir, filename));
+  assert.doesNotMatch(encrypted.toString(), /PRIVATE_TASK|SAVED_FINDING/);
+  const status = await readTeamBoard(options);
+  assert.equal(status.resumable, true);
+  assert.deepEqual(status.tasks.map((task) => task.state), ['completed', 'interrupted']);
+  assert.doesNotMatch(JSON.stringify(status), /SAVED_FINDING/);
+  await assert.rejects(runTeamReview({ ...options, workspace: userDataPath }), /исходную рабочую папку/);
+  await assert.rejects(runTeamReview({ ...options, engineId: 'other-api' }), /выберите модель и профиль API/);
+  assert.equal(await readTeamBoard({ ...options, conversationId: 'other-chat' }), null);
+  const calls = [];
+  const report = await runTeamReview({
+    ...options,
+    async runReview({ description, prompt }) {
+      calls.push(description);
+      assert.match(prompt, /SAVED_FINDING/);
+      return { findings: 'RESUMED_FINDING' };
+    },
+  });
+  assert.deepEqual(calls, ['Second']);
+  assert.equal(report.resumable, false);
+  assert.deepEqual(report.tasks.map((task) => task.findings), ['SAVED_FINDING', 'RESUMED_FINDING']);
+  await deleteTeamBoard(options);
+  assert.equal(await readTeamBoard(options), null);
 });

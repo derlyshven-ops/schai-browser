@@ -22,6 +22,7 @@ const { pathToFileURL } = require('url');
 const { handleUserMessage } = require('./agent/orchestrator');
 const { loadConfig, saveConfig } = require('./agent/config');
 const { PLUGINS, pluginSettings } = require('./agent/agent-plugins');
+const { deleteTeamBoard } = require('./agent/team-review');
 const { pickWorkspace } = require('./agent/permissions');
 const { loadTokens, saveTokens, clearTokens } = require('./agent/auth');
 const {
@@ -1068,6 +1069,8 @@ const liveDownloads = new Map();
 let downloadSeq = 1;
 const DOWNLOAD_SHELF_HEIGHT = 56;
 let downloadShelfHeight = 0;
+let downloadShelfCollapsed = false;
+let downloadProgressTimer = null;
 const safeBrowsingOverrides = new Set();
 const pendingDangerousDownloads = new Map();
 /** @type {null | { attach: Function, setEnabled: Function, isEnabled: Function, updateLists: Function, stats: Function }} */
@@ -2900,6 +2903,7 @@ function publicStateExtras(cfg) {
         : null
     ),
     downloadShelf: listDownloadShelf(),
+    downloadShelfCollapsed,
     isIncognito: !!activeTab()?.isIncognito,
     isMask: !!activeTab()?.isMask,
     maskModules: activeTab()?.isMask ? activeTab()?.maskModules || [] : [],
@@ -3575,7 +3579,8 @@ function listDownloadShelf() {
       total: row.total,
       state: row.state,
       paused: !!row.paused,
-      canPause: row.state === 'progressing',
+      finished: row.finished,
+      canPause: row.state === 'progressing' && !row.finished,
     });
   }
   return items;
@@ -3583,12 +3588,46 @@ function listDownloadShelf() {
 
 function emitDownloadShelf() {
   const items = listDownloadShelf();
-  downloadShelfHeight = items.length ? DOWNLOAD_SHELF_HEIGHT : 0;
+  const height = items.length && !downloadShelfCollapsed ? DOWNLOAD_SHELF_HEIGHT : 0;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('schai:downloads-shelf', items);
+    mainWindow.webContents.send('schai:downloads-shelf', items, downloadShelfCollapsed);
   }
-  layout();
-  emitState();
+  if (height !== downloadShelfHeight) {
+    downloadShelfHeight = height;
+    layout();
+  }
+}
+
+function syncDownloadProgress(row) {
+  try {
+    const received = Math.max(0, Number(row.item.getReceivedBytes() || 0));
+    const total = Math.max(0, Number(row.item.getTotalBytes() || 0));
+    const paused = !row.finished && row.item.isPaused();
+    const changed = received !== row.received || total !== row.total || paused !== row.paused;
+    Object.assign(row, { received, total, paused });
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+function scheduleDownloadProgress() {
+  if (downloadProgressTimer) return;
+  downloadProgressTimer = setInterval(() => {
+    let active = false;
+    let changed = false;
+    for (const row of liveDownloads.values()) {
+      if (row.finished) continue;
+      active = true;
+      if (syncDownloadProgress(row)) changed = true;
+    }
+    if (changed) emitDownloadShelf();
+    if (!active) {
+      clearInterval(downloadProgressTimer);
+      downloadProgressTimer = null;
+    }
+  }, 250);
+  downloadProgressTimer.unref();
 }
 
 async function guardNavigation(url) {
@@ -10504,9 +10543,10 @@ function registerIpc() {
   ipcMain.handle('schai:system-conversation-rename', async (_e, payload) =>
     conversations.renameConversation(userData(), payload?.id, payload?.title)
   );
-  ipcMain.handle('schai:system-conversation-delete', async (_e, id) =>
-    conversations.deleteConversation(userData(), id)
-  );
+  ipcMain.handle('schai:system-conversation-delete', async (_e, id) => {
+    await deleteTeamBoard({ userDataPath: userData(), conversationId: id });
+    return conversations.deleteConversation(userData(), id);
+  });
   ipcMain.handle('schai:system-projects', async () => projects.listProjects(userData()));
   ipcMain.handle('schai:system-project-open', async (_e, id) => {
     const proj = projects.setActiveProject(userData(), id);
@@ -11688,6 +11728,11 @@ function registerIpc() {
   });
   ipcMain.handle('schai:downloads-list', async () => browserData.listDownloads(userData()));
   ipcMain.handle('schai:downloads-shelf', async () => listDownloadShelf());
+  ipcMain.handle('schai:download-shelf-collapse', (_e, collapsed) => {
+    downloadShelfCollapsed = collapsed === true;
+    emitDownloadShelf();
+    return { ok: true };
+  });
   ipcMain.handle('schai:download-shelf-action', async (_e, payload = {}) => {
     const id = String(payload.id || '');
     const action = String(payload.action || '');
@@ -11698,13 +11743,16 @@ function registerIpc() {
       if (action === 'pause' && item?.pause) item.pause();
       else if (action === 'resume' && item?.resume) item.resume();
       else if (action === 'cancel' && item?.cancel) item.cancel();
-      else if (action === 'open' && row.path && fs.existsSync(row.path)) {
+      else if (action === 'open' && row.finished && row.state === 'completed' && fs.existsSync(row.path)) {
         await shell.openPath(row.path);
-      } else if (action === 'show' && row.path && fs.existsSync(row.path)) {
+      } else if (action === 'show' && row.finished && row.state === 'completed' && fs.existsSync(row.path)) {
         shell.showItemInFolder(row.path);
-      } else if (action === 'dismiss') {
-        if (row.state === 'progressing' && item?.cancel) item.cancel();
-        row.dismissed = true;
+      } else if (action === 'show') {
+        const folder = path.dirname(row.path);
+        const stat = await fs.promises.stat(folder).catch(() => null);
+        if (!stat?.isDirectory() || await shell.openPath(folder)) return { ok: false };
+      } else if (action === 'dismiss' && row.finished) {
+        liveDownloads.delete(id);
       } else if (action === 'keep') {
         pendingDangerousDownloads.delete(id);
         if (item?.isPaused?.() && item.resume) item.resume();
@@ -11721,6 +11769,7 @@ function registerIpc() {
     } catch (_) {
       /* ignore */
     }
+    if (!row.finished) syncDownloadProgress(row);
     emitDownloadShelf();
     return { ok: true };
   });
@@ -12517,6 +12566,7 @@ if (gotTheLock) app.whenReady().then(async () => {
       const id = `dl-${downloadSeq++}`;
       const row = {
         item,
+        finished: false,
         filename: path.basename(savePath),
         path: savePath,
         url: requestedUrl,
@@ -12529,24 +12579,21 @@ if (gotTheLock) app.whenReady().then(async () => {
         dangerous: DANGEROUS_DOWNLOAD_EXT.has(ext),
       };
       liveDownloads.set(id, row);
-      const syncItem = () => {
-        try {
-          row.received = Number(item.getReceivedBytes?.() || 0);
-          row.total = Number(item.getTotalBytes?.() || 0);
-          row.paused = !!item.isPaused?.();
-        } catch (_) {
-          /* ignore */
-        }
-        emitDownloadShelf();
-      };
+      scheduleDownloadProgress();
       item.on('updated', (_ev, state) => {
+        if (row.finished || row.state === state) return;
         row.state = state || 'progressing';
-        syncItem();
+        syncDownloadProgress(row);
+        emitDownloadShelf();
       });
       item.once('done', (_ev, state) => {
         row.state = state || 'completed';
+        row.finished = true;
         row.paused = false;
-        syncItem();
+        syncDownloadProgress(row);
+        row.item = null;
+        pendingDangerousDownloads.delete(id);
+        emitDownloadShelf();
         if (persist) {
           browserData.pushDownload(userData(), {
             filename: path.basename(savePath),

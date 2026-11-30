@@ -15,7 +15,7 @@ function pluginSettings(config) {
   ]));
 }
 
-async function openAgentPlugins(ctx, config, { runReview, confirmMcp }) {
+async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId }) {
   const enabled = pluginSettings(config);
   const team = !!runReview && !!ctx.conversationId && enabled['agent-team'];
   const discovery = !ctx.planOnly && enabled['mcp-discovery'];
@@ -48,6 +48,9 @@ async function openAgentPlugins(ctx, config, { runReview, confirmMcp }) {
           const board = await runTeamReview({
             userDataPath: ctx.userDataPath,
             conversationId: ctx.conversationId,
+            workspace: ctx.workspace,
+            engineId,
+            replaceUnfinished: !!ctx.teamOnly,
             signal: ctx.signal,
             onProgress: (content) => ctx.onEvent({ type: 'status', content: 'Команда · ' + content }),
             runReview,

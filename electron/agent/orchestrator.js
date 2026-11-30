@@ -22,7 +22,7 @@ const { resolveProjectSkill } = require('./project-skills');
 const { parsePlanCommand, planningTools, scopePlanningCall } = require('./plan-mode');
 const { SUBAGENT_TOOL, reviewDefinition, normalizeReview, canDelegate } = require('./subagent-review');
 const { PLUGINS, PLUGIN_TOOLS, pluginSettings, openAgentPlugins } = require('./agent-plugins');
-const { readTeamBoard, boardSummary } = require('./team-review');
+const { readTeamBoard, runTeamReview, boardSummary, boardReport, teamEngineId } = require('./team-review');
 const delegat = require('./delegat');
 const { prepareSiteChatTurn } = require('./site-capabilities');
 const { googleStatus } = require('./integrations-api');
@@ -2871,6 +2871,7 @@ async function runApiAgent(ctx, selection) {
       planOnly: true,
       reviewOnly: true,
       teamOnly: false,
+      resumeTeam: false,
       allowTeam: false,
       runReview: undefined,
       pluginTools: undefined,
@@ -2889,6 +2890,16 @@ async function runApiAgent(ctx, selection) {
     if (!findings.trim()) throw new Error('Субагент не вернул отчёт.');
     return { description, findings: findings.slice(0, 12000) };
   } : undefined;
+  const engineId = teamEngineId(config, external);
+  if (ctx.resumeTeam) {
+    const board = await runTeamReview({
+      ...ctx, engineId, runReview: executeReview,
+      onProgress: (content) => ctx.onEvent({ type: 'status', content: 'Команда · ' + content }),
+    });
+    throwIfAborted(ctx);
+    emitAgentStop(ctx, boardReport(board));
+    return;
+  }
   if (individualReview) {
     definitions.push(reviewDefinition);
     let remaining = 2;
@@ -2900,6 +2911,7 @@ async function runApiAgent(ctx, selection) {
   const plugins = ctx.toolProfile === 'system' && !ctx.reviewOnly
     ? await openAgentPlugins(ctx, config, {
       runReview: ctx.allowTeam ? executeReview : undefined,
+      engineId,
       confirmMcp: (prompt) => askPermission(ctx.win, { ...prompt, dangerous: true, remember: false }),
     })
     : null;
@@ -3051,15 +3063,16 @@ async function handleUserMessage(ctx) {
       const team = command.match(/^\/team(?:\s+([\s\S]+))?$/);
       const allowTeam = !!ctx.project?.path && ctx.project.type !== 'ssh';
       ctx = { ...ctx, allowTeam };
-      if (team) {
-        if (!team[1] || !ctx.conversationId || !ctx.workspace || ctx.project?.type === 'ssh') {
+      const resumeTeam = command === '/team-resume';
+      if (team || resumeTeam) {
+        if ((!resumeTeam && !team[1]) || !ctx.conversationId || !ctx.workspace || ctx.project?.type === 'ssh') {
           throw new Error('Откройте локальный чат Schai GPT и введите /team задача.');
         }
         if (!pluginSettings(config)['agent-team']) throw new Error('Включите «Команда субагентов» в панели MCP.');
         if (isDelegatModel(config.model) || isImageModel(config.model) || isVideoModel(config.model)) {
           throw new Error('Для команды выберите текстовую модель Schai GPT или свой текстовый API.');
         }
-        ctx = { ...ctx, text: team[1], teamOnly: true, planOnly: true, allowTeam: true };
+        ctx = { ...ctx, text: team?.[1] || '', resumeTeam, teamOnly: true, planOnly: true, allowTeam: true };
         ctx.onEvent({ type: 'status', content: 'Команда субагентов · только чтение проекта' });
       }
     }
@@ -3140,7 +3153,7 @@ async function handleUserMessage(ctx) {
       return;
     }
     let msg = String(err.message || err);
-    if (config.model === MODEL_ID) {
+    if (config.model === MODEL_ID || ctx.resumeTeam) {
       emitAgentStop(ctx, msg.slice(0, 500));
       return;
     }

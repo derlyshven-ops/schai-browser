@@ -28,6 +28,8 @@ let activePasswordOfferId = null;
 let activePasswordOfferMode = 'save';
 let activeAutofillOfferId = null;
 let downloadCount = 0;
+let downloadRows = [];
+let downloadShelfCollapsed = false;
 let latestState = null;
 const urlSuggestCache = { bookmarks: [], history: [], at: 0 };
 let urlSuggestItems = [];
@@ -774,7 +776,7 @@ function renderTabs(state) {
   renderPasswordOfferFromState(state);
   renderLanguageBar(state);
   renderAgentPageButton(state);
-  if (Array.isArray(state.downloadShelf)) renderDownloadShelf(state.downloadShelf);
+  if (Array.isArray(state.downloadShelf)) renderDownloadShelf(state.downloadShelf, state.downloadShelfCollapsed);
 }
 
 function renderMessagesButton(state) {
@@ -1496,51 +1498,137 @@ function renderAgentPageButton(state) {
   }
 }
 
-function renderDownloadShelf(items) {
+let chromeToastTimer = 0;
+function showChromeToast(payload) {
+  const el = document.getElementById('chromeToast');
+  if (!el) return;
+  const text = String(payload?.text || '').trim();
+  if (!text) return;
+  el.textContent = text;
+  el.classList.remove('hidden');
+  if (chromeToastTimer) window.clearTimeout(chromeToastTimer);
+  chromeToastTimer = window.setTimeout(() => {
+    el.classList.add('hidden');
+    chromeToastTimer = 0;
+  }, Math.max(1500, Number(payload?.timeout) || 4500));
+}
+
+function downloadBytes(bytes) {
+  if (bytes < 1024) return bytes + ' Б';
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' КБ';
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' МБ';
+  return (bytes / 1073741824).toFixed(2) + ' ГБ';
+}
+
+function downloadPercent(received, total) {
+  return total > 0 ? Math.min(100, Math.floor(100 * received / total)) : null;
+}
+
+function paintDownloadChip(chip, d, onError) {
+  if (!chip.firstChild) {
+    chip.className = 'download-chip';
+    chip.dataset.downloadId = d.id;
+    chip.innerHTML = '<div class="download-chip-meta"><div class="download-chip-name"></div>' +
+      '<div class="download-chip-progress"></div><div class="download-chip-bar" role="progressbar"><span></span></div></div>' +
+      '<div class="download-chip-actions"></div>';
+  }
+  const pct = d.state === 'completed' ? 100 : downloadPercent(d.received, d.total);
+  const position = downloadBytes(d.received) + (d.total > 0 ? ' из ' + downloadBytes(d.total) : '');
+  const states = { completed: 'Скачано', cancelled: 'Отменено', interrupted: 'Прервано' };
+  const suffix = d.paused ? 'Пауза' : states[d.state] || (pct === null ? '' : pct + '%');
+  const name = chip.querySelector('.download-chip-name');
+  name.textContent = d.filename || 'файл';
+  name.title = d.path || name.textContent;
+  const details = chip.querySelector('.download-chip-progress');
+  details.textContent = [position, suffix].filter(Boolean).join(' · ');
+  const bar = chip.querySelector('.download-chip-bar');
+  bar.setAttribute('aria-label', name.textContent);
+  bar.setAttribute('aria-valuetext', details.textContent);
+  if (pct === null) bar.removeAttribute('aria-valuenow');
+  else bar.setAttribute('aria-valuenow', pct);
+  bar.classList.toggle('indeterminate', pct === null && !d.paused && d.state === 'progressing');
+  bar.firstChild.style.width = (pct ?? 0) + '%';
+  const actions = chip.querySelector('.download-chip-actions');
+  const mode = [d.canPause, d.paused, d.finished, d.state].join(':');
+  if (actions.dataset.mode === mode) return;
+  actions.dataset.mode = mode;
+  actions.replaceChildren();
+  const addButton = (label, title, action) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.addEventListener('click', async () => {
+      try {
+        const result = await window.schai.downloadShelfAction({ id: d.id, action });
+        if (!result?.ok && onError) onError('Не удалось открыть папку загрузки.');
+      } catch {
+        if (onError) onError('Действие с загрузкой не выполнено.');
+      }
+    });
+    actions.appendChild(button);
+  };
+  if (d.canPause) {
+    addButton(d.paused ? '▶' : '❚❚', d.paused ? 'Продолжить' : 'Пауза', d.paused ? 'resume' : 'pause');
+  }
+  if (d.finished && d.state === 'completed') addButton('↗', 'Открыть файл', 'open');
+  addButton('📁', 'Показать в папке', 'show');
+  addButton('×', d.finished ? 'Убрать из панели' : 'Отменить загрузку', d.finished ? 'dismiss' : 'cancel');
+
+}
+
+function paintDownloadCards(container, rows, onError) {
+  const present = new Map(Array.from(container.children, (node) => [node.dataset.downloadId, node]));
+  for (const row of rows) {
+    const chip = present.get(row.id) || document.createElement('div');
+    present.delete(row.id);
+    paintDownloadChip(chip, row, onError);
+    if (!chip.parentNode) container.appendChild(chip);
+  }
+  for (const removed of present.values()) removed.remove();
+}
+
+function renderDownloadPanelLive() {
+  const target = document.getElementById('downloadPanelLive');
+  if (!target) return;
+  const active = downloadRows.filter((row) => !row.finished);
+  const restore = target.querySelector('button');
+  restore.classList.toggle('hidden', !downloadShelfCollapsed || !downloadRows.length);
+  const cards = target.querySelector('.download-panel-active');
+  const status = document.getElementById('downloadPanelStatus');
+  paintDownloadCards(cards, active, (message) => { status.textContent = message; });
+  const empty = document.getElementById('downloadHistoryEmpty');
+  if (empty) empty.classList.toggle('hidden', active.length > 0);
+}
+
+function renderDownloadShelf(items, collapsed = false) {
+  if (!Array.isArray(items)) return;
+  downloadRows = items;
+  downloadShelfCollapsed = collapsed;
   const shelf = document.getElementById('downloadShelf');
   const box = document.getElementById('downloadShelfItems');
-  if (!shelf || !box) return;
-  const rows = Array.isArray(items) ? items : [];
-  shelf.classList.toggle('hidden', !rows.length);
-  box.innerHTML = '';
-  for (const d of rows) {
-    const chip = document.createElement('div');
-    chip.className = 'download-chip';
-    const pct = d.total > 0 ? Math.min(100, Math.round((d.received / d.total) * 100)) : 0;
-    const meta = document.createElement('div');
-    meta.className = 'download-chip-meta';
-    const name = document.createElement('div');
-    name.className = 'download-chip-name';
-    name.textContent = d.filename || 'файл';
-    const bar = document.createElement('div');
-    bar.className = 'download-chip-bar';
-    const fill = document.createElement('span');
-    fill.style.width = d.state === 'completed' ? '100%' : `${pct}%`;
-    bar.appendChild(fill);
-    meta.appendChild(name);
-    meta.appendChild(bar);
-    const actions = document.createElement('div');
-    actions.className = 'download-chip-actions';
-    const addBtn = (label, title, action) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      b.title = title;
-      b.addEventListener('click', () => window.schai.downloadShelfAction?.({ id: d.id, action }));
-      actions.appendChild(b);
-    };
-    if (d.state === 'progressing') {
-      addBtn(d.paused ? '▶' : '❚❚', d.paused ? 'Продолжить' : 'Пауза', d.paused ? 'resume' : 'pause');
-    }
-    if (d.state === 'completed') {
-      addBtn('↗', 'Открыть', 'open');
-      addBtn('📁', 'Показать в папке', 'show');
-    }
-    addBtn('×', 'Скрыть', 'dismiss');
-    chip.appendChild(meta);
-    chip.appendChild(actions);
-    box.appendChild(chip);
-  }
+  const ring = document.getElementById('downloadRing');
+  const button = document.getElementById('downloadBtn');
+  const active = items.filter((row) => !row.finished);
+  const running = active.some((row) => !row.paused && row.state === 'progressing');
+  const unknown = active.some((row) => !row.total);
+  const percent = unknown ? null : downloadPercent(
+    active.reduce((sum, row) => sum + row.received, 0),
+    active.reduce((sum, row) => sum + row.total, 0)
+  );
+  ring.classList.toggle('hidden', !active.length);
+  ring.classList.toggle('indeterminate', unknown && running);
+  ring.style.setProperty('--download-offset', String(100 - (percent ?? 25)));
+  button.title = active.length
+    ? 'Загрузки · ' + (active.length === 1 ? active[0].filename : active.length + ' файла') +
+      (percent === null ? '' : ' · ' + percent + '%')
+    : 'Загрузки';
+  shelf.classList.toggle('hidden', collapsed || !items.length);
+  if (!collapsed) {
+    paintDownloadCards(box, items, (message) => showChromeToast({ text: message }));
+  } else if (box.firstChild) box.replaceChildren();
+  renderDownloadPanelLive();
 }
 
 function animateDownload(info = {}) {
@@ -1904,14 +1992,21 @@ async function openPanel(kind) {
 
   if (kind === 'downloads') {
     browserPanelTitle.textContent = 'Загрузки';
+    const live = document.createElement('div');
+    live.id = 'downloadPanelLive';
+    live.innerHTML = '<button type="button" class="download-panel-restore hidden">Показать нижнюю панель</button><div class="download-panel-active"></div>';
+    live.querySelector('button').addEventListener('click', () => window.schai.collapseDownloadShelf(false));
     const status = document.createElement('p');
+    status.id = 'downloadPanelStatus';
     status.className = 'download-location-status';
     status.setAttribute('role', 'status');
-    browserPanelBody.appendChild(status);
+    browserPanelBody.append(live, status);
+    renderDownloadPanelLive();
     const items = await window.schai.downloadsList();
     if (!status.isConnected) return;
     if (!items.length) {
-      browserPanelBody.innerHTML = '<p class="empty">Загрузок пока нет.</p>';
+      browserPanelBody.insertAdjacentHTML('beforeend', '<p id="downloadHistoryEmpty" class="empty">Загрузок пока нет.</p>');
+      renderDownloadPanelLive();
       return;
     }
     const states = {
@@ -3640,6 +3735,7 @@ function bind() {
   document.getElementById('messagesBtn')?.addEventListener('click', () => {
     void window.schai.toggleMessages?.();
   });
+  document.getElementById('downloadShelfCollapse')?.addEventListener('click', () => window.schai.collapseDownloadShelf(true));
   document.getElementById('downloadBtn')?.addEventListener('click', () => {
     downloadCount = 0;
     document.getElementById('downloadBadge')?.classList.add('hidden');
@@ -3853,7 +3949,7 @@ function bind() {
     }
     hideDownloadDanger();
   });
-  window.schai.onDownloadsShelf?.((items) => renderDownloadShelf(items));
+  window.schai.onDownloadsShelf?.(renderDownloadShelf);
   window.schai.onDownloadDanger?.((info) => showDownloadDanger(info));
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented) return;
@@ -3995,20 +4091,7 @@ function bind() {
     invalidateUrlSuggestCache();
   });
   window.schai.onDownloadStarted(animateDownload);
-  let chromeToastTimer = 0;
-  window.schai.onChromeToast?.((payload) => {
-    const el = document.getElementById('chromeToast');
-    if (!el) return;
-    const text = String(payload?.text || '').trim();
-    if (!text) return;
-    el.textContent = text;
-    el.classList.remove('hidden');
-    if (chromeToastTimer) window.clearTimeout(chromeToastTimer);
-    chromeToastTimer = window.setTimeout(() => {
-      el.classList.add('hidden');
-      chromeToastTimer = 0;
-    }, Math.max(1500, Number(payload?.timeout) || 4500));
-  });
+  window.schai.onChromeToast?.(showChromeToast);
   window.schai.onUpdateStatus((st) => {
     const line = document.getElementById('updateStatusLine');
     if (line && st?.message) line.textContent = st.message;
