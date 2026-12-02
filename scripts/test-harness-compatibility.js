@@ -529,3 +529,21 @@ test('team resumes from durable results after the process is killed mid-task', {
   await deleteTeamBoard(options);
   assert.equal(await readTeamBoard(options), null);
 });
+
+test('sidebar recovery respects page control and advertises only browser tools', async () => {
+  const { isSidebarToolAllowed } = require('../electron/agent/tool-profiles');
+  assert.equal(isSidebarToolAllowed('browser_snapshot', false), true);
+  assert.equal(isSidebarToolAllowed('browser_click', false), false);
+  assert.equal(isSidebarToolAllowed('browser_click', true), true);
+  assert.equal(isSidebarToolAllowed('exec_command', true), false);
+
+  const { runToolStep } = require('../electron/agent/orchestrator');
+  for (const [tool, enabled] of [['browser_click', false], ['exec_command', true]]) {
+    const blocked = await runToolStep({
+      step: { tool },
+      ctx: { toolProfile: 'web', sidebarFallback: true, canControlPage: () => enabled },
+      onEvent() {},
+    });
+    assert.match(blocked.error, /Недоступный/);
+  }
+});

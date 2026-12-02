@@ -31,6 +31,7 @@ const {
   normalizeToolProfile,
   isToolAllowed,
   assertToolAllowed,
+  isSidebarToolAllowed,
 } = require('./tool-profiles');
 const { memoryPromptBlock } = require('./agent-memory');
 const {
@@ -1505,7 +1506,8 @@ async function runToolStep({ step, ctx, onEvent }) {
   if (normalized?.tool) {
     step = { ...step, tool: normalized.tool, args: normalized.args || {} };
   }
-  if (!isToolAllowed(ctx.toolProfile, step.tool)) {
+  if (!isToolAllowed(ctx.toolProfile, step.tool) ||
+      (ctx.sidebarFallback && !isSidebarToolAllowed(step.tool, ctx.canControlPage?.()))) {
     const summary = `Недоступный tool «${step.tool}» — пропускаю`;
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
     return { error: summary };
@@ -2855,10 +2857,12 @@ async function runApiAgent(ctx, selection) {
         ? `${ctx.project.name} [${ctx.project.type === 'ssh' ? `SSH hostId=${ctx.project.hostId} path=${ctx.project.remotePath || '.'}` : ctx.project.path || ''}]`
         : '',
       activeTab: ctx.planOnly ? '' : activeTabLine(ctx),
-      integrations: !ctx.planOnly && tokens.access_token ? await integrationsStatusLine(ctx) : '',
+      integrations: !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
-  const profileDefinitions = profileToolDefs(ctx.toolProfile);
+  const profileDefinitions = profileToolDefs(ctx.toolProfile).filter((tool) =>
+    !ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())
+  );
   const definitions = ctx.planOnly ? planningTools(profileDefinitions) : profileDefinitions;
   const individualReview = canDelegate(ctx);
   const delegationAllowed = individualReview || !!ctx.teamOnly;
@@ -2953,7 +2957,7 @@ async function runApiAgent(ctx, selection) {
         toolDefs: () => definitions,
         refreshTokens: external ? undefined : () => ensureFreshTokens(ctx.userDataPath),
         describeScreenshot: external ? undefined : (base64) => describeScreenshotForModel(tokens, base64, ctx.signal),
-        reviewCompletion: external || ctx.planOnly ? undefined : ({ proposedAnswer, ledger }) =>
+        reviewCompletion: external || ctx.planOnly || ctx.sidebarFallback ? undefined : ({ proposedAnswer, ledger }) =>
           reviewAgentCompletion(ctx, {
             classic,
             tokens,
@@ -3181,7 +3185,7 @@ async function handleUserMessage(ctx) {
     }
     const fallback = localPlan(ctx.text, ctx.toolProfile, ctx.history);
     const pageTask = looksLikeOpenPageTask(ctx.text) || looksLikeYandexMusicTask(ctx.text);
-    if (!ctx.planOnly && fallback?.length && !pageTask) {
+    if (!ctx.planOnly && !ctx.sidebarFallback && fallback?.length && !pageTask) {
       ctx.onEvent({
         type: 'status',
         content: 'API сейчас недоступен — делаю задачу на ПК…',

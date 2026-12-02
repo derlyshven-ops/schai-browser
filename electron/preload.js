@@ -69,6 +69,12 @@ contextBridge.exposeInMainWorld('schai', {
   setAgentWidth: (width) => ipcRenderer.invoke('schai:set-agent-width', width),
   setPanelWidth: (width) => ipcRenderer.invoke('schai:set-panel-width', width),
   sendChat: (text) => ipcRenderer.invoke('schai:chat', text),
+  retryAgentPanel: () => ipcRenderer.invoke('schai:agent-panel-retry'),
+  onRestoreSidebarDraft: (callback) => {
+    const listener = (_event, text) => callback(text);
+    ipcRenderer.on('schai:restore-sidebar-draft', listener);
+    return () => ipcRenderer.removeListener('schai:restore-sidebar-draft', listener);
+  },
   cancelChat: () => ipcRenderer.invoke('schai:chat-cancel'),
   getConfig: () => ipcRenderer.invoke('schai:get-config'),
   saveConfig: (patch) => ipcRenderer.invoke('schai:save-config', patch),

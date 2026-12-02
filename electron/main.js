@@ -440,13 +440,9 @@ const LOGIN_URL = 'https://schai.ru/login';
 const HOME_APP_URL = 'https://schai.ru/';
 // Test-only override (e.g. https://dev.schai.ru/ staging) — honoured only for *.schai.ru origins.
 const AGENT_PANEL_URL = (() => {
-  const o = String(process.env.SCHAI_AGENT_PANEL_URL || '').trim();
-  try {
-    if (o && /^https:\/\/([a-z0-9-]+\.)*schai\.ru\/?/i.test(o)) return o;
-  } catch (_) {
-    /* ignore */
-  }
-  return HOME_APP_URL;
+  const override = String(process.env.SCHAI_AGENT_PANEL_URL || '').trim();
+  if (override.startsWith('https://') && isAgentPanelOrigin(override)) return override;
+  return 'https://schai.ru/persona-gpt';
 })();
 const PROFILE_URL = 'https://schai.ru/profile';
 const MESSAGES_URL = 'https://schai.ru/messages';
@@ -1001,7 +997,8 @@ let pinnedPanelPageTabAt = 0;
 let agentOpen = false;
 /** WebContentsView that loads schai.ru (persona-gpt) in the agent slot. */
 let agentPanelView = null;
-let agentPanelReady = false;
+let agentPanelFailure = '';
+let agentPanelLoad = 0;
 /** Visible log so the user can see / stop page-control actions. */
 const agentPageActionLog = {
   count: 0,
@@ -1251,7 +1248,7 @@ function extensionPanelBounds() {
 }
 
 function shouldShowAgentPanelView() {
-  return shouldReserveAgentSlot() && !extensionPanelVisible;
+  return shouldReserveAgentSlot() && !extensionPanelVisible && !agentPanelFailure;
 }
 
 function isAgentPanelSender(event) {
@@ -1587,15 +1584,40 @@ function attachAgentPanelEvents(wc) {
     event.preventDefault();
     if (/^https?:/i.test(target)) void createTab(target, { activate: true });
   });
-  wc.on('did-navigate', (_event, url) => {
-    const here = String(url || '');
-    if (!here || /^about:blank/i.test(here) || isAgentPanelOrigin(here)) return;
-    try {
-      wc.loadURL(AGENT_PANEL_URL);
-    } catch (_) {
-      /* ignore */
+  wc.on('did-navigate', (_event, url, status) => {
+    if (status >= 400) {
+      showNativeAgentPanel(wc, `Веб-панель вернула HTTP ${status}.`);
+    } else if (url && !/^about:blank/i.test(url) && !isAgentPanelOrigin(url)) {
+      showNativeAgentPanel(wc, 'Не удалось открыть веб-панель Schai.');
     }
   });
+  wc.on('render-process-gone', () => showNativeAgentPanel(wc, 'Веб-панель завершила работу.'));
+}
+
+function showNativeAgentPanel(wc, reason) {
+  if (wc !== agentPanelView?.webContents || agentPanelFailure) return;
+  agentPanelFailure = reason;
+  pageAgentLog('panel-fallback', { reason });
+  layout();
+  emitState();
+}
+
+function loadAgentPanel(wc) {
+  const attempt = ++agentPanelLoad;
+  const isCurrent = () => attempt === agentPanelLoad && !wc.isDestroyed();
+  const watchdog = setTimeout(() => {
+    if (isCurrent()) showNativeAgentPanel(wc, 'Веб-панель не загрузилась вовремя.');
+  }, 15_000);
+  watchdog.unref();
+  void wc.loadURL(AGENT_PANEL_URL).then(async () => {
+    if (!isCurrent() || agentPanelFailure) return;
+    const url = new URL(wc.getURL());
+    if (/^\/(?:login|signup|auth)(?:\/|$)/.test(url.pathname) && !loadTokens(userData())?.access_token) return;
+    const ready = await waitAgentPanelComposer(wc, () => isCurrent() && !agentPanelFailure);
+    if (!ready && isCurrent()) showNativeAgentPanel(wc, 'Веб-панель не открыла форму чата.');
+  }).catch(() => {
+    if (isCurrent()) showNativeAgentPanel(wc, 'Не удалось загрузить веб-панель.');
+  }).finally(() => clearTimeout(watchdog));
 }
 
 function ensureAgentPanelView() {
@@ -1636,13 +1658,7 @@ function ensureAgentPanelView() {
   } catch (_) {
     /* already attached */
   }
-  agentPanelReady = false;
-  try {
-    agentPanelView.webContents.loadURL(AGENT_PANEL_URL);
-    agentPanelReady = true;
-  } catch (_) {
-    agentPanelReady = false;
-  }
+  loadAgentPanel(agentPanelView.webContents);
   return agentPanelView;
 }
 
@@ -1650,8 +1666,8 @@ function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitAgentPanelComposer(wc, tries = 24) {
-  for (let i = 0; i < tries; i++) {
+async function waitAgentPanelComposer(wc, isCurrent = () => !agentPanelFailure) {
+  for (let i = 0; i < 24 && isCurrent(); i++) {
     try {
       if (!wc || wc.isDestroyed?.()) return false;
       const ready = await wc.executeJavaScript(
@@ -1729,11 +1745,20 @@ async function askInAgentPanel(text) {
   const view = ensureAgentPanelView();
   const wc = view?.webContents;
   if (!wc) return { ok: false };
-  await waitAgentPanelComposer(wc);
+  if (agentPanelFailure || !(await waitAgentPanelComposer(wc)) || agentPanelFailure) {
+    showNativeAgentPanel(wc, 'Веб-панель не открыла форму чата.');
+    return runChatMessage(q, { sidebarFallback: true });
+  }
   const payload = await enrichAskWithOpenTab(q);
-  // React clears a controlled textarea after this JS turn. Checking its
-  // immediate value and retrying submitted the same prompt up to four times.
   const sent = await injectAskIntoAgentPanel(wc, payload);
+  if (sent?.via === 'none') {
+    showNativeAgentPanel(wc, 'Веб-панель не открыла форму чата.');
+    return runChatMessage(q, { sidebarFallback: true });
+  }
+  if (!sent?.ok) {
+    showNativeAgentPanel(wc, 'Не удалось передать запрос в веб-панель.');
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('schai:restore-sidebar-draft', q);
+  }
   return { ok: !!sent?.ok };
 }
 
@@ -1756,19 +1781,6 @@ function layoutAgentPanelView() {
       }
       agentPanelView.setVisible(true);
       agentPanelView.setBounds(extensionPanelBounds());
-      if (!agentPanelReady) {
-        const live = String(wc.getURL?.() || '');
-        if (!isAgentPanelOrigin(live)) {
-          try {
-            wc.loadURL(AGENT_PANEL_URL);
-            agentPanelReady = true;
-          } catch (_) {
-            /* ignore */
-          }
-        } else {
-          agentPanelReady = true;
-        }
-      }
     } else {
       agentPanelView.setVisible(false);
     }
@@ -2912,7 +2924,8 @@ function publicStateExtras(cfg) {
     messagesUnread: Math.max(0, Number(messagesUnread) || 0),
     agentWidth,
     panelWidth,
-    agentPageControl: agentPageControlEnabled(),
+    agentPageControl: agentPanelFailure && shouldReserveAgentSlot() && !extensionPanelVisible
+      ? !agentPageControlUserOff() : agentPageControlEnabled(),
     agentActing: {
       count: agentPageActionLog.count,
       lastAction: agentPageActionLog.lastAction,
@@ -3032,6 +3045,7 @@ function flushEmitState() {
     activeTabId,
     agentOpen,
     webAgentPanel: shouldShowAgentPanelView(),
+    agentPanelFailure,
     extensionSlot: extensionPanelVisible,
     extensionSlotUrl: extensionPanelVisible ? extensionPanelUrl : '',
     activeUrl: active?.isNtp
@@ -8926,6 +8940,7 @@ async function runChatMessage(
     profile = 'web',
     eventTarget = null,
     focusSidebar = profile === 'web',
+    sidebarFallback = false,
     attachments = null,
     ideContext = null,
   } = {}
@@ -8995,7 +9010,7 @@ async function runChatMessage(
   emitChat({ type: 'run_start', conversationId });
 
   // Page context and browser tools must resolve through the same tab selector.
-  const tab = resolveAgentPageTab() || activeTab();
+  const tab = resolveAgentPageTab() || (sidebarFallback ? null : activeTab());
   let selection = '';
   try {
     if (tab?.view?.webContents && !tab.isNtp && !tab.isSystemAgent) {
@@ -9025,7 +9040,9 @@ async function runChatMessage(
     attachments: attachList,
     ideContext: ideCtx,
     win: mainWindow,
-    helpers: agentHelpers(),
+    sidebarFallback,
+    canControlPage: sidebarFallback ? () => !agentPageControlUserOff() : undefined,
+    helpers: agentHelpers({ sidebarFallback }),
     tabContext: tab ? { url: tab.url, title: tab.title, selection } : null,
     signal: ac.signal,
     onEvent: (event) => {
@@ -9421,17 +9438,18 @@ function resolveAgentPageTab() {
   return ordered[0];
 }
 
-function agentHelpers() {
+function agentHelpers({ sidebarFallback = false } = {}) {
+  const targetTab = () => resolveAgentPageTab() || (sidebarFallback ? null : activeTab());
   return {
     openUrl: async (url) => createTab(url),
     navigateActive: async (url) => {
-      const t = resolveAgentPageTab() || activeTab();
+      const t = targetTab();
       if (!t) return createTab(url);
       await loadUrlInTab(t, url);
       emitState();
     },
     getActiveTab: () => {
-      const t = resolveAgentPageTab() || activeTab();
+      const t = targetTab();
       return t
         ? {
             title: t.title,
@@ -9444,7 +9462,7 @@ function agentHelpers() {
           }
         : { title: '', url: '' };
     },
-    listTabs: () => listTabsPublic(),
+    listTabs: () => listTabsPublic().filter((tab) => !sidebarFallback || (!tab.isIncognito && !tab.isMask)),
     getActiveWebContents: () => resolveAgentPageTab()?.view?.webContents || null,
     listWebContents: () => listSchaiWebContents(),
   };
@@ -10026,6 +10044,7 @@ function registerIpc() {
       activeTabId,
       agentOpen,
       webAgentPanel: shouldShowAgentPanelView(),
+      agentPanelFailure,
       extensionSlot: extensionPanelVisible,
       extensionSlotUrl: extensionPanelVisible ? extensionPanelUrl : '',
       activeUrl: active?.isNtp
@@ -12171,6 +12190,16 @@ function registerIpc() {
     return list;
   });
   ipcMain.handle('schai:chat', async (_e, text) => askInAgentPanel(text));
+  ipcMain.handle('schai:agent-panel-retry', () => {
+    if (!shouldReserveAgentSlot() || extensionPanelVisible) return false;
+    const previous = agentPanelView?.webContents;
+    agentPanelFailure = '';
+    const wc = ensureAgentPanelView()?.webContents;
+    if (wc && wc === previous) loadAgentPanel(wc);
+    layout();
+    emitState();
+    return !!wc;
+  });
   ipcMain.handle('schai:chat-cancel', async () => abortAllAgentWork());
 
   ipcMain.handle('schai:default-browser-status', async () => defaultBrowserSnapshot());

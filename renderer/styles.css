@@ -1661,6 +1661,21 @@ summary,
   gap: 10px;
   justify-content: space-between;
 }
+.agent-fallback {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+.agent-fallback button {
+  flex-shrink: 0;
+  padding: 4px 7px;
+  font-size: inherit;
+}
 .agent-head h1 {
   margin: 0;
   font-family: var(--font-display);

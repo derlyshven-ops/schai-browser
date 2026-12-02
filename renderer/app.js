@@ -730,6 +730,10 @@ function renderTabs(state) {
   shellEl.classList.toggle('agent-closed', !showAgentSlot);
   shellEl.classList.toggle('ext-slot', !!state.extensionSlot);
   shellEl.classList.toggle('web-agent-panel', !!state.webAgentPanel && !state.extensionSlot);
+  const fallbackMessage = state.agentPanelFailure && showAgentSlot && !state.extensionSlot;
+  document.getElementById('agentFallback').classList.toggle('hidden', !fallbackMessage);
+  document.getElementById('agentFallbackReason').textContent = fallbackMessage
+    ? state.agentPanelFailure + ' Доступен встроенный чат.' : '';
   renderMessagesButton(state);
   if (state.agentWidth) {
     shellEl.style.setProperty('--agent-w', `${Math.round(state.agentWidth)}px`);
@@ -1044,6 +1048,7 @@ let chatRunGen = 0;
 function setSidebarComposerBusy(on) {
   chatBusy = on;
   const btn = document.getElementById('sendBtn');
+  document.getElementById('agentPanelRetry').disabled = !!on;
   if (btn) {
     btn.textContent = on ? 'Стоп' : 'Спросить';
     btn.classList.toggle('is-stop', on);
@@ -1077,6 +1082,9 @@ async function sendChat() {
   streamEl = null;
   try {
     await window.schai.sendChat(text);
+  } catch {
+    if (!chatInput.value) chatInput.value = text;
+    appendMsg('status', 'Не удалось отправить запрос. Попробуйте ещё раз.');
   } finally {
     if (myGen === chatRunGen) setSidebarComposerBusy(false);
     chatInput.focus();
@@ -4021,6 +4029,11 @@ function bind() {
   document.getElementById('browserPanelClose').addEventListener('click', closePanel);
 
   document.getElementById('sendBtn').addEventListener('click', sendChat);
+  document.getElementById('agentPanelRetry').addEventListener('click', () => window.schai.retryAgentPanel());
+  window.schai.onRestoreSidebarDraft((text) => {
+    if (!chatInput.value) chatInput.value = text;
+    focusAgent();
+  });
   chatInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();

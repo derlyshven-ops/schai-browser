@@ -14,6 +14,12 @@ const BROWSER_TOOLS = new Set([
   'browser_wait',
 ]);
 
+const PAGE_ACTION_TOOLS = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_fill']);
+
+function isSidebarToolAllowed(tool, controlEnabled) {
+  return BROWSER_TOOLS.has(tool) && (controlEnabled || !PAGE_ACTION_TOOLS.has(tool));
+}
+
 /** Files, IDE, integrations (Metrika / Google / RSYa), SSH, MCP, memory. */
 const CORE_TOOLS = new Set([
   'list_folder',
@@ -135,6 +141,7 @@ function assertToolAllowed(profile, toolName) {
 
 module.exports = {
   BROWSER_TOOLS,
+  isSidebarToolAllowed,
   CORE_TOOLS,
   ALL_TOOLS,
   WEB_TOOLS,
