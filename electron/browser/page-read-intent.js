@@ -14,6 +14,14 @@ function looksLikeReadTabTask(text) {
   );
 }
 
+// A reference to what is already open is different from a request to find a new article or site.
+const OPEN_CONTENT_RU =
+  /(?<![\p{L}\p{N}_])(?:эт(?:а|у|ой|о|ом|ого|от|им)|данн(?:ая|ую|ой|ое|ом|ого|ый|ым)|текущ(?:ая|ую|ей|ее|ем|его|ий|им)|открыт(?:ая|ую|ой|ое|ом|ого|ый|ым))\s+(?:вкладк(?:а|у|е|и|ой)|страниц(?:а|у|е|ы|ей)|стать(?:я|ю|е|и|ёй|ей)|публикаци(?:я|ю|и|ей)|документ(?:е|а|у|ом)?|материал(?:е|а|у|ом)?|сайт(?:е|а|у|ом)?|текст(?:е|а|у|ом)?)(?![\p{L}\p{N}_])/iu;
+const READ_FROM_TEXT_RU =
+  /(?<![\p{L}\p{N}_])(?:найди|поищи|посмотри|проверь|прочитай|покажи|уточни|выдели|объясни|перечисли|возьми)(?![\p{L}\p{N}_])[\s\S]{0,80}(?<![\p{L}\p{N}_])(?:в\s+тексте|по\s+тексту|из\s+текста)(?![\p{L}\p{N}_])/iu;
+const OPEN_CONTENT_EN =
+  /\b(?:(?:this|the\s+(?:current|open|active))\s+(?:page|tab|article|document|site|text)|(?:the\s+)?(?:page|tab|article|document|site)\s+(?:I\s+have\s+open|that's\s+open|that\s+is\s+open))\b/i;
+
 const QUESTION_FILLERS = new Set([
   'а', 'и', 'что', 'как', 'где', 'когда', 'какой', 'какие', 'почему', 'именно', 'же',
   'это', 'тут', 'здесь', 'the', 'a', 'what', 'how', 'exactly', 'did', 'on',
@@ -52,8 +60,9 @@ function formatPageContextBlock(snap) {
 function questionUsesPage(question, selection) {
   const text = String(question || '').trim();
   const picked = String(selection || '').trim().toLowerCase();
-  if (looksLikeReadTabTask(text) ||
-      /(?:эт(?:а|ой|у)\s+(?:страниц|вкладк)|выделенн|открыт[а-я]*\s+(?:страниц|вкладк)|на\s+экране|что\s+(?:тут|здесь|у\s+меня\s+открыто)|this\s+(?:page|tab)|selected\s+text|what(?:'s| is) on (?:the )?screen)/i.test(text)) return true;
+  if (OPEN_CONTENT_RU.test(text) || READ_FROM_TEXT_RU.test(text) || OPEN_CONTENT_EN.test(text) ||
+      looksLikeReadTabTask(text) ||
+      /(?:выделенн|на\s+экране|что\s+(?:тут|здесь|у\s+меня\s+открыто)|selected\s+text|what(?:'s| is) on (?:the )?screen)/i.test(text)) return true;
   return !!picked && (text.toLowerCase().includes(picked) ||
     /^(?:что\s+(?:это|значит)|(?:объясни|переведи|расшифруй)\s+(?:это|вот это)|what is this|(?:explain|translate) this)[?!.\s]*$/i.test(text));
 }

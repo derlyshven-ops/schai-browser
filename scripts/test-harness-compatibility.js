@@ -566,3 +566,28 @@ test('sidebar grounds a short follow-up in the visible heading without requiring
   assert.equal(matchingPageHeading('Почему так?', headings), '');
   assert.equal(matchingPageHeading('Напиши письмо клиенту', headings), '');
 });
+
+test('normal references to an open article, document, or text request desktop page context', () => {
+  const { questionUsesPage } = require('../electron/browser/page-read-intent');
+  const phrases = [
+    'В открытой статье найди код канала и температуру в примере.',
+    'По этой статье перечисли, какие телефоны поддерживаются.',
+    'Какой итог в текущем документе?',
+    'Что советуют на этом сайте?',
+    'Найди температуру в тексте.',
+    'Проверь по тексту, какие есть ограничения.',
+    'Возьми из открытой публикации два примера.',
+    'Find the code in the article I have open.',
+    'What examples are in this document?',
+  ];
+  for (const phrase of phrases) assert.equal(questionUsesPage(phrase, ''), true, phrase);
+
+  const unrelated = [
+    'Найди в интернете свежую статью про Android.',
+    'Напиши статью о том, как открыть сайт.',
+    'Что означает статья 159 УК РФ?',
+    'Проверь правописание этого слова.',
+    'Find a new article about Android.',
+  ];
+  for (const phrase of unrelated) assert.equal(questionUsesPage(phrase, ''), false, phrase);
+});
