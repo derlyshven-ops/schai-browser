@@ -34,7 +34,7 @@
     "build:mac": "bash scripts/build-mac.sh"
   },
   "devDependencies": {
-    "electron": "43.2.0",
+    "electron": "45.5.0",
     "electron-builder": "26.15.3"
   },
   "overrides": {
