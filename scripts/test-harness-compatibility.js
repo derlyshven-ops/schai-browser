@@ -557,3 +557,12 @@ test('sidebar recognizes questions about the selected term and the current page'
   assert.equal(wantsExternalSearch('Проверь данные в интернете'), true);
   assert.match(formatPageContextBlock({ selection: 'Usage Tiers', textPreview: 'Build $5' }), /Usage Tiers.*Build \$5/);
 });
+
+test('sidebar grounds a short follow-up in the visible heading without requiring word for word selection', () => {
+  const { matchingPageHeading } = require('../electron/browser/page-read-intent');
+  const headings = ['Что именно изменилось 1 декабря', 'Какие телефоны подходят'];
+  assert.equal(matchingPageHeading('Что изменилось 1 декабря?', headings), headings[0]);
+  assert.equal(matchingPageHeading('Что изменилось 2 декабря?', headings), '');
+  assert.equal(matchingPageHeading('Почему так?', headings), '');
+  assert.equal(matchingPageHeading('Напиши письмо клиенту', headings), '');
+});

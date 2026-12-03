@@ -355,7 +355,17 @@ async function readChatContext(webContents) {
         length += value.length + 1;
       }
     }
-    return { title: document.title, selection, textPreview: blocks.join('\\n').slice(0, 6800) };
+    const headings = [];
+    for (const heading of document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')) {
+      const box = heading.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0 || box.top >= innerHeight || box.bottom <= 0 ||
+          box.left >= innerWidth || box.right <= 0 || getComputedStyle(heading).visibility !== 'visible' ||
+          heading.closest('[aria-hidden=true]')) continue;
+      const title = (heading.innerText || '').trim().slice(0, 240);
+      if (title) headings.push(title);
+      if (headings.length >= 30) break;
+    }
+    return { title: document.title, selection, headings, textPreview: blocks.join('\\n').slice(0, 6800) };
   })()`);
 }
 

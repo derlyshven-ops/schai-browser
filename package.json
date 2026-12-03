@@ -1,6 +1,6 @@
 {
   "name": "schai-browser",
-  "version": "0.45.217",
+  "version": "0.45.218",
   "description": "Schai Browser — браузер на Chromium со встроенным ИИ-агентом Schai GPT",
   "main": "electron/main.js",
   "author": "Schai",

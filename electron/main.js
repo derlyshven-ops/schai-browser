@@ -64,6 +64,7 @@ const pageDrive = require('./browser/page-drive');
 const {
   formatPageContextBlock,
   questionUsesPage,
+  matchingPageHeading,
   wantsExternalSearch,
 } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
@@ -1331,10 +1332,11 @@ async function pageContextForQuestion(question) {
   if (!/^https?:/i.test(current) || pageControl.denyReasonForUrl(current)) return null;
   try {
     const snap = await pageControl.readChatContext(wc);
-    if (!snap || activeTab() !== tab || wc.isDestroyed() || wc.getURL() !== current ||
-        !questionUsesPage(question, snap.selection)) return null;
+    if (!snap || activeTab() !== tab || wc.isDestroyed() || wc.getURL() !== current) return null;
+    const heading = matchingPageHeading(question, [snap.selection, ...snap.headings]);
+    if (!heading && !questionUsesPage(question, snap.selection)) return null;
     const url = new URL(current);
-    const block = formatPageContextBlock({ ...snap, url: url.origin + url.pathname });
+    const block = formatPageContextBlock({ ...snap, heading, url: url.origin + url.pathname });
     return block ? { block, keepWebSearch: wantsExternalSearch(question) } : null;
   } catch {
     return null;
