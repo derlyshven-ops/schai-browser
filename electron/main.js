@@ -62,8 +62,9 @@ const {
 const pageControl = require('./browser/page-control');
 const pageDrive = require('./browser/page-drive');
 const {
-  looksLikeReadTabTask,
   formatPageContextBlock,
+  questionUsesPage,
+  wantsExternalSearch,
 } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
 const browserData = require('./browser-data');
@@ -1321,34 +1322,23 @@ function pageAgentLog(event, data = {}) {
   }
 }
 
-async function snapshotActiveTabForChat() {
-  pinCurrentPanelPageTab(true);
-  const wc = pageControlWebContents();
-  if (!wc || !agentPageReadEnabled()) return { ok: false, skipped: 'no-tab' };
+async function pageContextForQuestion(question) {
+  const tab = activeTab();
+  if (!tab || tab.isNtp || tab.isSystemAgent || tab.isIncognito || tab.isMask) return null;
+  const wc = liveWebContents(tab);
+  if (!wc) return null;
+  const current = wc.getURL();
+  if (!/^https?:/i.test(current) || pageControl.denyReasonForUrl(current)) return null;
   try {
-    const snap = await pageControl.readPage(wc);
-    const textPreview = String(snap?.text || '').trim();
-    if (!textPreview) return { ok: false, skipped: 'empty' };
-    return {
-      ok: true,
-      url: String(snap.url || wc.getURL?.() || ''),
-      title: String(snap.title || wc.getTitle?.() || ''),
-      textPreview: textPreview.slice(0, 12000),
-    };
-  } catch (err) {
-    return { ok: false, error: err?.message || String(err) };
+    const snap = await pageControl.readChatContext(wc);
+    if (!snap || activeTab() !== tab || wc.isDestroyed() || wc.getURL() !== current ||
+        !questionUsesPage(question, snap.selection)) return null;
+    const url = new URL(current);
+    const block = formatPageContextBlock({ ...snap, url: url.origin + url.pathname });
+    return block ? { block, keepWebSearch: wantsExternalSearch(question) } : null;
+  } catch {
+    return null;
   }
-}
-
-async function enrichAskWithOpenTab(text) {
-  // No keyword templates (owner 07.10.2026): the side-panel model gets the open tab as priority
-  // context and decides itself whether to read it (page_read). Pass the question as-is.
-  const raw = String(text || '').trim();
-  if (raw) return raw;
-  const snap = await snapshotActiveTabForChat();
-  const block = formatPageContextBlock(snap);
-  if (!block) return raw;
-  return `${block}\n\n${raw}`;
 }
 
 const lastPageDrive = { at: 0, ok: false, label: '', url: '', text: '' };
@@ -1749,8 +1739,7 @@ async function askInAgentPanel(text) {
     showNativeAgentPanel(wc, 'Веб-панель не открыла форму чата.');
     return runChatMessage(q, { sidebarFallback: true });
   }
-  const payload = await enrichAskWithOpenTab(q);
-  const sent = await injectAskIntoAgentPanel(wc, payload);
+  const sent = await injectAskIntoAgentPanel(wc, q);
   if (sent?.via === 'none') {
     showNativeAgentPanel(wc, 'Веб-панель не открыла форму чата.');
     return runChatMessage(q, { sidebarFallback: true });
@@ -9041,6 +9030,7 @@ async function runChatMessage(
     ideContext: ideCtx,
     win: mainWindow,
     sidebarFallback,
+    pageContext: sidebarFallback ? await pageContextForQuestion(text) : null,
     canControlPage: sidebarFallback ? () => !agentPageControlUserOff() : undefined,
     helpers: agentHelpers({ sidebarFallback }),
     tabContext: tab ? { url: tab.url, title: tab.title, selection } : null,
@@ -9946,6 +9936,7 @@ function registerIpc() {
   const agentPanelChannels = new Set([
     'schai:page-open',
     'schai:page-read',
+    'schai:page-chat-context',
     'schai:page-click',
     'schai:page-type',
     'schai:page-fill',
@@ -10895,7 +10886,6 @@ function registerIpc() {
         ok: true,
         textLen: typeof result?.text === 'string' ? result.text.length : undefined,
         elements: Array.isArray(result?.elements) ? result.elements.length : undefined,
-        textHead: typeof result?.text === 'string' ? result.text.replace(/\s+/g, ' ').slice(0, 160) : undefined,
         results: Array.isArray(result?.results) ? result.results.slice(0, 20) : undefined,
       });
       return result;
@@ -10912,7 +10902,10 @@ function registerIpc() {
       { readOnly: true }
     )
   );
-  ipcMain.handle('schai:page-read-snapshot', async () => snapshotActiveTabForChat());
+  ipcMain.handle('schai:page-chat-context', async (event, question) => {
+    if (!isMainFrameIpc(event) || !shouldShowAgentPanelView() || typeof question !== 'string' || !question.trim()) return null;
+    return pageContextForQuestion(question.slice(0, 4000));
+  });
   // page_open: по просьбе пользователя открыть сайт в новой вкладке рядом с панелью
   // (из новой вкладки сайта нет — иначе агенту нечем начать), дождаться загрузки и
   // вернуть страницу как page_read. Вкладка закрепляется за агентом.

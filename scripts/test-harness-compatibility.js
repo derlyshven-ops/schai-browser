@@ -547,3 +547,13 @@ test('sidebar recovery respects page control and advertises only browser tools',
     assert.match(blocked.error, /Недоступный/);
   }
 });
+
+test('sidebar recognizes questions about the selected term and the current page', () => {
+  const { questionUsesPage, wantsExternalSearch, formatPageContextBlock } = require('../electron/browser/page-read-intent');
+  assert.equal(questionUsesPage('Что такое Usage Tiers?', 'Usage Tiers'), true);
+  assert.equal(questionUsesPage('Что это?', 'Usage Tiers'), true);
+  assert.equal(questionUsesPage('Объясни раздел на открытой вкладке', ''), true);
+  assert.equal(questionUsesPage('Напиши письмо клиенту', 'Usage Tiers'), false);
+  assert.equal(wantsExternalSearch('Проверь данные в интернете'), true);
+  assert.match(formatPageContextBlock({ selection: 'Usage Tiers', textPreview: 'Build $5' }), /Usage Tiers.*Build \$5/);
+});

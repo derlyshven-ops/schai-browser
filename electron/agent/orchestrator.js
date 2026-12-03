@@ -2843,6 +2843,7 @@ async function runApiAgent(ctx, selection) {
     openFileBlock,
     ctx.planOnly ? '' : attachmentsBlock((ctx.attachments || []).filter((a) => !(ctx.ideContext?.viewer?.path && a?.path === ctx.ideContext.viewer.path))),
     attachedVision.note,
+    ctx.pageContext?.block,
     projectRules,
     !ctx.planOnly && ctx.tabContext?.selection
       ? `[Выделенный текст на странице]\n${String(ctx.tabContext.selection).slice(0, 4000)}`
@@ -2939,7 +2940,7 @@ async function runApiAgent(ctx, selection) {
         classic,
         tokens,
         modelInfo,
-        config,
+        config: ctx.pageContext && !ctx.pageContext.keepWebSearch ? { ...config, webSearch: false } : config,
         systemPrompt,
         nativeTools,
         maxRounds: ctx.reviewOnly ? 8 : undefined,

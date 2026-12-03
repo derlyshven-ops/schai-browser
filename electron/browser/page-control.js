@@ -331,6 +331,34 @@ function assertPageAllowed(webContents) {
   return url;
 }
 
+async function readChatContext(webContents) {
+  assertPageAllowed(webContents);
+  return runRefWorld(webContents, `(() => {
+    const selection = String(window.getSelection?.() || '').trim().slice(0, 1600);
+    const blocks = [];
+    let length = 0;
+    const container = document.body;
+    if (container) {
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let i = 0; i < 5000 && length < 6800; i++) {
+        const node = walker.nextNode();
+        if (!node) break;
+        const value = (node.textContent || '').trim().slice(0, 1000);
+        const el = node.parentElement;
+        if (!value || !el || el.closest('script,style,noscript,input,textarea,select,[contenteditable],[aria-hidden=true]')) continue;
+        if (el.getClientRects().length === 0 || getComputedStyle(el).visibility !== 'visible') continue;
+        range.selectNodeContents(node);
+        const box = range.getBoundingClientRect();
+        if (box.left >= innerWidth || box.right <= 0 || box.top >= innerHeight || box.bottom <= 0) continue;
+        blocks.push(value);
+        length += value.length + 1;
+      }
+    }
+    return { title: document.title, selection, textPreview: blocks.join('\\n').slice(0, 6800) };
+  })()`);
+}
+
 async function readPage(webContents) {
   assertPageAllowed(webContents);
   await runRefWorld(webContents, INSTALL_REFS);
@@ -667,6 +695,7 @@ function currentUrl(webContents) {
 
 module.exports = {
   readPage,
+  readChatContext,
   clickRef,
   typeRef,
   fillRefs,

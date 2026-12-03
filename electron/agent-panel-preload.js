@@ -7,9 +7,11 @@
  */
 
 const { exposeSchaiBrowser } = require('./schai-browser-bridge');
-const { ipcRenderer } = require('electron');
+const { ipcRenderer, contextBridge } = require('electron');
+const { installPanelChatContext } = require('./browser/panel-chat-context');
 
 exposeSchaiBrowser('https://schai.ru/');
+contextBridge.executeInMainWorld({ func: installPanelChatContext });
 
 function installPageSkillCloseButton() {
   let closed = false;
@@ -94,68 +96,3 @@ function installPageSkillCloseButton() {
 }
 
 installPageSkillCloseButton();
-
-function looksLikeReadTabTask(text) {
-  const t = String(text || '').trim();
-  if (t.length < 8) return false;
-  return (
-    /прочитай.{0,48}(?:открыт|вкладк|страниц|сайт|стать)/i.test(t) ||
-    /(?:что|о\s*ч[её]м).{0,48}(?:написано|на\s+страниц|на\s+вкладк|на\s+сайте)/i.test(t) ||
-    /(?:кратко|коротко|простыми\s+словами).{0,48}(?:страниц|вкладк|сайт|стать)/i.test(t) ||
-    /(?:перескаж|расскаж|опиш).{0,48}(?:страниц|вкладк|сайт|стать|открыт)/i.test(t)
-  );
-}
-
-function installReadTabComposerHook() {
-  let enriching = false;
-  document.addEventListener(
-    'keydown',
-    async (event) => {
-      if (enriching || event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-      const el = event.target;
-      if (!el?.matches?.('[data-composer-input="true"]')) return;
-      const text = String(el.value || '').trim();
-      if (!looksLikeReadTabTask(text)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      enriching = true;
-      try {
-        let payload = text;
-        const snap = await ipcRenderer.invoke('schai:page-read-snapshot');
-        if (snap?.ok && snap.textPreview) {
-          const title = String(snap.title || '').trim().slice(0, 160);
-          const url = String(snap.url || '').trim().slice(0, 500);
-          payload =
-            `[Контекст открытой вкладки${title ? ` «${title}»` : ''}${url ? ` (${url})` : ''}:\n` +
-            `${String(snap.textPreview).slice(0, 12000)}]\n\n${text}`;
-        }
-        const setter = Object.getOwnPropertyDescriptor(
-          window.HTMLTextAreaElement.prototype,
-          'value'
-        )?.set;
-        if (setter) setter.call(el, payload);
-        else el.value = payload;
-        el.dispatchEvent(
-          new InputEvent('input', { bubbles: true, data: payload, inputType: 'insertText' })
-        );
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        el.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Enter',
-            code: 'Enter',
-            keyCode: 13,
-            which: 13,
-            bubbles: true,
-            cancelable: true,
-          })
-        );
-      } finally {
-        enriching = false;
-      }
-    },
-    true
-  );
-}
-
-// No keyword templates (owner 07.10.2026): the panel's model gets the open tab as priority
-// context (workContext.openTab) and decides itself whether to page_read it.
