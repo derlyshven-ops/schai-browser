@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "electron": "43.2.0",
-    "electron-builder": "26.15.3"
+    "electron-builder": "26.18.0"
   },
   "overrides": {
     "protobufjs": "^7.6.3",
