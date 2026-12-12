@@ -203,7 +203,7 @@ class WindowsUI {
     [MTAThread]
     static void Main() {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-        try { Console.WriteLine(Json.Serialize(Run(Json.Deserialize<Request>(Console.ReadToEnd())))); }
+        try { Console.WriteLine(Json.Serialize(Run(Json.Deserialize<Request>(Console.In.ReadToEnd())))); }
         catch (Exception ex) { Console.WriteLine(Json.Serialize(new { error=Limit(ex.Message, 260) })); }
     }
 }
