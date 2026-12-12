@@ -3078,9 +3078,9 @@ async function handleUserMessage(ctx) {
   try {
     if (ctx.toolProfile === 'system') {
       const command = String(ctx.text || '').trim();
-      const hermes = await require('./hermes').hermesCommand(ctx, askPermission);
-      if (hermes !== null) {
-        emitAgentStop(ctx, hermes);
+      const runtimeAnswer = await require('./local-runtimes').runtimeCommand(ctx, askPermission);
+      if (runtimeAnswer !== null) {
+        emitAgentStop(ctx, runtimeAnswer);
         return;
       }
       if (/^\/search(?:\s|$)/.test(command)) {

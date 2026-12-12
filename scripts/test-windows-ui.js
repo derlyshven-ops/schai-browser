@@ -41,10 +41,16 @@ async function test() {
       app = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === child.pid);
     }
     assert(app, 'Missing fixture');
-    const { windowId } = app;
+    let { windowId } = app;
     const snapshot = () => run('win_snapshot', { windowId }, ctx);
     const act = (ref, action, text) => run('win_action', { ref, action, text }, ctx);
     await assert.rejects(snapshot(), /запретил/);
+    await assert.rejects(snapshot(), /запрещён/);
+    delete ctx.windowsUi;
+    const relist = async () => {
+      windowId = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === child.pid).windowId;
+    };
+    await relist();
     allow = true;
     let view = await snapshot();
     assert.equal(prompts, 2);
@@ -58,6 +64,9 @@ async function test() {
     allow = false;
     await assert.rejects(act(stale, 'set_text', 'denied'), /запретил/);
     allow = true;
+    await assert.rejects(act(stale, 'set_text', 'stale'), /запрещён/);
+    delete ctx.windowsUi;
+    await relist();
     await assert.rejects(act(stale, 'set_text', 'stale'), /ref/);
     view = await snapshot();
     assert(view.nodes.some(n => n.value === 'initial'));

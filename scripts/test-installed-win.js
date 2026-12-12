@@ -124,6 +124,7 @@ async function test() {
     assert(await agent('!!document.getElementById("cloudChats")'));
     assert(await agent('document.getElementById("desktopExample").dataset.query.includes("win_apps")'));
     assert(await agent(`!!document.querySelector('[data-query="/hermes"]')`));
+    assert(await agent(`!!document.querySelector('[data-query="/dsh"]')`));
     fixture = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio: 'ignore' });
     const provider = { id: 'new', name: 'CI', url: new URL(address).origin + '/v1',
       model: 'fixture', toolProtocol: 'native', apiKey: 'test-local-only' };

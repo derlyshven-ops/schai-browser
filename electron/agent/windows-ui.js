@@ -44,9 +44,14 @@ function windowsController(send, ask) {
       ctx.signal?.throwIfAborted();
       const ok = await ask(ctx.win, { title, detail, dangerous: true, remember: false });
       ctx.signal?.throwIfAborted();
-      if (!ok) throw new Error('Пользователь запретил действие в Windows. Остановитесь.');
+      if (!ok) {
+        state.denied = true;
+        state.refs.clear();
+        throw new Error('Пользователь запретил действие в Windows. Остановитесь.');
+      }
     }
 
+    if (state.denied) throw Error('Доступ к приложениям запрещён до следующей задачи.');
     if (name === 'win_apps') {
       state.refs.clear();
       const { apps } = await call({ action: 'list' });

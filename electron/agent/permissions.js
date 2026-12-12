@@ -77,8 +77,8 @@ function isDangerousStep(tool, args = {}) {
 }
 
 async function askPermission(win, { title, detail, diff, toolName, defaultAllow, auto, dangerous, remember = true } = {}) {
-  // E2E / headless: SCHAI_AUTO_ALLOW=1 skips OS dialogs.
-  if (process.env.SCHAI_AUTO_ALLOW === '1' || process.env.SCHAI_AUTO_ALLOW === 'true') {
+  // Only the dedicated E2E profile may skip OS dialogs.
+  if (process.env.SCHAI_E2E === '1' && ['1', 'true'].includes(process.env.SCHAI_AUTO_ALLOW)) {
     return true;
   }
   // Режим «Авто»: без диалогов, кроме опасных шагов.
