@@ -42,7 +42,7 @@ const MAX_COMPLETION_REVIEWS = 5;
 const CACHEABLE_TOOLS = /^(network_diagnostics|app_diagnostics|system_info|system_diagnostics|process_diagnostics|read_file|list_folder|search_files|sftp_read|sftp_list|read_document|web_fetch|ssh_list_hosts)$/;
 const DEBUG = process.env.SCHAI_AGENT_DEBUG === '1';
 
-const MAC_EXECUTION_TOOLS = new Set([
+const LOCAL_EXECUTION_TOOLS = new Set([
   'list_folder',
   'read_file',
   'read_document',
@@ -110,7 +110,7 @@ function toolExecutionTarget(name) {
   const tool = String(name || '');
   if (tool === 'ssh_exec' || tool.startsWith('sftp_') || tool === 'upload_file') return 'ssh';
   if (tool.startsWith('browser_')) return 'browser';
-  if (MAC_EXECUTION_TOOLS.has(tool)) return 'mac';
+  if (LOCAL_EXECUTION_TOOLS.has(tool)) return process.platform === 'win32' ? 'windows' : 'mac';
   return '';
 }
 

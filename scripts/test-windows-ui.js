@@ -80,6 +80,18 @@ async function test() {
     await assert.rejects(act(old, 'set_text', 'closed'), /ref/);
     await assert.rejects(snapshot(), /изменились/);
     assert.equal((await run('app_control', { app:'cmd' }, ctx)).found, false);
+    const launched = await run('app_control', { action: 'start', app: 'Блокнот' }, ctx);
+    assert(launched.found && launched.started);
+    await sleep(600);
+    const notepad = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === launched.pid);
+    assert(notepad, 'Missing Notepad window');
+    const restarted = await run('app_control', { action:'restart', app:notepad.name, windowId:notepad.windowId }, ctx);
+    assert(restarted.started && restarted.pid !== launched.pid);
+    await sleep(600);
+    const again = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === restarted.pid);
+    assert(again, 'Missing restarted Notepad');
+    await run('app_control', { action:'quit', app:again.name, windowId:again.windowId }, ctx);
+    console.log('PASS start and restart Notepad');
     console.log('PASS Windows UI Automation: window, consent, password exclusion, Unicode, button, menu, stale refs, quit');
   } finally { child.kill(); }
 }

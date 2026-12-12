@@ -242,7 +242,30 @@ function historyForModel(userDataPath, conversationId, limit = 24) {
   return out.slice(-limit);
 }
 
+// Explicit, local-only project search. Never include tool payloads, other projects or cloud chats.
+function searchConversations(userDataPath, query, projectId, currentId) {
+  if (query.length < 2 || query.length > 160) throw Error('Используйте /search и фразу длиной от 2 до 160 символов.');
+  const needle = query.toLowerCase();
+  const matches = [];
+  const chats = loadStore(userDataPath).conversations
+    .filter(c => c.id !== currentId && (c.projectId || null) === (projectId || null))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const chat of chats) {
+    for (const m of [...(chat.messages || [])].reverse()) {
+      if (m.type !== m.role || !['user', 'assistant'].includes(m.role)) continue;
+      const text = String(m.content || '').replace(/\s+/g, ' ');
+      const index = text.toLowerCase().indexOf(needle);
+      if (index < 0 || text.startsWith('/search ')) continue;
+      matches.push({ title: chat.title, snippet: text.slice(Math.max(0, index - 64), index + needle.length + 100) });
+      break;
+    }
+    if (matches.length === 8) break;
+  }
+  return matches;
+}
+
 module.exports = {
+  searchConversations,
   listConversations,
   getConversation,
   ensureActiveConversation,

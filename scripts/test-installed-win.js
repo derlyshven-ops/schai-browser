@@ -24,7 +24,55 @@ async function test() {
   fs.writeFileSync(path.join(root, 'schai-config.json'), JSON.stringify({
     autoUpdate: false, importOnboardingSeen: true, bundledClaudeSeeded: true, bundledVpnSeeded: true, osNotifyPrimed: true,
   }));
-  const server = createServer((_req, res) => res.end('<title>Schai local test</title><h1>Device 42</h1>'));
+  // A loopback test model drives the real installed agent, including the fresh-ref round trips.
+  let fixture, windowId, failure, completed = false, step = 0;
+  const sequence = [
+    () => ['win_apps'],
+    r => {
+      windowId = r.apps.find(w => w.pid === fixture.pid).windowId;
+      return ['win_snapshot', { windowId }];
+    },
+    r => {
+      assert(!JSON.stringify(r).includes('DO-NOT-READ'));
+      return ['win_action', { action: 'set_text', text: 'Schai 321', ref: r.nodes.find(n => n.actions.includes('set_text')).ref }];
+    },
+    () => ['win_snapshot', { windowId }],
+    r => {
+      assert(r.nodes.some(n => n.value === 'Schai 321'));
+      return ['win_action', { action: 'press', ref: r.nodes.find(n => n.label === 'Apply').ref }];
+    },
+    () => ['win_snapshot', { windowId }],
+    r => {
+      assert(r.nodes.some(n => n.label === 'Applied Schai 321'));
+      completed = true;
+    },
+  ];
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') return res.end('<title>Schai local test</title><h1>Device 42</h1>');
+    try {
+      assert.equal(req.headers.authorization, 'Bearer test-local-only');
+      let body = '';
+      for await (const data of req) body += data;
+      const { tools, messages } = JSON.parse(body);
+      const last = messages.at(-1);
+      const names = tools.map(t => t.function.name);
+      const check = names.includes('connection_check');
+      if (!check) {
+        assert(names.includes('win_action') && names.includes('app_control') && !names.includes('mac_action'));
+      }
+      const call = check ? (last.role === 'tool' ? null : ['connection_check'])
+        : sequence[step++]?.(last.role === 'tool' ? JSON.parse(last.content) : null);
+      const message = { role: 'assistant', content: call ? null : 'OK' };
+      if (call) message.tool_calls = [{ id: 'test' + step, type: 'function', function: {
+        name: call[0], arguments: JSON.stringify(call[1] || {}),
+      } }];
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message, finish_reason: call ? 'tool_calls' : 'stop' }] }));
+    } catch (error) {
+      failure = error;
+      res.writeHead(400).end();
+    }
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = 'http://127.0.0.1:' + server.address().port + '/fixture';
   const portProbe = require('node:net').createServer();
@@ -32,7 +80,7 @@ async function test() {
   const port = portProbe.address().port;
   await new Promise(resolve => portProbe.close(resolve));
   const child = spawn(exe, ['--user-data-dir=' + root, '--remote-debugging-port=' + port, '--disable-gpu'], {
-    env: { ...process.env, SCHAI_E2E: '1' }, stdio: 'inherit',
+    env: { ...process.env, SCHAI_E2E: '1', SCHAI_AUTO_ALLOW: '1' }, stdio: 'inherit',
   });
   const sockets = [];
   async function page(suffix) {
@@ -47,7 +95,7 @@ async function test() {
       await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
       let id = 0;
       return expression => new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error('Timeout ' + suffix)), 20000);
+        const timer = setTimeout(() => reject(Error('Timeout ' + suffix)), 65000);
         ws.onmessage = e => {
           const reply = JSON.parse(e.data);
           if (reply.id !== id) return;
@@ -74,10 +122,23 @@ async function test() {
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));
     assert(await agent('document.querySelector("#providerPreset").options.length >= 10'));
     assert(await agent('!!document.getElementById("cloudChats")'));
+    assert(await agent('document.getElementById("desktopExample").dataset.query.includes("win_apps")'));
+    assert(await agent(`!!document.querySelector('[data-query="/hermes"]')`));
+    fixture = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio: 'ignore' });
+    const provider = { id: 'new', name: 'CI', url: new URL(address).origin + '/v1',
+      model: 'fixture', toolProtocol: 'native', apiKey: 'test-local-only' };
+    await agent('window.schaiSystem.saveExternalProvider(' + JSON.stringify(provider) + ')');
+    await sleep(1200);
+    await agent('window.schaiSystem.newConversation().then(()=>true)');
+    await agent('window.schaiSystem.ask({text:"Введи Schai 321 в SchaiFixture и нажми Apply, проверь результат."})');
+    if (failure) throw failure;
+    assert(completed, 'Installed agent stopped at step ' + step + ' ' + await agent('document.getElementById("transcript").innerText.slice(-300)'));
+    console.log('PASS installed agent controlled Windows fixture with native tool calls');
     console.log('PASS installed Schai', version, 'Windows x64, browser page, tab selection, agent, cloud and providers');
   } finally {
     sockets.forEach(ws => ws.close());
     server.close();
+    fixture?.kill();
     child.kill();
     await sleep(1200);
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 5 });

@@ -5,7 +5,7 @@ const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = require('node:fs').constants;
 const path = require('node:path');
 const { parse: parseYaml } = require('yaml');
 
-const ROOTS = [['.dsh', 'skills'], ['.agents', 'skills']];
+const ROOTS = [['.dsh', 'skills'], ['.agents', 'skills'], ['.hermes', 'skills']];
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SKILL_BYTES = 12 * 1024;
 const MAX_LIST_ENTRIES = 200;
@@ -135,7 +135,7 @@ async function resolveProjectSkill({ text, workspace, project, toolProfile, sign
     return {
       response: names.length
         ? ['Навыки проекта', '', ...names.map((name) => `- ${name}`), '', 'Запуск через /skill имя задача.'].join('\n')
-        : 'В проекте нет доступных навыков. Добавьте .dsh/skills/имя/SKILL.md или .agents/skills/имя/SKILL.md.',
+        : 'В проекте нет доступных навыков. Добавьте .dsh/skills/имя/SKILL.md, .agents/skills/имя/SKILL.md или .hermes/skills/имя/SKILL.md.',
     };
   }
   const match = input.match(/^\/skill\s+([a-z0-9-]{1,64})\s+([\s\S]+)$/);

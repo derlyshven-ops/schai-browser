@@ -107,4 +107,4 @@ function windowsController(send, ask) {
   };
 }
 
-module.exports = { windowsController, runWindowsUi: windowsController(request, (...args) => require('./permissions').askPermission(...args)) };
+module.exports = { runWindowsUi: windowsController(request, (...args) => require('./permissions').askPermission(...args)) };

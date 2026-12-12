@@ -2175,7 +2175,7 @@ function parseCompletionReview(content) {
     const missingTargets = [...new Set(
       (Array.isArray(parsed.missingTargets) ? parsed.missingTargets : [])
         .map((target) => String(target || '').toLowerCase())
-        .filter((target) => target === 'mac' || target === 'ssh' || target === 'browser')
+        .filter((target) => target === 'mac' || target === 'windows' || target === 'ssh' || target === 'browser')
     )];
     const nextCalls = (Array.isArray(parsed.nextCalls) ? parsed.nextCalls : [])
       .map((call) => ({
@@ -2270,12 +2270,13 @@ async function reviewAgentCompletion(
     'Информационный вопрос можно завершить хорошим текстовым ответом без tools.',
     'Если пользователь ожидает проверку, изменение или устранение проблемы, инструкция пользователю вместо доступных tool calls — НЕ завершение.',
     browserOnly ? 'Переключение вкладки не заполняет форму. Снимки разных вкладок независимы. Не повторяй отправку формы. Верни следующий вызов только для чтения страницы, если нужны ещё данные.' :
+    process.platform === 'win32' ? 'Локальный компьютер работает на Windows. Для проверки интерфейса используй win_apps и win_snapshot. Не повторяй действия при отказе.' :
     'У Schai одновременно доступны локальный Mac и SSH-сервер. Активный SSH-проект не отменяет Mac. ' +
       'Задача о прокси/туннеле «сервер через Mac» требует фактов и действий в обеих средах.',
     'Если данных можно безопасно получить инструментом, просьба «пришли лог/выполни команду сам» не является допустимым blocker.',
     'Если пользователь сообщил об ошибке/симптоме (текст ошибки, код, Request ID, скриншот) — complete=true только когда в ledger есть свежие факты, что ИМЕННО этот симптом пропал (журнал программы после правки без этой ошибки, повторный запрос проходит), ' +
       'либо агент нашёл эту ошибку в журналах программы, устранил её причину и попросил пользователя ровно об одном действии для повтора. ' +
-      'Проверка только промежуточного звена (прокси/порт/файл в порядке) при неизученной исходной ошибке — complete=false: в nextCalls поиск этой ошибки (grep по ID/тексту) в журналах программы на Mac и на сервере.',
+      'Проверка только промежуточного звена (прокси/порт/файл в порядке) при неизученной исходной ошибке — complete=false: в nextCalls поиск этой ошибки (grep по ID/тексту) в журналах программы на компьютере и на сервере.',
     'complete=true только когда ответ уже удовлетворяет просьбе либо tool evidence подтверждает выполненную работу. ' +
       'complete=false — если нужно продолжить инструментами.',
     'Если способ не сработал (например, json.loads/JSON.parse упал на файле с комментариями, команда дала ошибку) — ' +
@@ -2285,9 +2286,9 @@ async function reviewAgentCompletion(
     'НЕ предлагай в nextCalls вызовы, которые уже есть в ledger с ok=true (тем более с теми же аргументами): ' +
       'их результат известен, повтор — пустая трата. Если всё нужное уже в ledger — complete=true, даже если ответ можно улучшить словами.',
     'При complete=false ОБЯЗАТЕЛЬНО выбери до 4 безопасных следующих tool calls в nextCalls. Это реальные вызовы, которые harness выполнит сразу. ' +
-      'Не пиши команды для пользователя. Для локального Mac выбирай локальные tools; для сервера — ssh_exec с hostId активного проекта. ' +
+      'Не пиши команды для пользователя. Для этого компьютера выбирай локальные tools; для сервера — ssh_exec с hostId активного проекта. ' +
       'Оставь nextCalls пустым только если действительно нужен ask_user.',
-    'Верни ТОЛЬКО JSON: {"complete":true|false,"kind":"answer|action|blocked","missingTargets":["mac","ssh","browser"],"reason":"почему","nextStep":"результат","nextCalls":[{"name":"tool","arguments":{}}]}.',
+    'Верни ТОЛЬКО JSON: {"complete":true|false,"kind":"answer|action|blocked","missingTargets":["mac","windows","ssh","browser"],"reason":"почему","nextStep":"результат","nextCalls":[{"name":"tool","arguments":{}}]}.',
     `Контекст проекта: ${project}`,
     `Окружение: ${JSON.stringify(environment || {})}`,
     `Доступные tools для продолжения:\n${JSON.stringify(completionTools)}`,
@@ -2360,7 +2361,7 @@ async function reviewAgentCompletion(
       kind: 'action',
       missingTargets: review?.missingTargets || [],
       reason:
-        'Ответ — инструкция пользователю (что добавить в конфиг, какие команды выполнить), хотя ты уже работаешь на его Mac/сервере и ничего не изменил. ' +
+        'Ответ — инструкция пользователю (что добавить в конфиг, какие команды выполнить), хотя ты уже работаешь на его компьютере или сервере и ничего не изменил. ' +
         'Это ТВОЯ работа: выполни эти шаги сам инструментами (edit_file после read_file, run_terminal, ssh_exec), затем проверь результат. ' +
         'Пользователю оставь только то, что нельзя сделать инструментами (кнопка в его приложении, пароль), одной строкой в конце.',
       nextStep: 'выполнить шаги из своего ответа инструментами и проверить',
@@ -3077,6 +3078,17 @@ async function handleUserMessage(ctx) {
   try {
     if (ctx.toolProfile === 'system') {
       const command = String(ctx.text || '').trim();
+      const hermes = await require('./hermes').hermesCommand(ctx, askPermission);
+      if (hermes !== null) {
+        emitAgentStop(ctx, hermes);
+        return;
+      }
+      if (/^\/search(?:\s|$)/.test(command)) {
+        if (!ctx.conversationId || ctx.conversationId.startsWith('cloud:')) throw Error('Для поиска откройте локальный чат.');
+        const hits = require('./conversations').searchConversations(ctx.userDataPath, command.slice(7).trim(), ctx.project?.id, ctx.conversationId);
+        emitAgentStop(ctx, hits.length ? hits.map(hit => '• ' + hit.title + ' — ' + hit.snippet).join('\n\n') : 'В других чатах этого проекта совпадений нет.');
+        return;
+      }
       if (command === '/plugins') {
         const settings = pluginSettings(config);
         emitAgentStop(ctx, Object.entries(PLUGINS).map(([id, plugin]) =>
