@@ -31,6 +31,7 @@
   "scripts": {
     "start": "electron . --user-data-dir=./.dev-profile",
     "test": "node scripts/test-agent-loop.js",
+    "build:win": "electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never",
     "build:mac": "bash scripts/build-mac.sh"
   },
   "devDependencies": {

@@ -136,6 +136,12 @@ function syncModelHints(models, modelId) {
   }
 }
 
+if (window.schaiSystem.platform === 'win32') {
+  const example = document.getElementById('desktopExample');
+  example.textContent = 'Мой компьютер';
+  example.dataset.query = 'Проверь версию Windows и характеристики моего компьютера через system_info.';
+}
+
 let activeId = null;
 let activeProjectId = null;
 /** Открытый чат с ботом мессенджера schai.ru ({ botId, conversationId, name, delegat }) или null. */
@@ -2708,7 +2714,7 @@ async function previewFileInViewer(target) {
   } else {
     const p = document.createElement('p');
     p.className = 'viewer-note';
-    p.textContent = `Встроенного просмотра для этого формата нет${r.note ? ` (${r.note})` : ''}. Нажмите «Открыть в программе» — файл откроется в приложении macOS. Помощник в чате может прочитать его сам.`;
+    p.textContent = `Встроенного просмотра для этого формата нет${r.note ? ` (${r.note})` : ''}. Нажмите «Открыть в программе» — файл откроется в программе по умолчанию. Помощник в чате может прочитать его сам.`;
     body.appendChild(p);
   }
 }

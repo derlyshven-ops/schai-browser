@@ -115,6 +115,11 @@ const CORE_TOOLS = new Set([
 /** Both agents share the full toolbox — sidebar additionally specializes in the open page. */
 const ALL_TOOLS = new Set([...CORE_TOOLS, ...BROWSER_TOOLS]);
 
+if (process.platform === 'win32') {
+  for (const name of ['mac_apps', 'mac_snapshot', 'mac_action', 'macos_setting', 'open_system_settings',
+    'app_control', 'desktop_screenshot', 'exec_command', 'write_stdin']) ALL_TOOLS.delete(name);
+}
+
 const WEB_TOOLS = ALL_TOOLS;
 const SYSTEM_TOOLS = ALL_TOOLS;
 

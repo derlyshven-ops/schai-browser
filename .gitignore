@@ -29,3 +29,7 @@ scripts/nightly/backup-*/
 *.dmg.sha256
 
 /build/schai-macos-ui*
+
+# Windows build outputs
+.win-build/
+dist-win/

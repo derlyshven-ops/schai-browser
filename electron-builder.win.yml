@@ -1,0 +1,59 @@
+appId: ru.schai.desktop
+productName: Schai
+copyright: Copyright © Schai
+directories:
+  output: dist-win
+  buildResources: build
+files:
+  - electron/**/*
+  - renderer/**/*
+  - resources/**/*
+  - '!resources/extensions/**'
+  - package.json
+  - LICENSE
+  - NOTICE
+  - build/icon.png
+  - build/icon-512.png
+  - '!**/node_modules/monaco-editor/dev/**'
+  - '!**/node_modules/monaco-editor/esm/**'
+  - '!**/node_modules/monaco-editor/min-maps/**'
+  - '!**/node_modules/@xenova/transformers/.cache/**'
+  - '!**/node_modules/onnxruntime-web/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v3/{darwin,linux}/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v3/win32/arm64/**'
+extraResources:
+  - from: build/update-public-key.pem
+    to: update-public-key.pem
+asarUnpack:
+  - '**/node_modules/ssh2/**/*'
+  - '**/node_modules/@xenova/transformers/**/*'
+  - '**/node_modules/onnxruntime-node/**/*'
+  - '**/node_modules/sharp/**/*'
+  - '**/node_modules/@img/**/*'
+  - '**/node_modules/@napi-rs/**/*'
+npmRebuild: false
+win:
+  icon: build/icon-512.png
+  executableName: Schai
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: Schai-${version}-win-x64-Setup.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Schai
+  runAfterFinish: false
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+  installerLanguages: [ru_RU, en_US]
+protocols:
+  - name: Schai
+    schemes: [schai]
+fileAssociations:
+  - ext: [html, htm]
+    name: HTML Document

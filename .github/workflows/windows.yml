@@ -1,0 +1,44 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'codex/browser-windows-*']
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'electron-builder.win.yml'
+      - 'scripts/test-installed-win.js'
+      - 'package.json'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:win
+      - name: Install and test the packaged browser
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path 'dist-win/Schai-*-win-x64-Setup.exe' -File
+          if ($setup.Count -ne 1) { throw 'Expected one installer' }
+          $dest = Join-Path $env:RUNNER_TEMP 'Schai'
+          $installer = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
+          if ($installer.ExitCode -ne 0) { throw "Setup failed $($installer.ExitCode)" }
+          node scripts/test-installed-win.js (Join-Path $dest 'Schai.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Browser startup failed' }
+          Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist-win/Schai-*-win-x64-Setup.exe
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

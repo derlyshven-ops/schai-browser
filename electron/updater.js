@@ -1417,7 +1417,9 @@ async function checkZipUpdate(userDataPath, { probeOnly = true } = {}) {
 async function applyNsisSilent(meta) {
   const remote = String(meta.version || '');
   const installerUrl = meta.installer;
-  if (!installerUrl) throw new Error('Нет installer URL');
+  if (!installerUrl || installerUrl !== (meta.zip || meta.url)) {
+    throw new Error('Установщик не совпадает с подписанным адресом обновления.');
+  }
   const layout = resolveInstallLayout();
 
   setStatus('downloading', `Скачиваю установщик Schai ${remote}…`, {
@@ -1435,6 +1437,7 @@ async function applyNsisSilent(meta) {
     });
   });
 
+  verifyFileSha512(setupPath, meta.sha512);
   writePending({ version: remote, channel: 'nsis-setup' });
   const script = writeNsisSilentScript({
     installerPath: setupPath,
@@ -1462,6 +1465,9 @@ async function applyZipUpdate(meta, { stageOnly = false } = {}) {
 
   // NSIS installs: prefer silent Setup (reliable). Zip robocopy only for portable
   // or when SCHAI_UPDATE_USE_ZIP=1 / no installer URL.
+  if (process.platform === 'win32' && meta.installer && meta.installer === (meta.zip || meta.url)) {
+    return applyNsisSilent(meta);
+  }
   const preferNsis =
     process.env.SCHAI_UPDATE_USE_ZIP !== '1' && layout.isNsis && !!meta.installer;
   if (preferNsis) {

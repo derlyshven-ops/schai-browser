@@ -3011,6 +3011,7 @@ async function executeTool(name, args, ctx) {
       };
     }
     case 'clipboard_read': {
+      if (process.platform === 'win32' && clipboard?.readText) return { text: clipboard.readText().slice(0, 100000) };
       if (process.platform === 'darwin') {
         const out = await execFileAsync('/usr/bin/pbpaste', [], {
           timeout: 5000,
