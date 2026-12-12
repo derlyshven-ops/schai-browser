@@ -154,7 +154,7 @@ function toolsAsOpenAI(profile = 'system') {
 /** Strip large content payloads before sending tool args to the UI. */
 function publicToolArgs(tool, args = {}) {
   if (!args || typeof args !== 'object') return args;
-  if (tool === 'mac_action') return { ref: args.ref, action: args.action };
+  if (tool === 'mac_action' || tool === 'win_action') return { ref: args.ref, action: args.action };
   if (tool === 'apply_composer' && Array.isArray(args.files)) {
     return {
       ...args,
@@ -217,6 +217,9 @@ function toolTeam(tool) {
     generate_image: 'Create',
     generate_video: 'Create',
     macos_setting: 'OS',
+    win_apps: 'OS',
+    win_snapshot: 'OS',
+    win_action: 'OS',
     mac_apps: 'OS',
     mac_snapshot: 'OS',
     mac_action: 'OS',
@@ -284,6 +287,9 @@ function humanToolLabel(tool, args = {}) {
     browser_info: 'Browser · активная вкладка',
     browser_tabs: 'Browser · список вкладок',
     browser_switch: 'Browser · выбор вкладки',
+    win_apps: 'Windows · открытые окна',
+    win_snapshot: 'Windows · интерфейс приложения',
+    win_action: 'Windows · действие в приложении',
     mac_apps: 'macOS · список приложений',
     mac_snapshot: 'macOS · интерфейс приложения',
     mac_action: 'macOS · действие в приложении',
@@ -1522,7 +1528,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
     return { error: summary };
   }
-  const auditArgs = step.tool === 'mac_action' ? publicToolArgs(step.tool, step.args) : step.args;
+  const auditArgs = ['mac_action', 'win_action'].includes(step.tool) ? publicToolArgs(step.tool, step.args) : step.args;
   assertToolAllowed(ctx.toolProfile, step.tool);
   if (step.tool === SUBAGENT_TOOL) return runReviewStep(step, ctx, onEvent);
   if (PLUGIN_TOOLS.has(step.tool)) {
@@ -1660,7 +1666,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       ok: true,
       summary,
       team: toolTeam(step.tool),
-      args: step.args,
+      args: auditArgs,
       result,
     });
     appendAudit(ctx.userDataPath, { tool: step.tool, ok: true, args: auditArgs });
@@ -2246,6 +2252,8 @@ async function reviewAgentCompletion(
     'browser_page_text',
     'mac_apps',
     'mac_snapshot',
+    'win_apps',
+    'win_snapshot',
     'ask_user',
   ]);
   const browserOnly = ledger?.length && ledger.every(entry => entry.tool.startsWith('browser_'));
@@ -2374,7 +2382,7 @@ async function reviewAgentCompletion(
 
 const STATE_CHANGING_TOOLS = new Set([
   'write_file', 'edit_file', 'apply_patch', 'apply_composer', 'write_document', 'office_edit', 'sheet_write', 'sheet_tabs', 'sheet_format', 'sheet_structure', 'sheet_undo', 'doc_edit', 'doc_export', 'doc_undo', 'move_path', 'copy_path', 'delete_path',
-  'run_terminal', 'exec_command', 'write_stdin', 'ssh_exec', 'sftp_write', 'macos_setting', 'app_control', 'mac_action', 'git_commit', 'serve_folder',
+  'run_terminal', 'exec_command', 'write_stdin', 'ssh_exec', 'sftp_write', 'macos_setting', 'app_control', 'win_action', 'mac_action', 'git_commit', 'serve_folder',
 ]);
 
 function safeJson(value) {

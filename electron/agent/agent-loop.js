@@ -84,6 +84,9 @@ const MAC_EXECUTION_TOOLS = new Set([
   'app_diagnostics',
   'process_diagnostics',
   'app_control',
+  'win_apps',
+  'win_snapshot',
+  'win_action',
   'mac_apps',
   'mac_snapshot',
   'mac_action',
@@ -429,7 +432,7 @@ const TOOL_GROUPS = [
   ['Интернет', ['web_search', 'web_fetch']],
   ['План и диалог', ['todo_write', 'ask_user']],
   ['SSH / серверы', ['ssh_list', 'ssh_exec', 'sftp_list', 'sftp_read', 'sftp_write', 'upload_file']],
-  ['Этот компьютер', ['system_info', 'system_diagnostics', 'network_diagnostics', 'app_diagnostics', 'process_diagnostics', 'app_control', 'mac_apps', 'mac_snapshot', 'mac_action', 'open_system_settings', 'macos_setting', 'clipboard_read', 'clipboard_write', 'desktop_screenshot']],
+  ['Этот компьютер', ['system_info', 'system_diagnostics', 'network_diagnostics', 'app_diagnostics', 'process_diagnostics', 'app_control', 'win_apps', 'win_snapshot', 'mac_apps', 'mac_snapshot', 'win_action', 'mac_action', 'open_system_settings', 'macos_setting', 'clipboard_read', 'clipboard_write', 'desktop_screenshot']],
   ['Git, MCP, память', ['git_status', 'git_diff', 'git_commit', 'git_pr', 'checkpoint_restore', 'rules_read', 'mcp_list_tools', 'mcp_call', 'memory_read', 'memory_write']],
   ['Генерация', ['generate_image', 'generate_video']],
 ];
@@ -534,7 +537,7 @@ function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = 
     '- Интернет: web_search для фактов и ссылок, web_fetch чтобы прочитать страницу/API.',
     '- Яндекс.Метрика пользователя уже подключена к schai.ru: цифры бери ТОЛЬКО через metrika_query(metric="visits,users,pageviews", period=week|month|…) — один вызов на период. НЕ открывай metrika.yandex.ru в браузере и не ищи счётчик в файлах.',
     '- Картинки/видео: generate_image(prompt), generate_video(prompt, duration).',
-    process.platform === 'win32' ? null : '- Задача в приложении macOS: открой его через app_control при необходимости, затем mac_apps → mac_snapshot(pid) → mac_action по выданному ref → mac_snapshot для проверки. Учитывай разрешение «Универсальный доступ» и согласие в диалоге. Не заменяй отказ пользователя командами терминала.',
+    process.platform === 'win32' ? '- Приложения Windows: для запуска app_control, затем win_apps → win_snapshot(windowId) → win_action(ref, action) → свежий win_snapshot для проверки. Выбирай только предложенные действия. При отказе остановись, не обходи разрешения через терминал.' : '- Задача в приложении macOS: открой его через app_control при необходимости, затем mac_apps → mac_snapshot(pid) → mac_action по выданному ref → mac_snapshot для проверки. Учитывай разрешение «Универсальный доступ» и согласие в диалоге. Не заменяй отказ пользователя командами терминала.',
     process.platform === 'win32' ? null : '- macOS: app_control (запуск/закрытие приложений), app_diagnostics, system_info, system_diagnostics, network_diagnostics, open_system_settings, macos_setting, clipboard_*, desktop_screenshot.',
     '',
     process.platform === 'win32' ? 'Этот компьютер работает на Windows. Используй run_terminal с именем программы и массивом args, без shell и фоновых процессов. Учитывай диски и пути Windows.' : null,
@@ -555,13 +558,13 @@ const OBSERVE_TOOLS = new Set([
   'list_folder', 'read_file', 'read_document', 'glob_files', 'grep_files', 'search_files', 'codebase_search',
   'web_search', 'web_fetch', 'metrika_query', 'metrika_status', 'google_status', 'ssh_list', 'sftp_list', 'sftp_read',
   'system_info', 'system_diagnostics', 'network_diagnostics', 'app_diagnostics', 'process_diagnostics', 'git_status', 'git_diff',
-  'memory_read', 'rules_read', 'mcp_list_tools', 'clipboard_read', 'mac_apps', 'mac_snapshot',
+  'memory_read', 'rules_read', 'mcp_list_tools', 'clipboard_read', 'win_apps', 'win_snapshot', 'mac_apps', 'mac_snapshot',
 ]);
 /** Tools that change state and usually depend on what was just observed. */
 const ACT_TOOLS = new Set([
   'browser_click', 'browser_fill', 'browser_type', 'write_file', 'edit_file', 'apply_patch', 'write_document', 'office_edit', 'sheet_write', 'sheet_tabs', 'sheet_format', 'sheet_structure', 'sheet_undo', 'doc_edit', 'doc_export', 'doc_undo', 'apply_composer',
   'move_path', 'copy_path', 'delete_path', 'run_terminal', 'exec_command', 'write_stdin', 'ssh_exec', 'sftp_write', 'upload_file', 'git_commit', 'git_pr',
-  'google_sheets', 'google_docs', 'metrika_manage', 'macos_setting', 'app_control', 'mac_action', 'clipboard_write', 'mcp_call', 'serve_folder',
+  'google_sheets', 'google_docs', 'metrika_manage', 'macos_setting', 'app_control', 'win_action', 'mac_action', 'clipboard_write', 'mcp_call', 'serve_folder',
 ]);
 
 /**
@@ -936,7 +939,7 @@ async function runAgentLoop(ctx, opts, deps) {
             })
             .filter((call) => call.name && isToolAllowed(ctx.toolProfile, call.name))
             // A review may request fresh evidence. Only the task agent can take UI actions.
-            .filter(call => !/^(browser_click|browser_type|browser_fill|mac_action)$/.test(call.name))
+            .filter(call => !/^(browser_click|browser_type|browser_fill|mac_action|win_action|app_control)$/.test(call.name))
             // Stop hook не повторяет то, что уже успешно сделано с теми же аргументами.
             .filter((call) => !doneOk.has(callKey(call)))
             .slice(0, 4);
@@ -1077,8 +1080,8 @@ async function runAgentLoop(ctx, opts, deps) {
           for (const k of [...doneOk.keys()]) if (CACHEABLE_TOOLS.test(k.split(':')[0])) doneOk.delete(k);
         }
         // Observations of the previous page/window cannot satisfy the next review.
-        if (/^(browser_switch|browser_navigate|browser_fill|browser_type|browser_click|mac_action)$/.test(call.name)) {
-          for (const k of doneOk.keys()) if (/^(browser_snapshot|browser_page_text|mac_snapshot):/.test(k)) doneOk.delete(k);
+        if (/^(browser_switch|browser_navigate|browser_fill|browser_type|browser_click|mac_action|win_action|app_control)$/.test(call.name)) {
+          for (const k of doneOk.keys()) if (/^(browser_snapshot|browser_page_text|mac_snapshot|win_snapshot|win_apps):/.test(k)) doneOk.delete(k);
         }
         doneOk.set(key, payload);
       }

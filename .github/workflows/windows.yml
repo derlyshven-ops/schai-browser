@@ -8,6 +8,11 @@ on:
       - 'electron-builder.win.yml'
       - 'scripts/test-installed-win.js'
       - 'package.json'
+      - 'native/windows-ui.cs'
+      - 'scripts/*win*.js'
+      - 'scripts/windows-fixture.cs'
+      - 'electron/agent/**'
+      - 'renderer/system-agent.js'
 permissions:
   contents: read
 jobs:
@@ -23,6 +28,9 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/build-win-ui.js --fixture
+      - run: node scripts/build-win-ui.js
+      - run: node scripts/test-windows-ui.js
       - run: npm run build:win
       - name: Install and test the packaged browser
         shell: pwsh
@@ -34,6 +42,8 @@ jobs:
           if ($installer.ExitCode -ne 0) { throw "Setup failed $($installer.ExitCode)" }
           node scripts/test-installed-win.js (Join-Path $dest 'Schai.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Browser startup failed' }
+          node scripts/test-windows-ui.js (Join-Path $dest 'resources')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows UI failed' }
           Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
       - uses: actions/upload-artifact@v4
         with:

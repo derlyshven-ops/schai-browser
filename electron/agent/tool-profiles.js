@@ -117,7 +117,8 @@ const ALL_TOOLS = new Set([...CORE_TOOLS, ...BROWSER_TOOLS]);
 
 if (process.platform === 'win32') {
   for (const name of ['mac_apps', 'mac_snapshot', 'mac_action', 'macos_setting', 'open_system_settings',
-    'app_control', 'desktop_screenshot', 'exec_command', 'write_stdin']) ALL_TOOLS.delete(name);
+    'desktop_screenshot', 'exec_command', 'write_stdin']) ALL_TOOLS.delete(name);
+  for (const name of ['win_apps', 'win_snapshot', 'win_action']) ALL_TOOLS.add(name);
 }
 
 const WEB_TOOLS = ALL_TOOLS;

@@ -1,0 +1,86 @@
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { extractFile } = require('@electron/asar');
+
+
+async function test() {
+  const resources = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve('build');
+  const binary = 'schai-windows-ui.exe';
+  if (process.argv[2]) {
+    assert(fs.readFileSync(path.join(resources, binary)).equals(fs.readFileSync('build/' + binary)));
+    for (const file of ['agent/windows-ui.js', 'agent/tools.js', 'agent/tool-profiles.js']) {
+      const relative = path.join('electron', file);
+      assert(extractFile(path.join(resources, 'app.asar'), relative).equals(fs.readFileSync(relative)));
+    }
+  }
+  // Exercise the production transport and permission boundaries with a controlled dialog response.
+  process.resourcesPath = resources;
+  require.cache[require.resolve('electron')] = { loaded: true, exports: { app: { isPackaged:true } } };
+  let allow = false, prompts = 0;
+  require.cache[require.resolve('../electron/agent/permissions')] = {
+    loaded:true, exports: { askPermission: async (_, options) => {
+      assert(options.dangerous && !options.remember);
+      prompts++;
+      return allow;
+    } },
+  };
+  const { runWindowsUi: run } = require('../electron/agent/windows-ui');
+  const { isToolAllowed } = require('../electron/agent/tool-profiles');
+  for (const tool of ['win_apps', 'win_snapshot', 'win_action', 'app_control']) assert(isToolAllowed('system', tool));
+  assert(!isToolAllowed('system', 'mac_action'));
+  const child = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio:'ignore' });
+  const ctx = {};
+  try {
+    let app;
+    for (let i = 0; i < 20 && !app; i++) {
+      await sleep(300);
+      app = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === child.pid);
+    }
+    assert(app, 'Missing fixture');
+    const { windowId } = app;
+    const snapshot = () => run('win_snapshot', { windowId }, ctx);
+    const act = (ref, action, text) => run('win_action', { ref, action, text }, ctx);
+    await assert.rejects(snapshot(), /запретил/);
+    allow = true;
+    let view = await snapshot();
+    assert.equal(prompts, 2);
+    assert(!/Hidden field|DO-NOT-READ/.test(JSON.stringify(view)));
+    const find = action => {
+      const node = view.nodes.find(n => n.actions.includes(action) && (action !== 'press' || n.label === 'Apply'));
+      assert(node, 'Missing ' + action + ' in ' + JSON.stringify(view.nodes.map(n => [n.role,n.label,n.actions])));
+      return node.ref;
+    };
+    const stale = find('set_text');
+    allow = false;
+    await assert.rejects(act(stale, 'set_text', 'denied'), /запретил/);
+    allow = true;
+    await assert.rejects(act(stale, 'set_text', 'stale'), /ref/);
+    view = await snapshot();
+    assert(view.nodes.some(n => n.value === 'initial'));
+    const edit = find('set_text');
+    await act(edit, 'set_text', 'Привет 42');
+    await assert.rejects(act(edit, 'set_text', 'repeat'), /ref/);
+    view = await snapshot();
+    assert(view.nodes.some(n => n.value === 'Привет 42'));
+    await act(find('press'), 'press');
+    await sleep(250);
+    view = await snapshot();
+    assert(view.nodes.some(n => n.label === 'Applied Привет 42'));
+    await act(find('show_menu'), 'show_menu');
+    await sleep(250);
+    view = await snapshot();
+    assert(view.nodes.some(n => n.label === 'Expanded'));
+    const old = find('set_text');
+    const result = await run('app_control', { action:'quit', app:app.name, windowId }, ctx);
+    assert(!result.running);
+    await assert.rejects(act(old, 'set_text', 'closed'), /ref/);
+    await assert.rejects(snapshot(), /изменились/);
+    assert.equal((await run('app_control', { app:'cmd' }, ctx)).found, false);
+    console.log('PASS Windows UI Automation: window, consent, password exclusion, Unicode, button, menu, stale refs, quit');
+  } finally { child.kill(); }
+}
+test().catch(e => { console.error(e); process.exitCode = 1; });

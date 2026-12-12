@@ -22,6 +22,8 @@ files:
   - '!**/node_modules/onnxruntime-node/bin/napi-v3/{darwin,linux}/**'
   - '!**/node_modules/onnxruntime-node/bin/napi-v3/win32/arm64/**'
 extraResources:
+  - from: build/schai-windows-ui.exe
+    to: schai-windows-ui.exe
   - from: build/update-public-key.pem
     to: update-public-key.pem
 asarUnpack:

@@ -1209,6 +1209,34 @@ function toolDefs() {
       risk: 'low',
       needsPermission: false,
     },
+    ...(process.platform === 'win32' ? [
+      {
+        name: 'win_apps',
+        description: 'Список окон приложений Windows. Для выбора окна используй windowId.',
+        parameters: { type: 'object', properties: {} },
+        risk: 'low',
+      },
+      {
+        name: 'win_snapshot',
+        description: 'Прочитать доступные элементы окна из win_apps с согласия пользователя. Возвращает одноразовые ref и действия.',
+        parameters: { type: 'object', properties: { windowId: { type: 'string' } }, required: ['windowId'] },
+        risk: 'medium',
+      },
+      {
+        name: 'win_action',
+        description: 'По свежему ref из win_snapshot нажать элемент, раскрыть меню или заменить текст (до 1000 символов). После действия снова вызови win_snapshot.',
+        parameters: {
+          type: 'object',
+          properties: {
+            ref: { type: 'string' },
+            action: { type: 'string', enum: ['press', 'show_menu', 'set_text'] },
+            text: { type: 'string' },
+          },
+          required: ['ref', 'action'],
+        },
+        risk: 'high',
+      },
+    ] : []),
     ...(process.platform === 'darwin' ? [
       {
         name: 'mac_apps',
@@ -1239,7 +1267,9 @@ function toolDefs() {
     ] : []),
     {
       name: 'app_control',
-      description:
+      description: process.platform === 'win32'
+        ? 'Запуск зарегистрированного приложения по имени, фокус, мягкое закрытие окна или перезапуск. Для открытого окна укажи имя из win_apps и windowId.'
+        :
         'Запустить, вывести на передний план, закрыть или перезапустить установленное приложение на этом Mac. ' +
         'Сам находит .app по названию и исправляет небольшие опечатки. Используй, когда пользователь ' +
         'просит «запусти / открой / включи / закрой / перезапусти приложение» — не подменяй это терминалом.',
@@ -1247,6 +1277,7 @@ function toolDefs() {
         type: 'object',
         properties: {
           app: { type: 'string', description: 'Название приложения' },
+          ...(process.platform === 'win32' ? { windowId: { type: 'string' } } : {}),
           action: {
             type: 'string',
             enum: ['start', 'focus', 'quit', 'restart'],
@@ -2839,7 +2870,12 @@ async function executeTool(name, args, ctx) {
     case 'mac_snapshot':
     case 'mac_action':
       return require('./macos-ui').runMacUi(name, args, ctx);
+    case 'win_apps':
+    case 'win_snapshot':
+    case 'win_action':
+      return require('./windows-ui').runWindowsUi(name, args, ctx);
     case 'app_control': {
+      if (process.platform === 'win32') return require('./windows-ui').runWindowsUi(name, args, ctx);
       const query = String(args.app || '').trim();
       if (!query) throw new Error('Укажите название приложения');
       const { matches, sample } = listInstalledApps(query);
@@ -3716,6 +3752,9 @@ function permissionPrompt(name, args, diff) {
 }
 
 function summarizeToolResult(name, result) {
+  if (name === 'win_apps') return 'Окна Windows · ' + result.apps.map(w => w.name).join(', ');
+  if (name === 'win_snapshot') return result.app + ' · элементов интерфейса ' + result.nodes.length;
+  if (name === 'win_action') return result.app + ' · ' + (result.label || result.role);
   if (name === 'mac_apps') return `Приложения macOS: ${result.apps.length}. Универсальный доступ: ${result.accessibility ? 'разрешён' : 'не разрешён'}.`;
   if (name === 'mac_snapshot') return `${result.app} · элементов интерфейса: ${result.nodes.length}`;
   if (name === 'mac_action') return `${result.app} · ${result.label || result.role}`;
@@ -4082,6 +4121,11 @@ function summarizeToolResult(name, result) {
       return `${result.error || 'Приложение не найдено'}${
         result.similarApps?.length ? `\nПохожие: ${result.similarApps.slice(0, 12).join(', ')}` : ''
       }`;
+    }
+    if (process.platform === 'win32') {
+      const description = result.action === 'quit' ? (result.running ? 'проверьте окно сохранения' : 'закрыто')
+        : result.focused ? 'на переднем плане' : result.running ? 'запущено' : 'запрос запуска отправлен, проверьте win_apps';
+      return result.appName + ' · ' + description;
     }
     const state =
       result.action === 'quit'

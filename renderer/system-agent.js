@@ -138,8 +138,8 @@ function syncModelHints(models, modelId) {
 
 if (window.schaiSystem.platform === 'win32') {
   const example = document.getElementById('desktopExample');
-  example.textContent = 'Мой компьютер';
-  example.dataset.query = 'Проверь версию Windows и характеристики моего компьютера через system_info.';
+  example.textContent = 'Приложения Windows';
+  example.dataset.query = 'Покажи открытые приложения Windows через win_apps. Содержимое окон пока не читай.';
 }
 
 let activeId = null;
