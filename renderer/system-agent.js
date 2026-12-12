@@ -1507,6 +1507,7 @@ async function ask(value) {
     }
     await window.schaiSystem.ask({
       text,
+      tabId: document.getElementById('agentTargetTab').value,
       attachments,
       ideContext: buildIdeContext(),
     });
@@ -1532,6 +1533,68 @@ let externalProviders = [];
 const providerSelect = document.getElementById('providerSelect');
 const providerApiFormat = document.getElementById('providerApiFormat');
 
+const providerPreset = document.getElementById('providerPreset');
+const providerFolder = document.getElementById('providerFolder');
+const providerScope = document.getElementById('providerScope');
+const providerTools = document.getElementById('providerToolProtocol');
+const providerPresets = [
+  { name: 'Яндекс AI Studio · YandexGPT', url: 'https://ai.api.cloud.yandex.net/v1', service: 'yandex', models: ['yandexgpt/latest', 'yandexgpt-lite/latest'] },
+  { name: 'Сбер · GigaChat', url: 'https://api.giga.chat/v1', service: 'giga', models: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max'] },
+  { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', models: ['openrouter/auto', 'openai/gpt-4o', 'google/gemini-2.5-pro'] },
+  { name: 'DeepSeek', url: 'https://api.deepseek.com', models: ['deepseek-flash', 'deepseek-v4-pro'] },
+  { name: 'SiliconFlow · Китай', url: 'https://api.siliconflow.cn/v1', models: ['deepseek-ai/DeepSeek-V4-Flash', 'moonshotai/Kimi-K2.7-Code'] },
+  { name: 'Alibaba Cloud · Сингапур', url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', models: ['qwen-plus', 'qwen-max'] },
+  { name: 'Alibaba Cloud · Пекин', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen-plus', 'qwen-max'] },
+  { name: 'OpenAI', url: 'https://api.openai.com/v1', format: 'responses', models: [] },
+  { name: 'Anthropic', url: 'https://api.anthropic.com/v1', format: 'anthropic-messages', models: [] },
+];
+for (const preset of providerPresets) providerPreset.add(new Option(preset.name, preset.url));
+
+function showProviderModels(preset) {
+  const yandex = preset?.service === 'yandex';
+  const giga = preset?.service === 'giga';
+  providerFolder.parentElement.hidden = !yandex;
+  providerFolder.required = yandex;
+  providerScope.parentElement.hidden = !giga;
+  document.getElementById('providerKeyLabel').textContent = giga ? 'Ключ авторизации GigaChat (Authorization Key)' : 'API-ключ';
+  providerApiFormat.disabled = giga || yandex;
+  providerTools.disabled = giga;
+  if (giga || yandex) {
+    providerApiFormat.value = 'chat-completions';
+    providerTools.value = 'text';
+  }
+  document.getElementById('providerModels').replaceChildren(
+    ...(preset?.models || []).map((model) => new Option(model, model))
+  );
+}
+
+providerPreset.addEventListener('change', () => {
+  const preset = providerPresets.find((item) => item.url === providerPreset.value);
+  // A template always starts a separate profile. Existing credentials stay bound to their endpoint.
+  providerSelect.value = 'new';
+  paintExternalProvider(null);
+  if (preset) {
+    providerPreset.value = preset.url;
+    document.getElementById('providerUrl').value = preset.url;
+    document.getElementById('providerModel').value = preset.models[0] || '';
+    document.getElementById('providerName').value = preset.name;
+    providerApiFormat.value = preset.format || 'chat-completions';
+    showProviderModels(preset);
+    syncProviderAddressHint();
+  }
+  document.getElementById('providerStatus').textContent = '';
+});
+
+document.getElementById('providerUrl').addEventListener('input', () => {
+  const url = document.getElementById('providerUrl').value.trim().replace(/(?:\/chat\/completions)?\/?$/, '');
+  const preset = providerPresets.find(item => item.url === url);
+  providerPreset.value = preset?.url || 'custom';
+  showProviderModels(preset);
+  const key = document.getElementById('providerKey');
+  key.value = '';
+  key.placeholder = 'Ключ провайдера';
+});
+
 function syncProviderAddressHint() {
   document.getElementById('providerUrl').placeholder = {
     'chat-completions': 'https://api.deepseek.com',
@@ -1543,12 +1606,19 @@ function syncProviderAddressHint() {
 providerApiFormat.addEventListener('change', syncProviderAddressHint);
 
 function paintExternalProvider(provider) {
+  const base = provider?.url?.replace(/\/(?:chat\/completions|responses|messages)$/, '');
+  const preset = providerPresets.find((item) => item.url === base);
+  providerPreset.value = preset?.url || 'custom';
+  providerFolder.value = provider?.folderId || '';
+  providerScope.value = provider?.scope || 'GIGACHAT_API_PERS';
   document.getElementById('providerName').value = provider?.name || '';
   document.getElementById('providerUrl').value = provider?.url || '';
   document.getElementById('providerModel').value = provider?.model || '';
   providerApiFormat.value = provider?.apiFormat || 'chat-completions';
   syncProviderAddressHint();
-  document.getElementById('providerToolProtocol').value = provider?.toolProtocol || 'native';
+  providerTools.value = provider?.toolProtocol || 'native';
+  showProviderModels(preset);
+  if (preset?.service !== 'giga' && provider) providerTools.value = provider.toolProtocol;
   const key = document.getElementById('providerKey');
   key.value = '';
   key.placeholder = provider?.hasKey ? 'Ключ сохранён' : 'Ключ провайдера';
@@ -1597,6 +1667,8 @@ document.getElementById('externalProviderForm').addEventListener('submit', async
       model: document.getElementById('providerModel').value,
       toolProtocol: document.getElementById('providerToolProtocol').value,
       apiFormat: document.getElementById('providerApiFormat').value,
+      folderId: providerFolder.value,
+      scope: providerScope.value,
       apiKey: document.getElementById('providerKey').value,
     });
     await refreshProviderControls();
@@ -2507,3 +2579,32 @@ async function openDroppedPaths(paths) {
   // Для тестов: открыть файл по пути, как при перетаскивании.
   window.__schaiOpenPath = (p) => openDroppedPaths([p]);
 })();
+
+document.getElementById('openWebGptBtn').addEventListener('click', () => {
+  window.schaiSystem.openInBrowser({ url: SITE_GPT_URL }).catch((error) =>
+    appendStatus(error.message || String(error))
+  );
+});
+
+const agentTargetTab = document.getElementById('agentTargetTab');
+async function refreshAgentTabs() {
+  const tabs = await window.schaiSystem.listTabs();
+  const chosen = agentTargetTab.value;
+  const options = tabs.map((tab) => {
+    const option = new Option(tab.title || tab.url, tab.id);
+    option.title = tab.url;
+    return option;
+  });
+  agentTargetTab.replaceChildren(new Option('Авто', ''), ...options);
+  if (chosen && !tabs.some((tab) => tab.id === chosen)) {
+    const unavailable = new Option('Вкладка закрыта', chosen);
+    unavailable.disabled = true;
+    agentTargetTab.add(unavailable);
+  }
+  agentTargetTab.value = chosen;
+}
+window.addEventListener('focus', () => refreshAgentTabs().catch(() => {}));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshAgentTabs().catch(() => {});
+});
+refreshAgentTabs().catch(() => {});

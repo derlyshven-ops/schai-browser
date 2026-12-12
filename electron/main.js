@@ -153,6 +153,7 @@ const {
 } = require('./navigation-policy');
 const conversations = require('./agent/conversations');
 const projects = require('./agent/projects');
+const { createAgentTabs } = require('./browser/agent-tabs');
 const agentMemory = require('./agent/agent-memory');
 const extensionsManager = require('./extensions-manager');
 const extensionToolbar = require('./extension-toolbar');
@@ -1771,7 +1772,10 @@ function layoutAgentPanelView() {
         /* already attached */
       }
       agentPanelView.setVisible(true);
-      agentPanelView.setBounds(extensionPanelBounds());
+      const bounds = extensionPanelBounds();
+      // Keep the browser-owned controls above the remote web chat.
+      const headerHeight = 76;
+      agentPanelView.setBounds({ ...bounds, y: bounds.y + headerHeight, height: Math.max(1, bounds.height - headerHeight) });
     } else {
       agentPanelView.setVisible(false);
     }
@@ -8662,7 +8666,7 @@ function hydrateDeferredTab(tab) {
   const view = ensureTabView(tab);
   const wc = view?.webContents;
   if (!wc) return;
-  void (async () => {
+  return (async () => {
     try {
       const gate = await guardNavigation(next);
       if (!gate.ok && !gate.blocked) {
@@ -8675,10 +8679,10 @@ function hydrateDeferredTab(tab) {
         showBlockedInterstitial(tab, next, gate.verdict);
         return;
       }
-      if (liveWebContents(tab) === wc) wc.loadURL(next);
+      if (liveWebContents(tab) === wc) void wc.loadURL(next).catch(() => {});
     } catch (_) {
       try {
-        if (liveWebContents(tab) === wc) wc.loadURL(next);
+        if (liveWebContents(tab) === wc) void wc.loadURL(next).catch(() => {});
       } catch (_) {
         /* ignore */
       }
@@ -8950,6 +8954,8 @@ async function runChatMessage(
   }
 
   const isSystem = profile === 'system';
+  const helpers = agentHelpers();
+  if (isSystem && payload?.tabId) await helpers.switchTab(String(payload.tabId));
   const attachmentsForChat = (Array.isArray(attachList) ? attachList : [])
     .filter((a) => a && a.path)
     .slice(0, 8)
@@ -9001,11 +9007,11 @@ async function runChatMessage(
   emitChat({ type: 'run_start', conversationId });
 
   // Page context and browser tools must resolve through the same tab selector.
-  const tab = resolveAgentPageTab() || (sidebarFallback ? null : activeTab());
   let selection = '';
   try {
-    if (tab?.view?.webContents && !tab.isNtp && !tab.isSystemAgent) {
-      const sel = await browserSelection(tab.view.webContents);
+    const wc = helpers.getActiveWebContents();
+    if (wc) {
+      const sel = await browserSelection(wc);
       selection = sel.selection || '';
     }
   } catch {
@@ -9033,9 +9039,9 @@ async function runChatMessage(
     win: mainWindow,
     sidebarFallback,
     pageContext: sidebarFallback ? await pageContextForQuestion(text) : null,
-    canControlPage: sidebarFallback ? () => !agentPageControlUserOff() : undefined,
-    helpers: agentHelpers({ sidebarFallback }),
-    tabContext: tab ? { url: tab.url, title: tab.title, selection } : null,
+    canControlPage: () => !agentPageControlUserOff(),
+    helpers,
+    tabContext: helpers.getActiveTab() ? { ...helpers.getActiveTab(), selection } : null,
     signal: ac.signal,
     onEvent: (event) => {
       if (ac.signal.aborted && event.type !== 'thinking_end' && event.type !== 'aborted') {
@@ -9373,8 +9379,10 @@ function listSchaiWebContents() {
     const wc = tab.view?.webContents;
     if (!wc || wc.isDestroyed?.()) continue;
     const url = wc.getURL?.() || tab.url || '';
-    if (/schai\.ru/i.test(url)) list.push(wc);
+    if (isAgentPanelOrigin(url)) list.push(wc);
   }
+  const panel = agentPanelView?.webContents;
+  if (panel && !panel.isDestroyed() && isAgentPanelOrigin(panel.getURL())) list.unshift(panel);
   // Prefer home / logged-in tabs first
   list.sort((a, b) => {
     const au = a.getURL?.() || '';
@@ -9430,33 +9438,33 @@ function resolveAgentPageTab() {
   return ordered[0];
 }
 
-function agentHelpers({ sidebarFallback = false } = {}) {
-  const targetTab = () => resolveAgentPageTab() || (sidebarFallback ? null : activeTab());
+function agentHelpers() {
+  const tab = resolveAgentPageTab();
   return {
-    openUrl: async (url) => createTab(url),
-    navigateActive: async (url) => {
-      const t = targetTab();
-      if (!t) return createTab(url);
-      await loadUrlInTab(t, url);
-      emitState();
-    },
-    getActiveTab: () => {
-      const t = targetTab();
-      return t
-        ? {
-            title: t.title,
-            url: t.url,
-            id: t.id,
-            isHome: !!t.isHome,
-            isNtp: !!t.isNtp,
-            isSystemAgent: !!t.isSystemAgent,
-            isMessages: !!t.isMessages,
-          }
-        : { title: '', url: '' };
-    },
-    listTabs: () => listTabsPublic().filter((tab) => !sidebarFallback || (!tab.isIncognito && !tab.isMask)),
-    getActiveWebContents: () => resolveAgentPageTab()?.view?.webContents || null,
-    listWebContents: () => listSchaiWebContents(),
+    ...createAgentTabs({
+      initial: tab && /^https?:/i.test(tab.url) && !pageControl.denyReasonForUrl(tab.url) ? tab : null,
+      list: () => [...tabs.values()],
+      find: (id) => tabs.get(id),
+      webContents: liveWebContents,
+      open: (url) => createTab(url, { activate: !activeTab()?.isSystemAgent }),
+      navigate: async (target, url) => {
+        if (urlNeedsAutoMask(url, peekConfig().mask)) {
+          throw new Error('Этот адрес открывается в режиме «Маска» и недоступен агенту.');
+        }
+        return loadUrlInTab(target, url);
+      },
+      ready: async (target) => {
+        await hydrateDeferredTab(target);
+        await waitTabQuiet(target, 8000);
+      },
+      leave: async (previous) => {
+        const wc = liveWebContents(previous);
+        if (wc) await invalidatePageAgentRefs(wc);
+        if (wc && isAgentVisionLive(wc)) await setAgentVisionLive(wc, false);
+      },
+      denyReason: pageControl.denyReasonForUrl,
+    }),
+    listWebContents: listSchaiWebContents,
   };
 }
 
@@ -9883,6 +9891,7 @@ function registerIpc() {
   const ntpChannels = new Set(['schai:ntp-ask', 'schai:ntp-open', 'schai:ntp-system', 'schai:ntp-theme']);
   const systemAgentChannels = new Set([
     'schai:system-ask',
+    'schai:system-tabs',
     'schai:system-bots',
     'schai:system-bot-history',
     'schai:system-bot-send',
@@ -10234,6 +10243,7 @@ function registerIpc() {
     requestFindBar(action === 'next' || action === 'prev' || action === 'close' ? action : 'open');
     return true;
   });
+  ipcMain.handle('schai:system-tabs', () => agentHelpers().listTabs());
   ipcMain.handle('schai:system-ask', async (event, payload) => {
     const tab = senderTab(event);
     if (!tab?.isSystemAgent) throw new Error('Запрос не из системной вкладки');
@@ -10428,9 +10438,13 @@ function registerIpc() {
     return abortAllAgentWork();
   });
   const externalProvider = require('./agent/external-provider');
-  ipcMain.handle('schai:system-external-provider-save', (_event, form = {}) =>
-    externalProvider.testAndSaveExternalProvider(userData(), form)
-  );
+  ipcMain.handle('schai:system-external-provider-save', async (_event, form = {}) => {
+    const dataPath = userData();
+    const provider = await externalProvider.testAndSaveExternalProvider(dataPath, form);
+    saveConfig(dataPath, { model: externalProvider.MODEL_ID });
+    emitState();
+    return provider;
+  });
   ipcMain.handle('schai:system-external-provider-change', (_event, payload = {}) => {
     const dataPath = userData();
     const settings = externalProvider.changeExternalProvider(dataPath, payload);
@@ -10451,7 +10465,12 @@ function registerIpc() {
     const hasDelegat = await delegatAvailable(userData()).catch(() => false);
     const models = CHAT_MODELS.filter((m) => (!m.cursorOnly || hasCursor) && (!m.delegatOnly || hasDelegat));
     const external = externalProvider.getExternalProviderSettings(userData());
-    if (external.active) models.push(externalProvider.externalModel);
+    if (external.active) models.push({
+      ...externalProvider.externalModel,
+      label: 'Свой API · ' + external.active.name,
+      priceLabel: 'оплата у провайдера',
+      description: external.active.model,
+    });
     const hidden = (cfg.model === externalProvider.MODEL_ID && !external.active) || (cfg.model === 'schai-cursor' && !hasCursor) || (cfg.model === 'delegat' && !hasDelegat);
     return {
       model: hidden ? 'schai-gpt' : cfg.model || 'schai-gpt',
@@ -12375,23 +12394,6 @@ if (gotTheLock) app.whenReady().then(async () => {
   }
 
   installEditMenu();
-
-  // 0.45.155: until now the «Вкладка» chip in the AI panel kept showing as active after its ✕
-  // had switched page control off, so forms silently failed. Reset that stale "off" once.
-  try {
-    const cfg = peekConfig();
-    if (cfg.agentPageControlChipFix155 !== true) {
-      const patch = { agentPageControlChipFix155: true };
-      if (cfg.agentPageControlUserSet === true && cfg.agentPageControl === false) {
-        patch.agentPageControl = true;
-        patch.agentPageControlUserSet = false;
-      }
-      httpsFirstCfgCache = saveConfig(userData(), patch);
-      httpsFirstCfgAt = Date.now();
-    }
-  } catch (_) {
-    /* config migration is best-effort */
-  }
 
   try {
     const secretStore = require('./secret-store');

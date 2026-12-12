@@ -37,6 +37,8 @@ files:
   - '!**/node_modules/onnxruntime-web/**'
 
 extraResources:
+  - from: build/schai-macos-ui
+    to: schai-macos-ui
   - from: build/update-public-key.pem
     to: update-public-key.pem
 

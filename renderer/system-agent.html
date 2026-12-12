@@ -24,6 +24,7 @@
         <button type="button" class="chip" id="topProjectBtn" title="Проект"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span id="topProjectName">Проект</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       </div>
       <div class="topbar-right">
+        <button type="button" class="chip" id="openWebGptBtn" title="Открыть веб-версию Schai GPT с облачными чатами и настройками">Schai GPT</button>
         <span class="pill pill-ok billing-tokens" id="billingTokens" title="Остаток токенов на schai.ru" aria-live="polite"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span id="billingTokensText">токены: —</span></span>
         <button type="button" class="btn-primary btn-compact" id="openTariffsBtn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Токены</button>
         <button type="button" class="chip chip-profile" id="profileChip" title="Профиль на schai.ru"><span class="avatar" id="profileAvatar">S</span><span id="profileName">schai.ru</span><span id="billingStatus" hidden>Агент работает через аккаунт schai.ru</span></button>
@@ -152,8 +153,11 @@
               <section class="empty" id="emptyState">
                 <img src="assets/logo.png" alt="Schai" data-open-schai title="Открыть schai.ru" />
                 <h2 class="stencil">Чем займёмся?</h2>
-                <p>Файлы, сайт, сервер или задачи на этом ПК. Помощник сам выберет инструменты и покажет каждый шаг.</p>
+                <p>Откройте проект для работы с кодом или поручите агенту задачу во вкладках и приложениях Mac.</p>
                 <div class="suggestions">
+                  <button type="button" data-query="Покажи доступные вкладки, их заголовки и адреса.">Открытые вкладки</button>
+                  <button type="button" data-query="Проверь доступ к интерфейсу приложений macOS и перечисли доступные приложения.">Приложения Mac</button>
+                  <button type="button" data-query="Изучи проект и его инструкции. Запусти тесты, найди причину сбоя и исправь её. Повтори тесты и покажи изменения.">Исправить тесты</button>
                   <button type="button" data-query="Что находится на рабочем столе?"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Что на рабочем столе</button>
                   <button type="button" data-query="Покажи статус git"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5c0-4-3-5.5-7-5.5H8"/></svg>Статус проекта</button>
                   <button type="button" data-query="Построй индекс и найди auth"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Найти в коде</button>
@@ -174,6 +178,10 @@
               <div class="composer-bar">
                 <div class="composer-left">
                   <button type="button" class="btn-icon" id="attachFileBtn" title="Прикрепить файл" aria-label="Прикрепить файл"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg></button>
+                  <label class="model-wrap">
+                    <span>Вкладка</span>
+                    <select id="agentTargetTab" aria-label="Вкладка для задачи"><option value="">Авто</option></select>
+                  </label>
                   <label class="model-wrap">
                     <span>Модель</span>
                     <select id="modelSelect"></select>
@@ -422,9 +430,19 @@
           <h3>Свой API</h3>
           <p class="section-hint">Поддерживаются Chat Completions, OpenAI Responses и Anthropic Messages. Запросы, включая приложенный контекст, идут на указанный сервер и оплачиваются у провайдера.</p>
           <label>Подключение <select id="providerSelect"></select></label>
+          <label>Провайдер <select id="providerPreset"><option value="custom">Свой сервер</option></select></label>
           <label>Название <input id="providerName" type="text" maxlength="80" placeholder="Например, DeepSeek для кода"></label>
           <label>URL API <input id="providerUrl" type="url" placeholder="https://api.deepseek.com" required></label>
-          <label>Модель <input id="providerModel" type="text" placeholder="Идентификатор у провайдера" required></label>
+          <label hidden>ID каталога Яндекс AI Studio <input id="providerFolder" type="text" placeholder="Folder ID" maxlength="80"></label>
+          <label hidden>Тип доступа GigaChat
+            <select id="providerScope">
+              <option value="GIGACHAT_API_PERS">Физическое лицо</option>
+              <option value="GIGACHAT_API_B2B">Бизнес · пакеты</option>
+              <option value="GIGACHAT_API_CORP">Бизнес · оплата по факту</option>
+            </select>
+          </label>
+          <label>Модель <input id="providerModel" list="providerModels" type="text" placeholder="Идентификатор у провайдера" required></label>
+          <datalist id="providerModels"></datalist>
           <label>Протокол API
             <select id="providerApiFormat">
               <option value="chat-completions">Chat Completions (DeepSeek, OpenAI)</option>
@@ -438,7 +456,7 @@
               <option value="text">Текстовый режим</option>
             </select>
           </label>
-          <label>API-ключ <input id="providerKey" type="password" autocomplete="new-password"></label>
+          <label><span id="providerKeyLabel">API-ключ</span> <input id="providerKey" type="password" autocomplete="new-password"></label>
           <div>
             <button type="submit" class="btn-secondary" id="providerSave">Проверить и сохранить</button>
             <button type="button" class="btn-ghost" id="providerUse">Использовать</button>

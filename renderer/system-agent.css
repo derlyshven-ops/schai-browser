@@ -2244,4 +2244,6 @@ body.bot-mode .stage-head .mode-pill { display: none; }
   border-top: 1px solid var(--line);
 }
 
-#externalProviderForm button[hidden] { display: none; }
+#externalProviderForm [hidden] { display: none; }
+
+#agentTargetTab { max-width: 160px; text-overflow: ellipsis; }

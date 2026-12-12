@@ -221,6 +221,7 @@ function installRussianTrustedCa(ses, { onSecurityEvent } = {}) {
 }
 
 module.exports = {
+  loadRussianCaBundle,
   installRussianTrustedCa,
   chainsToPinnedRoot,
   RUSSIAN_ROOT_SHA256,

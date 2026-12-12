@@ -591,3 +591,123 @@ test('normal references to an open article, document, or text request desktop pa
   ];
   for (const phrase of unrelated) assert.equal(questionUsesPage(phrase, ''), false, phrase);
 });
+
+test('Yandex AI Studio sends the selected project and binds credentials to it', async (context) => {
+  const dir = await tempDirectory(context);
+  const sent = [];
+  context.mock.method(globalThis, 'fetch', async (url, opts) => {
+    sent.push({ url, headers: opts.headers, body: JSON.parse(opts.body) });
+    return Response.json({ choices: [{ message: { content: 'OK' } }] });
+  });
+  const form = { url: 'https://ai.api.cloud.yandex.net/v1', apiKey: 'test-secret', model: 'yandexgpt/latest' };
+  await assert.rejects(testAndSaveExternalProvider(dir, form), /ID каталога/);
+  const saved = await testAndSaveExternalProvider(dir, { ...form, folderId: 'demo123' });
+  assert.equal(saved.folderId, 'demo123');
+  assert.equal(saved.apiKey, undefined);
+  assert.equal(sent[0].url, form.url + '/chat/completions');
+  assert.equal(sent[0].headers['OpenAI-Project'], 'demo123');
+  assert.equal(sent[0].headers.Authorization, 'Api-Key test-secret');
+  assert.equal(sent[0].body.model, 'gpt://demo123/yandexgpt/latest');
+  await assert.rejects(testAndSaveExternalProvider(dir, { ...saved, url: 'https://example.org/v1' }), /API-ключ/);
+  assert.equal(sent.length, 1);
+});
+
+test('GigaChat keeps OAuth credentials separate, caches only a valid token and handles seconds or ms', async (context) => {
+  const dir = await tempDirectory(context);
+  const giga = require('../electron/agent/gigachat');
+  const requests = [];
+  let rejected = false;
+  context.mock.method(giga, 'request', async (url, opts) => {
+    requests.push({ url, ...opts });
+    if (url === giga.CHAT) return rejected ? new Response('', { status: 401 }) :
+      Response.json({ choices: [{ message: { content: 'OK' } }] });
+    return Response.json({ access_token: 'temporary', expires_at: (Date.now() + 1800000) / (requests.length === 1 ? 1000 : 1) });
+  });
+  const form = { url: 'https://api.giga.chat/v1', scope: 'GIGACHAT_API_B2B', model: 'GigaChat-2', apiKey: 'Basic test-secret' };
+  await assert.rejects(testAndSaveExternalProvider(dir, { ...form, scope: 'wrong' }), /тип доступа/);
+  const saved = await testAndSaveExternalProvider(dir, form);
+  assert.equal(saved.scope, form.scope);
+  assert.equal(saved.apiKey, undefined);
+  assert.equal(requests[0].url, 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth');
+  assert.equal(requests[0].headers.Authorization, 'Basic test-secret');
+  assert.match(requests[0].headers.RqUID, /^[a-f0-9-]{36}$/);
+  assert.equal(requests[0].body, 'scope=' + form.scope);
+  assert.equal(requests[1].url, giga.CHAT);
+  assert.equal(requests[1].headers.Authorization, 'Bearer temporary');
+  const profile = loadExternalProvider(dir);
+  const chat = () => chatExternal(profile, { messages: [{ role: 'user', content: 'test' }] });
+  await chat();
+  await chat();
+  assert.equal(requests.length, 5);
+  rejected = true;
+  await assert.rejects(chat(), /401/);
+  rejected = false;
+  await chat();
+  assert.equal(requests.length, 8);
+  assert.equal(requests[6].url, requests[0].url);
+  assert.notEqual(requests[6].headers.RqUID, requests[0].headers.RqUID);
+  assert(!JSON.stringify(profile).includes('temporary'));
+});
+
+test('OpenRouter native tool followup preserves signed reasoning blocks', async context => {
+  const dir = await tempDirectory(context);
+  const sent = [];
+  const details = [{ type: 'reasoning.encrypted', data: 'test-only' }];
+  context.mock.method(globalThis, 'fetch', async (url, opts) => {
+    sent.push(JSON.parse(opts.body));
+    const message = sent.length === 1 ? {
+      reasoning_details: details,
+      tool_calls: [{ type: 'function', id: 'probe', function: { name: 'connection_check', arguments: '{}' } }],
+    } : { content: 'OK' };
+    return Response.json({ choices: [{ message }] });
+  });
+  await testAndSaveExternalProvider(dir, { url: 'https://openrouter.ai/api/v1', model: 'openrouter/auto', apiKey: 'test-secret', toolProtocol: 'native' });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].stream, false);
+  assert.deepEqual(sent[1].messages[1].reasoning_details, details);
+});
+
+test('agent pins a task tab, skips private pages and never falls back after closure', async () => {
+  const { createAgentTabs } = require('../electron/browser/agent-tabs');
+  const pages = ['a', 'b', 'private', 'mask', 'blocked'].map(id => ({
+    id, isMask: id === 'mask', isIncognito: id === 'private', getURL: () => 'https://example.org/' + id,
+  }));
+  const tabs = createAgentTabs({
+    initial: pages[0], list: () => pages, find: id => pages.find(p => p.id === id),
+    webContents: p => p, denyReason: url => url.endsWith('blocked'), ready: async () => {},
+  });
+  assert.deepEqual(tabs.listTabs().map(t => t.id), ['a', 'b']);
+  for (const id of ['private', 'mask', 'blocked']) await assert.rejects(tabs.switchTab(id));
+  await tabs.switchTab('b');
+  assert.equal(tabs.getActiveWebContents(), pages[1]);
+  pages.splice(1, 1);
+  assert.throws(() => tabs.getActiveWebContents(), /закрыта/);
+  assert.equal(tabs.getActiveTab(), null);
+});
+
+test('browser continues after a progress-only reply and verification cannot submit a second time', async () => {
+  const { runAgentLoop } = require('../electron/agent/agent-loop');
+  const events = [];
+  const executed = [];
+  const call = (name, args = {}) => '<tool_call>' + JSON.stringify({ name, arguments: args }) + '</tool_call>';
+  const script = [
+    call('browser_switch', { tabId: 'form' }), 'Сделаю снимок формы.',
+    call('browser_snapshot'), 'Заполню форму.',
+    call('browser_fill', { fields: [{ ref: 'i', value: '9876' }] }),
+    call('browser_click', { ref: 'submit' }), 'Форма отправлена.',
+    call('browser_page_text'), 'Готово.',
+  ];
+  let reviews = 0;
+  await runAgentLoop({
+    text: 'Заполни форму и нажми Confirm', history: [], toolProfile: 'system', onEvent: e => events.push(e),
+  }, { config: { stream: false }, modelInfo: { id: 'test' }, systemPrompt: 'sys', history: [] }, {
+    askModel: async () => ({ content: script.shift() || 'Конец' }),
+    runToolStep: async ({ step }) => { executed.push(step.tool); return { result: { ok: true }, tool: step.tool }; },
+    reviewCompletion: async () => ++reviews === 1 ? {
+      complete: false, nextCalls: [{ name: 'browser_click', args: { ref: 'another-submit' } }],
+    } : { complete: true },
+    toolDefs: () => [],
+  });
+  assert.deepEqual(executed, ['browser_switch', 'browser_snapshot', 'browser_fill', 'browser_click', 'browser_page_text']);
+  assert.equal(events.at(-1).content, 'Готово.');
+});

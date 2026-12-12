@@ -1209,6 +1209,34 @@ function toolDefs() {
       risk: 'low',
       needsPermission: false,
     },
+    ...(process.platform === 'darwin' ? [
+      {
+        name: 'mac_apps',
+        description: 'Список запущенных приложений macOS и статус разрешения «Универсальный доступ». Для запуска используй app_control.',
+        parameters: { type: 'object', properties: {} },
+        risk: 'low',
+      },
+      {
+        name: 'mac_snapshot',
+        description: 'Прочитать окна и меню приложения по pid из mac_apps. Показывает доступные действия и одноразовые ref.',
+        parameters: { type: 'object', properties: { pid: { type: 'number' } }, required: ['pid'] },
+        risk: 'medium',
+      },
+      {
+        name: 'mac_action',
+        description: 'Выполнить действие по ref из mac_snapshot с разрешения пользователя. После действия заново прочитай интерфейс.',
+        parameters: {
+          type: 'object',
+          properties: {
+            ref: { type: 'string' },
+            action: { type: 'string', enum: ['press', 'show_menu', 'set_text'] },
+            text: { type: 'string', description: 'Текст для set_text' },
+          },
+          required: ['ref', 'action'],
+        },
+        risk: 'high',
+      },
+    ] : []),
     {
       name: 'app_control',
       description:
@@ -1393,8 +1421,14 @@ function toolDefs() {
     },
     {
       name: 'browser_tabs',
-      description: 'Список вкладок браузера Schai',
+      description: 'Список доступных вкладок Schai с ID. Используй browser_switch для выбора вкладки задачи.',
       parameters: { type: 'object', properties: {} },
+      risk: 'low',
+    },
+    {
+      name: 'browser_switch',
+      description: 'Выбрать вкладку для следующих действий агента по ID из browser_tabs. После выбора сделай новый browser_snapshot.',
+      parameters: { type: 'object', properties: { tabId: { type: 'string' } }, required: ['tabId'] },
       risk: 'low',
     },
     {
@@ -1405,6 +1439,7 @@ function toolDefs() {
         properties: {
           url: { type: 'string' },
           newTab: { type: 'boolean' },
+          tabId: { type: 'string', description: 'ID существующей вкладки из browser_tabs, если newTab=false' },
         },
         required: ['url'],
       },
@@ -1453,7 +1488,7 @@ function toolDefs() {
     {
       name: 'browser_type',
       description:
-        'Ввод текста в элемент ref (input/textarea/contenteditable composer). ' +
+        'Замена текста в поле ref (input/textarea/contenteditable composer). Если значение уже верно, не вводи его повторно. ' +
         'Для мессенджера: ref из composers snapshot, text=сообщение, submit=true чтобы отправить (Enter). ' +
         'Для полей password нужен allowPassword=true.',
       parameters: {
@@ -2042,7 +2077,9 @@ async function executeTool(name, args, ctx) {
   if (String(name || '').startsWith('browser_')) {
     try {
       const wc = helpers.getActiveWebContents?.();
-      if (wc) await setAgentVisionLive(wc, true);
+      if (wc && !['browser_tabs', 'browser_info', 'browser_switch', 'browser_navigate'].includes(name)) {
+        await setAgentVisionLive(wc, true);
+      }
     } catch (_) {
       /* overlay is best-effort */
     }
@@ -2798,6 +2835,10 @@ async function executeTool(name, args, ctx) {
         executable: executable || '(исполняемый файл не найден в PATH)',
       };
     }
+    case 'mac_apps':
+    case 'mac_snapshot':
+    case 'mac_action':
+      return require('./macos-ui').runMacUi(name, args, ctx);
     case 'app_control': {
       const query = String(args.app || '').trim();
       if (!query) throw new Error('Укажите название приложения');
@@ -2898,14 +2939,12 @@ async function executeTool(name, args, ctx) {
     case 'browser_navigate': {
       const url = String(args.url || '').trim();
       if (!/^https?:\/\//i.test(url)) throw new Error('Только http/https');
-      if (args.newTab || name === 'open_url') {
-        if (helpers.openUrl) await helpers.openUrl(url);
-      } else if (helpers.navigateActive) {
-        await helpers.navigateActive(url);
-      } else if (helpers.openUrl) {
-        await helpers.openUrl(url);
-      }
-      return { url, opened: true, newTab: !!args.newTab || name === 'open_url' };
+      const newTab = !!args.newTab || name === 'open_url';
+      const opened = !newTab && helpers.navigateActive
+        ? await helpers.navigateActive(url, args.tabId)
+        : await helpers.openUrl?.(url);
+      if (!opened) throw new Error('Не удалось открыть страницу.');
+      return { ...opened, url: opened.url || url, opened: true, newTab };
     }
     case 'system_info': {
       const hardware = await readMacHardware();
@@ -3057,16 +3096,21 @@ async function executeTool(name, args, ctx) {
       return mem;
     }
     case 'browser_info': {
-      return helpers.getActiveTab ? helpers.getActiveTab() : { title: '', url: '' };
+      return helpers.getActiveTab?.() || { title: '', url: '' };
     }
     case 'browser_tabs': {
       return { tabs: helpers.listTabs ? helpers.listTabs() : [] };
+    }
+    case 'browser_switch': {
+      if (!helpers.switchTab) throw new Error('Переключение вкладок здесь недоступно.');
+      resetClickLoop(helpers);
+      return helpers.switchTab(String(args.tabId || ''));
     }
     case 'browser_snapshot': {
       const wc = helpers.getActiveWebContents?.();
       if (!wc) throw new Error('Нет активной вкладки');
       resetClickLoop(helpers);
-      return browserSnapshot(wc);
+      return { ...(await browserSnapshot(wc)), tabId: helpers.getActiveTab?.()?.id };
     }
     case 'browser_page_text': {
       const wc = helpers.getActiveWebContents?.();
@@ -3150,6 +3194,7 @@ async function executeTool(name, args, ctx) {
         clickCount: state.count,
         unchangedStreak: state.unchangedStreak,
         fingerprint: fp?.sig || result.afterFingerprint || null,
+        verify: 'Проверь результат через browser_page_text или browser_snapshot. Не повторяй отправку.',
         nextHint:
           state.unchangedStreak >= 1 || state.count >= 2
             ? 'Если чат уже открыт — НЕ кликай тот же ref. Сделай browser_snapshot и browser_type в composer.'
@@ -3670,6 +3715,9 @@ function permissionPrompt(name, args, diff) {
 }
 
 function summarizeToolResult(name, result) {
+  if (name === 'mac_apps') return `Приложения macOS: ${result.apps.length}. Универсальный доступ: ${result.accessibility ? 'разрешён' : 'не разрешён'}.`;
+  if (name === 'mac_snapshot') return `${result.app} · элементов интерфейса: ${result.nodes.length}`;
+  if (name === 'mac_action') return `${result.app} · ${result.label || result.role}`;
   if (name === 'run_terminal' && result?.background) {
     return `Фоновый процесс pid ${result.pid}${result.alive ? '' : ' (уже завершился)'}\n$ ${result.command}\nлог: ${result.logPath}\n${String(result.logHead || '').slice(0, 800)}`;
   }
@@ -3743,6 +3791,7 @@ function summarizeToolResult(name, result) {
     return `Заполнено полей: ${(result.results || []).filter((r) => r.ok).length}/${(result.results || []).length}\n${rows.join('\n')}`;
   }
   if (name === 'browser_info') return `Вкладка:\n${result.title}\n${result.url}`;
+  if (name === 'browser_switch') return `Вкладка задачи: ${result.title || result.url}`;
   if (name === 'browser_tabs') {
     return (result.tabs || [])
       .map((t, i) => `${i + 1}. ${t.title || 'Без названия'} — ${t.url}`)

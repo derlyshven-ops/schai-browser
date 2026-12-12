@@ -32,6 +32,7 @@ const {
   isToolAllowed,
   assertToolAllowed,
   isSidebarToolAllowed,
+  PAGE_ACTION_TOOLS,
 } = require('./tool-profiles');
 const { memoryPromptBlock } = require('./agent-memory');
 const {
@@ -153,6 +154,7 @@ function toolsAsOpenAI(profile = 'system') {
 /** Strip large content payloads before sending tool args to the UI. */
 function publicToolArgs(tool, args = {}) {
   if (!args || typeof args !== 'object') return args;
+  if (tool === 'mac_action') return { ref: args.ref, action: args.action };
   if (tool === 'apply_composer' && Array.isArray(args.files)) {
     return {
       ...args,
@@ -215,6 +217,9 @@ function toolTeam(tool) {
     generate_image: 'Create',
     generate_video: 'Create',
     macos_setting: 'OS',
+    mac_apps: 'OS',
+    mac_snapshot: 'OS',
+    mac_action: 'OS',
     edit_file: 'Editor',
     apply_patch: 'Editor',
     glob_files: 'Explore',
@@ -278,6 +283,10 @@ function humanToolLabel(tool, args = {}) {
     system_info: 'Agent · сведения о ПК',
     browser_info: 'Browser · активная вкладка',
     browser_tabs: 'Browser · список вкладок',
+    browser_switch: 'Browser · выбор вкладки',
+    mac_apps: 'macOS · список приложений',
+    mac_snapshot: 'macOS · интерфейс приложения',
+    mac_action: 'macOS · действие в приложении',
     browser_navigate: 'Browser · переход',
     browser_snapshot: 'Browser · снимок страницы',
     browser_page_text: 'Browser · текст страницы',
@@ -1507,11 +1516,13 @@ async function runToolStep({ step, ctx, onEvent }) {
     step = { ...step, tool: normalized.tool, args: normalized.args || {} };
   }
   if (!isToolAllowed(ctx.toolProfile, step.tool) ||
-      (ctx.sidebarFallback && !isSidebarToolAllowed(step.tool, ctx.canControlPage?.()))) {
+      (ctx.sidebarFallback && !isSidebarToolAllowed(step.tool, ctx.canControlPage?.())) ||
+      (ctx.canControlPage?.() === false && (PAGE_ACTION_TOOLS.has(step.tool) || step.tool === 'open_url'))) {
     const summary = `Недоступный tool «${step.tool}» — пропускаю`;
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
     return { error: summary };
   }
+  const auditArgs = step.tool === 'mac_action' ? publicToolArgs(step.tool, step.args) : step.args;
   assertToolAllowed(ctx.toolProfile, step.tool);
   if (step.tool === SUBAGENT_TOOL) return runReviewStep(step, ctx, onEvent);
   if (PLUGIN_TOOLS.has(step.tool)) {
@@ -1624,7 +1635,7 @@ async function runToolStep({ step, ctx, onEvent }) {
         tool: step.tool,
         ok: false,
         reason: 'denied',
-        args: step.args,
+        args: auditArgs,
       });
       return { error: 'denied' };
     }
@@ -1652,7 +1663,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       args: step.args,
       result,
     });
-    appendAudit(ctx.userDataPath, { tool: step.tool, ok: true, args: step.args });
+    appendAudit(ctx.userDataPath, { tool: step.tool, ok: true, args: auditArgs });
     return { result, summary, tool: step.tool, args: step.args };
   } catch (err) {
     const summary = String(err.message || err);
@@ -1661,7 +1672,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       tool: step.tool,
       ok: false,
       reason: summary,
-      args: step.args,
+      args: auditArgs,
     });
     return { error: summary };
   }
@@ -2230,14 +2241,16 @@ async function reviewAgentCompletion(
     'sftp_write',
     'browser_info',
     'browser_tabs',
+    'browser_switch',
     'browser_snapshot',
     'browser_page_text',
-    'browser_click',
-    'browser_type',
+    'mac_apps',
+    'mac_snapshot',
     'ask_user',
   ]);
+  const browserOnly = ledger?.length && ledger.every(entry => entry.tool.startsWith('browser_'));
   const completionTools = profileToolDefs(ctx.toolProfile)
-    .filter((tool) => completionToolNames.has(tool.name))
+    .filter((tool) => completionToolNames.has(tool.name) && (!browserOnly || tool.name.startsWith('browser_')))
     .map((tool) => ({
       name: tool.name,
       description: tool.description,
@@ -2248,6 +2261,7 @@ async function reviewAgentCompletion(
     'Решай по СМЫСЛУ исходной просьбы и по ФАКТИЧЕСКИМ результатам инструментов, а не по словам-маркерам.',
     'Информационный вопрос можно завершить хорошим текстовым ответом без tools.',
     'Если пользователь ожидает проверку, изменение или устранение проблемы, инструкция пользователю вместо доступных tool calls — НЕ завершение.',
+    browserOnly ? 'Переключение вкладки не заполняет форму. Снимки разных вкладок независимы. Не повторяй отправку формы. Верни следующий вызов только для чтения страницы, если нужны ещё данные.' :
     'У Schai одновременно доступны локальный Mac и SSH-сервер. Активный SSH-проект не отменяет Mac. ' +
       'Задача о прокси/туннеле «сервер через Mac» требует фактов и действий в обеих средах.',
     'Если данных можно безопасно получить инструментом, просьба «пришли лог/выполни команду сам» не является допустимым blocker.',
@@ -2360,7 +2374,7 @@ async function reviewAgentCompletion(
 
 const STATE_CHANGING_TOOLS = new Set([
   'write_file', 'edit_file', 'apply_patch', 'apply_composer', 'write_document', 'office_edit', 'sheet_write', 'sheet_tabs', 'sheet_format', 'sheet_structure', 'sheet_undo', 'doc_edit', 'doc_export', 'doc_undo', 'move_path', 'copy_path', 'delete_path',
-  'run_terminal', 'exec_command', 'write_stdin', 'ssh_exec', 'sftp_write', 'macos_setting', 'app_control', 'git_commit', 'serve_folder',
+  'run_terminal', 'exec_command', 'write_stdin', 'ssh_exec', 'sftp_write', 'macos_setting', 'app_control', 'mac_action', 'git_commit', 'serve_folder',
 ]);
 
 function safeJson(value) {
@@ -2862,7 +2876,8 @@ async function runApiAgent(ctx, selection) {
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
   const profileDefinitions = profileToolDefs(ctx.toolProfile).filter((tool) =>
-    !ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())
+    (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
+    (ctx.canControlPage?.() !== false || (!PAGE_ACTION_TOOLS.has(tool.name) && tool.name !== 'open_url'))
   );
   const definitions = ctx.planOnly ? planningTools(profileDefinitions) : profileDefinitions;
   const individualReview = canDelegate(ctx);

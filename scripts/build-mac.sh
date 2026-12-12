@@ -116,6 +116,18 @@ fi
 # --------------------------------------------------------------- build ----
 step "Собираю приложение (electron-builder)"
 
+# Build the Accessibility helper for the same architectures as the app.
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+case "$ARCH" in
+  universal)
+    xcrun swiftc -O -sdk "$SDK_PATH" -target arm64-apple-macosx11.0 native/macos-ui.swift -o build/schai-macos-ui-arm64
+    xcrun swiftc -O -sdk "$SDK_PATH" -target x86_64-apple-macosx11.0 native/macos-ui.swift -o build/schai-macos-ui-x64
+    xcrun lipo -create build/schai-macos-ui-arm64 build/schai-macos-ui-x64 -output build/schai-macos-ui
+    ;;
+  arm64) xcrun swiftc -O -sdk "$SDK_PATH" -target arm64-apple-macosx11.0 native/macos-ui.swift -o build/schai-macos-ui ;;
+  x64) xcrun swiftc -O -sdk "$SDK_PATH" -target x86_64-apple-macosx11.0 native/macos-ui.swift -o build/schai-macos-ui ;;
+esac
+
 BUILD_FLAGS=(--mac --config electron-builder.mac.yml)
 case "$ARCH" in
   universal) BUILD_FLAGS+=(--universal) ;;

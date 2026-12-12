@@ -972,6 +972,43 @@ summary,
 .agent-page-toggle input {
   accent-color: #ff4d6d;
 }
+#agentPageTarget {
+  box-sizing: border-box;
+  display: block;
+  flex: 0 0 28px;
+  margin: 0 8px;
+  height: 28px;
+  width: calc(100% - 16px);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--panel);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.shell.ext-slot #agentPageTarget { display: none; }
+.agent-local-btn {
+  flex: none;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.shell.web-agent-panel .agent-head {
+  box-sizing: border-box;
+  height: 48px;
+  flex: 0 0 48px;
+  padding: 6px 8px;
+  align-items: center;
+}
+.shell.web-agent-panel .agent .token-pill,
+.shell.web-agent-panel .agent-acting-line {
+  display: none;
+}
 .agent-acting-line {
   font-size: 11px;
   color: var(--muted);

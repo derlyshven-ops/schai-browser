@@ -4,6 +4,7 @@
 const BROWSER_TOOLS = new Set([
   'browser_info',
   'browser_tabs',
+  'browser_switch',
   'browser_navigate',
   'browser_snapshot',
   'browser_page_text',
@@ -74,6 +75,9 @@ const CORE_TOOLS = new Set([
   'app_diagnostics',
   'process_diagnostics',
   'app_control',
+  'mac_apps',
+  'mac_snapshot',
+  'mac_action',
   'serve_folder',
   'open_path',
   'open_url',
@@ -141,6 +145,7 @@ function assertToolAllowed(profile, toolName) {
 
 module.exports = {
   BROWSER_TOOLS,
+  PAGE_ACTION_TOOLS,
   isSidebarToolAllowed,
   CORE_TOOLS,
   ALL_TOOLS,

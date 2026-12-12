@@ -791,11 +791,12 @@ async function moveOverlayCursor(webContents, x, y, { click = false, ms = 420 } 
   const toY = Math.max(0, Number(y) || 0);
   const dur = Math.max(160, Math.min(900, Number(ms) || 420));
   try {
-    const result = await webContents.executeJavaScript(
+    const animation = webContents.executeJavaScript(
       `(() => {
         const host = document.getElementById(${JSON.stringify(OVERLAY_HOST_ID)});
         const root = host?.shadowRoot;
         if (!root) return Promise.resolve({ ok: false, error: 'no overlay' });
+        if (document.hidden) return { ok: true, hidden: true };
         const cursor = root.querySelector('.cursor');
         const ripple = root.querySelector('.ripple');
         const bar = root.querySelector('.bar');
@@ -850,6 +851,8 @@ async function moveOverlayCursor(webContents, x, y, { click = false, ms = 420 } 
       })()`,
       true
     );
+    // Background WebContents can suspend requestAnimationFrame midway through a gesture.
+    const result = await Promise.race([animation, sleep(dur + 350)]);
     return result || { ok: true, x: toX, y: toY };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
@@ -1205,7 +1208,12 @@ async function focusAndPrepareEditable(webContents, ref) {
       const el = (findSchaiRef(ref) || {}).el;
       if (!el) return { ok: false, error: 'Элемент не найден. Сделайте новый snapshot.' };
       el.scrollIntoView({ block: 'center', inline: 'center' });
-      try { el.click(); } catch (_) {}
+      if (!el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) {
+        return { ok: false, error: 'Выберите текстовое поле из свежего снимка.' };
+      }
+      if (el.disabled || el.readOnly || /^(button|submit|reset|checkbox|radio|file|image|color|range|hidden)$/i.test(el.type)) {
+        return { ok: false, error: 'В этот элемент нельзя ввести текст.' };
+      }
       try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (_) {} }
       const ce =
         el.isContentEditable ||
@@ -1289,6 +1297,11 @@ async function browserType(webContents, ref, text, submit = false) {
           /* ignore */
         }
       }
+      // The physical click collapses the selection. Restore it immediately before insertion
+      // so retries replace the field instead of appending a duplicate value.
+      if (isPageActionAborted(epoch)) return { ok: false, aborted: true };
+      const focused = await focusAndPrepareEditable(webContents, ref);
+      if (!focused?.ok) return focused;
       await cdpInsertText(webContents, String(text ?? ''));
       method = 'cdp-insertText';
       // Also mirror into DOM for React/Vue controlled contenteditable that listen to input

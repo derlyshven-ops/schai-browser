@@ -27,3 +27,5 @@ scripts/nightly/backup-*/
 .dev-profile/
 *.log
 *.dmg.sha256
+
+/build/schai-macos-ui*

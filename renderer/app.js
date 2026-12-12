@@ -730,6 +730,15 @@ function renderTabs(state) {
   shellEl.classList.toggle('agent-closed', !showAgentSlot);
   shellEl.classList.toggle('ext-slot', !!state.extensionSlot);
   shellEl.classList.toggle('web-agent-panel', !!state.webAgentPanel && !state.extensionSlot);
+  const target = document.getElementById('agentPageTarget');
+  if (showAgentSlot && !state.extensionSlot && document.activeElement !== target) {
+    const pages = (state.tabs || []).filter((tab) =>
+      !tab.isIncognito && !tab.isMask && !tab.isNtp && !tab.isSystemAgent && /^https?:/i.test(tab.url));
+    target.replaceChildren(new Option('Выберите вкладку', ''), ...pages.map((tab) =>
+      new Option(tab.title || tab.url, tab.id)));
+    target.value = pages.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : '';
+    target.disabled = !pages.length;
+  }
   const fallbackMessage = state.agentPanelFailure && showAgentSlot && !state.extensionSlot;
   document.getElementById('agentFallback').classList.toggle('hidden', !fallbackMessage);
   document.getElementById('agentFallbackReason').textContent = fallbackMessage
@@ -4029,6 +4038,12 @@ function bind() {
   document.getElementById('browserPanelClose').addEventListener('click', closePanel);
 
   document.getElementById('sendBtn').addEventListener('click', sendChat);
+  document.getElementById('agentPageTarget').addEventListener('change', async (event) => {
+    const id = event.target.value;
+    if (id) await window.schai.switchTab(id);
+    event.target.blur();
+  });
+  document.getElementById('openLocalAgent').addEventListener('click', () => window.schai.openSystemAgent());
   document.getElementById('agentPanelRetry').addEventListener('click', () => window.schai.retryAgentPanel());
   window.schai.onRestoreSidebarDraft((text) => {
     if (!chatInput.value) chatInput.value = text;

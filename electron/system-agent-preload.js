@@ -10,6 +10,7 @@ try {
 }
 
 contextBridge.exposeInMainWorld('schaiSystem', {
+  listTabs: () => ipcRenderer.invoke('schai:system-tabs'),
   ask: (payload) => ipcRenderer.invoke('schai:system-ask', payload),
   // Боты мессенджера schai.ru (Делегат корпоративного портала и др.) — чат как в мессенджере.
   bots: () => ipcRenderer.invoke('schai:system-bots'),

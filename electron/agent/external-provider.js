@@ -8,6 +8,9 @@ const { chatCompletion } = require('./streaming');
 const { normalizeFormat, setEndpoint, chatByFormat } = require('./provider-adapters');
 const { readNativeCalls, nativeAssistantMessage } = require('./native-tool-calls');
 
+const giga = require('./gigachat');
+const YANDEX = 'https://ai.api.cloud.yandex.net/v1/chat/completions';
+
 const MODEL_ID = 'external-api';
 const externalModel = { id: MODEL_ID, label: 'Свой API', kind: 'external', modality: 'text' };
 
@@ -63,7 +66,7 @@ function loadExternalProvider(userDataPath) {
   }
 }
 
-function normalizeProvider({ url, model, apiKey, toolProtocol, apiFormat }, previous) {
+function normalizeProvider({ url, model, apiKey, toolProtocol, apiFormat, folderId, scope }, previous) {
   let base;
   try {
     base = new URL(String(url || '').trim());
@@ -78,24 +81,41 @@ function normalizeProvider({ url, model, apiKey, toolProtocol, apiFormat }, prev
   const format = normalizeFormat(apiFormat ?? previous?.apiFormat);
   setEndpoint(base, format);
   const modelId = String(model || '').trim();
-  const key = String(apiKey || '').trim() || (base.href === previous?.url ? previous.apiKey : '');
+  const options = {};
+  let key = String(apiKey || '').trim() || (base.href === previous?.url ? previous.apiKey : '');
+  if (base.href === YANDEX) {
+    const folder = String(folderId ?? previous?.folderId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(folder)) throw new Error('Укажите ID каталога Яндекс AI Studio.');
+    if (modelId.startsWith('gpt://') && !modelId.startsWith(`gpt://${folder}/`)) throw new Error('Каталог в адресе модели и ID каталога различаются.');
+    options.folderId = folder;
+    key = key.replace(/^Api-Key\s+/i, '');
+  }
+  if (base.href === giga.CHAT) {
+    options.scope = scope ?? previous?.scope ?? giga.scopes[0];
+    if (!giga.scopes.includes(options.scope)) throw new Error('Выберите тип доступа GigaChat.');
+    key = key.replace(/^Basic\s+/i, '');
+    toolProtocol = 'text';
+  }
   if (!modelId || modelId.length > 300) throw new Error('Укажите идентификатор модели');
   if ((!key && !loopback) || /\s/.test(key) || key.length > 4096) throw new Error('Укажите API-ключ провайдера');
-  return { url: base.href, model: modelId, apiKey: key, apiFormat: format, toolProtocol: (toolProtocol ?? previous?.toolProtocol) === 'native' ? 'native' : 'text' };
+  return { ...options, url: base.href, model: modelId, apiKey: key, apiFormat: format, toolProtocol: (toolProtocol ?? previous?.toolProtocol) === 'native' ? 'native' : 'text' };
 }
 
 async function chatExternal(provider, { messages, tools, stream = true, onDelta, onActivity, signal }) {
   const { url, model, apiKey } = provider;
+  const isGiga = url === giga.CHAT && !!provider.scope;
+  const folder = url === YANDEX && provider.folderId;
   const request = async (endpoint, options) => {
     let res;
     try {
-      res = await fetch(endpoint, { ...options, redirect: 'error', credentials: 'omit' });
+      res = isGiga ? await giga.request(endpoint, options) : await fetch(endpoint, { ...options, redirect: 'error', credentials: 'omit' });
     } catch (err) {
       if (signal?.aborted) throw err;
       throw new Error('Внешний API недоступен. Проверьте URL и подключение.');
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
+      if (isGiga && res.status === 401) giga.forget(provider);
       const detail = {
         400: 'Проверьте формат API и настройки модели.',
         401: 'Ключ отклонён провайдером.',
@@ -111,14 +131,19 @@ async function chatExternal(provider, { messages, tools, stream = true, onDelta,
   if (format !== 'chat-completions') {
     return chatByFormat({ format, request, endpoint: url, apiKey, model, messages, tools, signal, onDelta });
   }
+  const credential = isGiga ? await giga.authorize(provider, signal, request) : apiKey;
+  const modelUri = folder && !model.startsWith('gpt://') ? `gpt://${folder}/${model}` : model;
   return chatCompletion({
     endpoint: url,
     headers: {
       'Content-Type': 'application/json',
-      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      ...(folder ? { 'OpenAI-Project': folder, Authorization: `Api-Key ${credential}` }
+        : credential ? { Authorization: `Bearer ${credential}` } : {}),
     },
-    body: { model, messages, ...(tools?.length ? { tools } : {}) },
-    stream,
+    body: { model: modelUri, messages, ...(tools?.length ? { tools } : {}) },
+    // OpenRouter returns provider-specific tool state in reasoning_details.
+    // Keep the complete blocks for the next request instead of reassembling deltas.
+    stream: stream && !isGiga && !(tools?.length && new URL(url).hostname === 'openrouter.ai'),
     onDelta,
     onActivity,
     signal,
@@ -190,7 +215,7 @@ function changeExternalProvider(userDataPath, { id, action }) {
 function publicProvider(provider) {
   if (!provider) return null;
   const { id, name, url, model, apiKey } = provider;
-  return { id, name, url, model, hasKey: Boolean(apiKey), apiFormat: normalizeFormat(provider.apiFormat), toolProtocol: provider.toolProtocol === 'native' ? 'native' : 'text' };
+  return { id, name, url, model, folderId: provider.folderId, scope: provider.scope, hasKey: Boolean(apiKey), apiFormat: normalizeFormat(provider.apiFormat), toolProtocol: provider.toolProtocol === 'native' ? 'native' : 'text' };
 }
 
 module.exports = {
