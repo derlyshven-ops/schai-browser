@@ -18,7 +18,7 @@ async function test() {
   assert.equal(JSON.parse(extractFile(archive, 'package.json')).version, version);
   assert(fs.readFileSync(path.join(resources, 'update-public-key.pem')).equals(fs.readFileSync('build/update-public-key.pem')));
   for (const name of ['main.js', 'agent/cloud-chats.js', 'browser/agent-tabs.js', 'agent/external-provider.js']) {
-    assert(extractFile(archive, 'electron/' + name).length > 0);
+    assert(extractFile(archive, path.join('electron', name)).length > 0);
   }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'Schai-Windows-test-'));
   fs.writeFileSync(path.join(root, 'schai-config.json'), JSON.stringify({
@@ -27,7 +27,11 @@ async function test() {
   const server = createServer((_req, res) => res.end('<title>Schai local test</title><h1>Device 42</h1>'));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = 'http://127.0.0.1:' + server.address().port + '/fixture';
-  const child = spawn(exe, ['--user-data-dir=' + root, '--remote-debugging-port=0', '--disable-gpu'], {
+  const portProbe = require('node:net').createServer();
+  await new Promise(resolve => portProbe.listen(0, '127.0.0.1', resolve));
+  const port = portProbe.address().port;
+  await new Promise(resolve => portProbe.close(resolve));
+  const child = spawn(exe, ['--user-data-dir=' + root, '--remote-debugging-port=' + port, '--disable-gpu'], {
     env: { ...process.env, SCHAI_E2E: '1' }, stdio: 'inherit',
   });
   const sockets = [];
@@ -35,10 +39,6 @@ async function test() {
     for (let i = 0; i < 120; i++) {
       if (child.exitCode !== null) throw Error('Early browser exit ' + child.exitCode);
       await sleep(400);
-      const portFile = path.join(root, 'DevToolsActivePort');
-      if (!fs.existsSync(portFile)) continue;
-      const port = Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]);
-      if (!port) continue;
       const pages = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
       const target = pages.find(p => p.url.endsWith(suffix));
       if (!target) continue;
@@ -62,11 +62,13 @@ async function test() {
   }
   try {
     const shell = await page('/renderer/index.html');
+    console.log('Windows browser shell loaded');
     await shell('window.schai.createTab(' + JSON.stringify(address) + ')');
     const tab = await page('/fixture');
     assert.equal(await tab('document.querySelector("h1").textContent'), 'Device 42');
     await shell('window.schai.openSystemAgent()');
     const agent = await page('/renderer/system-agent.html');
+    console.log('Local agent opened');
     await sleep(1500);
     assert.equal(await agent('window.schaiSystem.platform'), 'win32');
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));
