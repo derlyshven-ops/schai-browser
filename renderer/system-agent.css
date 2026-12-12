@@ -2247,3 +2247,20 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 #externalProviderForm [hidden] { display: none; }
 
 #agentTargetTab { max-width: 160px; text-overflow: ellipsis; }
+
+.chat-location {
+  display: flex; padding: 3px; border: 1px solid var(--line);
+  border-radius: 10px; gap: 3px; flex: none;
+}
+.chat-location button {
+  cursor: pointer; border: 0; background: transparent;
+  color: var(--muted); padding: 6px 4px; border-radius: 7px;
+  font: inherit; font-size: 12px; font-weight: 600; flex: auto;
+}
+.chat-location button[aria-pressed="true"] { background: rgba(109,134,255,.19); color: inherit; }
+.chat-location button:hover { background: rgba(109,134,255,.11); }
+#cloudCopy[hidden], #cloudRefresh[hidden], #cloudStatus[hidden] { display: none; }
+#cloudRefresh { padding: 0 6px; font-size: 17px; }
+#cloudStatus { color: var(--muted); font-size: 11px; line-height: 1.4; }
+#cloudStatus.sync-error { color: #e69252; }
+.rail-chats-head #chatScopeTitle { margin-right: auto; }

@@ -8879,6 +8879,26 @@ function ideBridgeFromTool(tool, args = {}, result = {}) {
 }
 
 const activeChatRuns = new Set();
+let cloudChats;
+function cloudOwner(tokens) {
+  const id = userIdFromJwt(tokens?.access_token);
+  return id && (!tokens.user_id || id === tokens.user_id) ? id : null;
+}
+function cloudService() {
+  return cloudChats ??= require('./agent/cloud-chats').createCloudChats({
+    dir: userData(),
+    currentOwner: () => cloudOwner(loadTokens(userData())),
+    freshSession: async () => {
+      const tokens = await ensureFreshTokens(userData());
+      return { accessToken: tokens?.access_token, userId: cloudOwner(tokens) };
+    },
+  });
+}
+function clearCloudViews() {
+  for (const tab of tabs.values()) {
+    if (tab.isSystemAgent) liveWebContents(tab)?.send('schai:cloud-reset');
+  }
+}
 
 function beginChatRun() {
   const ac = new AbortController();
@@ -8963,7 +8983,21 @@ async function runChatMessage(
   let conversationId = null;
   let history;
   let activeProject = null;
-  if (isSystem) {
+  let cloudChat = null;
+  if (isSystem && payload?.cloud) {
+    const service = cloudService();
+    const loading = beginChatRun();
+    try {
+      cloudChat = await service.open(payload.cloud);
+      if (loading.signal.aborted) return { ok: false, aborted: true };
+      if (!cloudChat.messages.length && !payload.cloud.draft) throw new Error('Чат очищен на Schai.ru. Обновите список чатов.');
+      activeProject = projects.getActiveProject(userData());
+      conversationId = 'cloud:' + cloudChat.tag + ':' + cloudChat.id;
+      history = cloudChat.messages.slice(-24).filter(m => m.content).map(({ role, content }) => ({ role, content }));
+      service.append(cloudChat, 'user', payload.cloud.text);
+      void service.flush(cloudChat.tag).catch(() => {}); // encrypted outbox retries on next sync
+    } finally { finishChatRun(loading); }
+  } else if (isSystem) {
     activeProject = projects.getActiveProject(userData());
     const active = conversations.ensureActiveConversation(userData(), {
       projectId: activeProject?.id || null,
@@ -8985,6 +9019,9 @@ async function runChatMessage(
   }
 
   const emitChat = (event) => {
+    if (cloudChat) {
+      try { cloudService().check(cloudChat.tag); } catch { return; }
+    }
     if (eventTarget && !eventTarget.isDestroyed?.()) {
       eventTarget.send('schai:system-chat-event', event);
     } else {
@@ -9026,6 +9063,7 @@ async function runChatMessage(
       : cfg.workspace;
   const ac = beginChatRun();
   try {
+  if (cloudChat) cloudService().check(cloudChat.tag);
   await handleUserMessage({
     text,
     conversationId: isSystem ? conversationId : null,
@@ -9051,7 +9089,13 @@ async function runChatMessage(
         emitChat({ ...event, conversationId });
         return;
       }
-      if (isSystem && conversationId) {
+      if (cloudChat) {
+        if (event.type === 'assistant' && event.content?.trim()) {
+          for (const chunk of event.content.match(/[\s\S]{1,10000}/gu) || []) {
+            cloudService().append(cloudChat, 'assistant', chunk);
+          }
+        }
+      } else if (isSystem && conversationId) {
         if (event.type === 'assistant') {
           conversations.appendMessage(userData(), conversationId, {
             role: 'assistant',
@@ -9128,7 +9172,7 @@ async function runChatMessage(
             kind: String(event.result.kind || ''),
             note: String(event.result.note || ''),
           };
-          if (isSystem && conversationId) {
+          if (!cloudChat && isSystem && conversationId) {
             conversations.appendMessage(userData(), conversationId, { role: 'assistant', content: fileEvent.path, ...fileEvent });
           }
           emitChat({ ...fileEvent, conversationId });
@@ -9143,6 +9187,10 @@ async function runChatMessage(
     throw err;
   } finally {
     finishChatRun(ac);
+    if (cloudChat) {
+      try { await cloudService().flush(cloudChat.tag); }
+      catch { emitChat({ type: 'status', content: 'Текст сохранён в очереди. Повторим при обновлении чатов Schai.ru.', conversationId }); }
+    }
   }
   if (ac.signal.aborted) return { ok: true, aborted: true, conversationId };
   emitChat({ type: 'run_end', conversationId });
@@ -9470,11 +9518,13 @@ function agentHelpers() {
 
 async function trySyncSiteSession({ quiet } = {}) {
   try {
+    const previousOwner = cloudOwner(loadTokens(userData()));
     const result = await syncSessionFromBrowser({
       userDataPath: userData(),
       listWebContents: listSchaiWebContents,
     });
     if (result.ok) {
+      if (previousOwner && previousOwner !== cloudOwner(loadTokens(userData()))) clearCloudViews();
       const cfg = loadConfig(userData());
       if (result.tokens?.email && !cfg.profileName) {
         saveConfig(userData(), { profileName: result.tokens.email, authEmail: result.tokens.email });
@@ -9892,6 +9942,7 @@ function registerIpc() {
   const systemAgentChannels = new Set([
     'schai:system-ask',
     'schai:system-tabs',
+    'schai:system-cloud',
     'schai:system-bots',
     'schai:system-bot-history',
     'schai:system-bot-send',
@@ -10243,6 +10294,28 @@ function registerIpc() {
     requestFindBar(action === 'next' || action === 'prev' || action === 'close' ? action : 'open');
     return true;
   });
+  ipcMain.handle('schai:system-cloud', async (event, input = {}) => {
+    if (!senderTab(event)?.isSystemAgent) throw new Error('Откройте локального агента.');
+    const service = cloudService();
+    if (input.action === 'copy') {
+      const tag = service.check();
+      const local = conversations.getConversation(userData(), input.id);
+      if (!local?.messages.some(m => m.type === m.role && m.content?.trim())) throw new Error('Нет сообщений для переноса.');
+      const answer = await dialog.showMessageBox(mainWindow, {
+        type: 'question', title: 'Перенести чат в Schai.ru',
+        message: 'Скопировать «' + local.title + '» на Schai.ru?',
+        detail: 'Аккаунт ' + (loadTokens(userData())?.email || 'Schai.ru') +
+          '. Текст вопросов и ответов может содержать личные данные и фрагменты кода. Файлы и журнал действий не копируются. Локальный оригинал сохранится отдельно.',
+        buttons: ['Отмена', 'Скопировать и открыть'], defaultId: 0, cancelId: 0,
+      });
+      if (answer.response !== 1) return null;
+      return service.copy(tag, local);
+    }
+    if (input.action === 'list') return service.list(input.tag);
+    if (input.action === 'open') return service.open(input);
+    if (input.action === 'new') return service.create(input.tag);
+    throw new Error('Неизвестная операция.');
+  });
   ipcMain.handle('schai:system-tabs', () => agentHelpers().listTabs());
   ipcMain.handle('schai:system-ask', async (event, payload) => {
     const tab = senderTab(event);
@@ -10538,6 +10611,7 @@ function registerIpc() {
     if (tokens.access_token || tokens.refresh_token) {
       saveTokens(userData(), tokens);
     } else {
+      clearCloudViews();
       clearTokens(userData());
     }
     saveConfig(userData(), { apiKey: '' });
@@ -11258,6 +11332,7 @@ function registerIpc() {
 
   ipcMain.handle('schai:logout', async () => {
     stopDesktopNotificationPoll();
+    clearCloudViews();
     logoutDesktop(userData());
     clearTokens(userData());
     lastAuthProfileRefreshAt = 0;

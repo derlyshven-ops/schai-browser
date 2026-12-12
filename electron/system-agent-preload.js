@@ -10,6 +10,8 @@ try {
 }
 
 contextBridge.exposeInMainWorld('schaiSystem', {
+  cloud: (input) => ipcRenderer.invoke('schai:system-cloud', input),
+  onCloudReset: cb => ipcRenderer.on('schai:cloud-reset', () => cb()),
   listTabs: () => ipcRenderer.invoke('schai:system-tabs'),
   ask: (payload) => ipcRenderer.invoke('schai:system-ask', payload),
   // Боты мессенджера schai.ru (Делегат корпоративного портала и др.) — чат как в мессенджере.

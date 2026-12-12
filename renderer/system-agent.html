@@ -67,15 +67,22 @@
           </div>
         </div>
         <div class="rail-chats">
+          <div class="chat-location" aria-label="История чатов">
+            <button type="button" id="localChats" aria-pressed="true">На компьютере</button>
+            <button type="button" id="cloudChats" aria-pressed="false" title="Общая история Schai GPT с сайтом">Schai.ru</button>
+          </div>
           <div class="rail-chats-head">
-            <p class="section-hint rail-section-label">Чаты проекта</p>
+            <p class="section-hint rail-section-label" id="chatScopeTitle">Чаты проекта</p>
+            <button type="button" class="btn-ghost btn-compact" id="cloudRefresh" hidden title="Обновить чаты Schai.ru" aria-label="Обновить чаты">↻</button>
             <button type="button" class="btn-ghost btn-compact" id="newChatBtn">Новый чат</button>
           </div>
+          <button type="button" class="btn-ghost btn-compact" id="cloudCopy" hidden>Скопировать чат на Schai.ru</button>
+          <div id="cloudStatus" role="status" hidden></div>
           <div class="chat-list" id="chatList"></div>
         </div>
         <div class="rail-foot">
           <button type="button" class="btn-ghost" id="openSetupBtn">ПК · SSH · Память</button>
-          <p class="local-note">Проекты, чаты и память — только на этом ПК</p>
+          <p class="local-note" id="chatPrivacy">Чаты проекта хранятся на этом компьютере</p>
         </div>
       </aside>
 

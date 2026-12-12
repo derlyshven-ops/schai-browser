@@ -1130,11 +1130,191 @@ function renderMessage(message) {
   }
 }
 
+let cloudMode = false;
+let cloudTag = null;
+let cloudSelected = null;
+let cloudRows = [];
+let cloudEpoch = 0;
+let cloudLoading = false;
+let cloudSignature = '';
+const cloudStatus = document.getElementById('cloudStatus');
+const cloudRefresh = document.getElementById('cloudRefresh');
+const cloudCopy = document.getElementById('cloudCopy');
+const localChats = document.getElementById('localChats');
+const cloudChats = document.getElementById('cloudChats');
+
+function setCloudMode(enabled) {
+  ++cloudEpoch;
+  cloudLoading = false;
+  cloudMode = enabled;
+  cloudTag = null;
+  cloudSelected = null;
+  cloudRows = [];
+  cloudSignature = '';
+  localChats.setAttribute('aria-pressed', String(!enabled));
+  cloudChats.setAttribute('aria-pressed', String(enabled));
+  cloudRefresh.hidden = cloudStatus.hidden = !enabled;
+  cloudCopy.hidden = true;
+  document.getElementById('chatScopeTitle').textContent = enabled ? 'Schai GPT' : 'Чаты проекта';
+  document.getElementById('chatPrivacy').textContent = enabled
+    ? 'В Schai.ru сохраняется текст вопросов и ответов. Файлы и журнал действий остаются на компьютере.'
+    : 'Чаты проекта хранятся на этом компьютере';
+}
+
+function syncStatus(text, error = false) {
+  cloudStatus.textContent = text;
+  cloudStatus.classList.toggle('sync-error', error);
+}
+
+function showCloudList() {
+  els.chatList.replaceChildren();
+  const rows = cloudRows.slice();
+  if (cloudSelected && !rows.some(row => row.id === cloudSelected.id)) rows.unshift(cloudSelected);
+  for (const item of rows) {
+    const button = document.createElement('button');
+    button.className = 'chat-item' + (item.id === cloudSelected?.id ? ' active' : '');
+    button.type = 'button';
+    const box = document.createElement('div');
+    for (const [cls, value] of [['title', item.title], ['meta', item.updatedAt ? formatTime(item.updatedAt) : 'Новый чат']]) {
+      const line = document.createElement('div');
+      line.className = cls;
+      line.textContent = value;
+      box.appendChild(line);
+    }
+    button.appendChild(box);
+    button.addEventListener('click', () => void refreshCloud(item.id));
+    els.chatList.appendChild(button);
+  }
+}
+
+async function refreshCloud(target, afterRun = false) {
+  if (!cloudMode || (runInFlight && !afterRun) || (cloudLoading && !target)) return;
+  const epoch = ++cloudEpoch;
+  cloudLoading = true;
+  if (target || !cloudTag) syncStatus('Синхронизация…');
+  try {
+    const data = await window.schaiSystem.cloud({ action: 'list', tag: cloudTag });
+    if (epoch !== cloudEpoch) return;
+    cloudTag = data.tag;
+    cloudRows = data.chats;
+    const id = target || cloudSelected?.id;
+    let item = cloudRows.find(row => row.id === id);
+    if (!item && cloudSelected?.draft && !target) item = cloudSelected;
+    if (!item && !target && !cloudSelected) item = cloudRows[0];
+    if (id && id !== '+' && !item) {
+      cloudSelected = null;
+      activeId = null;
+      clearTranscript();
+      setEmptyVisible(true);
+      els.chatTitle.textContent = 'Schai.ru';
+      showCloudList();
+      syncStatus('Чата больше нет в списке. Выберите другой.', true);
+      return;
+    }
+    const chat = await window.schaiSystem.cloud(item
+      ? { action: 'open', id: item.id, tag: cloudTag }
+      : { action: 'new', tag: cloudTag });
+    if (epoch !== cloudEpoch) return;
+    cloudSelected = item || { id: chat.id, draft: true, title: 'Новый чат' };
+    activeId = 'cloud:' + cloudTag + ':' + chat.id;
+    els.chatTitle.textContent = 'Schai.ru · ' + cloudSelected.title;
+    const signature = activeId + ':' + chat.messages.map(m => m.seq).join(',');
+    if (cloudSignature !== signature) {
+      const scroller = els.stageScroll || els.transcript;
+      const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+      const oldScroll = scroller.scrollTop;
+      clearTranscript();
+      setEmptyVisible(!chat.messages.length);
+      for (const m of chat.messages) {
+        const content = m.content || 'Вложение доступно на Schai.ru';
+        if (m.role === 'assistant' && (looksLikeHtmlDump(content) || looksLikeToolJson(content))) {
+          const block = document.createElement('pre');
+          block.className = 'msg-assistant';
+          block.textContent = content;
+          appendNode(block);
+        } else renderMessage({ role: m.role, content });
+      }
+      if (!target && !atBottom) scroller.scrollTop = oldScroll;
+      cloudSignature = signature;
+    }
+    showCloudList();
+    syncStatus(chat.messages.length === 200 ? 'Последние 200 сообщений · синхронизировано' :
+      chat.messages.length ? 'Синхронизировано' : 'Сообщения появятся на Schai.ru');
+  } catch (e) {
+    if (epoch !== cloudEpoch) return;
+    if (/Войдите|HTTP 40[13]/.test(e.message)) {
+      setCloudMode(true);
+      activeId = null;
+      els.chatTitle.textContent = 'Schai.ru';
+      clearTranscript();
+      setEmptyVisible(true);
+      showCloudList();
+      syncStatus('Войдите в Schai.ru и нажмите ↻.', true);
+    } else syncStatus('Нет связи с Schai.ru. Повторим синхронизацию автоматически.', true);
+  } finally {
+    if (epoch === cloudEpoch) cloudLoading = false;
+  }
+}
+
+cloudCopy.addEventListener('click', async () => {
+  if (runInFlight || cloudMode || activeBot) return;
+  const id = activeId;
+  cloudCopy.disabled = true;
+  try {
+    const copied = await window.schaiSystem.cloud({ action: 'copy', id });
+    if (!copied || id !== activeId || cloudMode || activeBot || runInFlight) return;
+    setCloudMode(true);
+    cloudTag = copied.tag;
+    activeId = null;
+    clearTranscript();
+    showCloudList();
+    await refreshCloud(copied.id);
+  } catch (error) {
+    appendStatus(String(error?.message || error).replace(/^.*?Error: /, ''));
+  } finally {
+    cloudCopy.disabled = false;
+  }
+});
+
+cloudChats.addEventListener('click', () => {
+  if (runInFlight) return;
+  if (cloudMode) return void refreshCloud();
+  leaveBotChat();
+  setCloudMode(true);
+  activeId = null;
+  clearTranscript();
+  els.chatTitle.textContent = 'Schai.ru';
+  showCloudList();
+  void refreshCloud();
+});
+localChats.addEventListener('click', () => {
+  if (!runInFlight && (cloudMode || activeBot)) void loadActiveChat();
+});
+cloudRefresh.addEventListener('click', () => void refreshCloud());
+function pollCloud() {
+  if (cloudMode && !document.hidden && !runInFlight && !cloudLoading) void refreshCloud();
+}
+window.addEventListener('focus', pollCloud);
+document.addEventListener('visibilitychange', pollCloud);
+setInterval(pollCloud, 30000);
+window.schaiSystem.onCloudReset(() => {
+  if (!cloudMode) return;
+  if (runInFlight) void stopAgent();
+  setCloudMode(false);
+  els.input.value = '';
+  clearTranscript();
+  els.chatList.replaceChildren();
+  void loadActiveChat();
+});
+
 async function refreshChatList() {
+  if (cloudMode) return showCloudList();
   const data = await window.schaiSystem.listConversations(
     activeProjectId ? { projectId: activeProjectId } : {}
   );
+  if (cloudMode) return;
   activeId = data.activeId;
+  cloudCopy.hidden = !!activeBot || !data.conversations.some(c => c.id === activeId && c.messageCount > 0);
   els.chatList.innerHTML = '';
   for (const item of data.conversations || []) {
     const row = document.createElement('button');
@@ -1227,6 +1407,7 @@ function renderBotMessage(m) {
 }
 
 async function openBotChat(bot) {
+  if (cloudMode) setCloudMode(false);
   stopBotPoll();
   activeBot = bot;
   botLastId = 0;
@@ -1360,6 +1541,7 @@ function formatTime(ts) {
 }
 
 async function openChat(id) {
+  if (cloudMode) setCloudMode(false);
   leaveBotChat();
   const conv = await window.schaiSystem.openConversation(id);
   activeId = conv.id;
@@ -1375,6 +1557,7 @@ async function openChat(id) {
 }
 
 async function loadActiveChat() {
+  if (cloudMode) setCloudMode(false);
   leaveBotChat();
   const conv = await window.schaiSystem.getConversation(null);
   activeId = conv.id;
@@ -1491,6 +1674,15 @@ async function ask(value) {
     if (text) await askBotChat(text);
     return;
   }
+  if (cloudMode && (!cloudSelected || cloudLoading)) {
+    syncStatus('Дождитесь загрузки чата или нажмите ↻.', true);
+    return;
+  }
+  if (cloudMode && (!text || text.length > 20000)) {
+    syncStatus('Введите текст длиной от 1 до 20 000 символов.', true);
+    return;
+  }
+  const cloud = cloudMode ? { tag: cloudTag, id: cloudSelected.id, draft: !!cloudSelected.draft, text } : null;
   const myGen = ++runGen;
   runInFlight = true;
   setComposerBusy(true);
@@ -1506,16 +1698,22 @@ async function ask(value) {
       text = enriched.text;
     }
     await window.schaiSystem.ask({
+      cloud,
       text,
       tabId: document.getElementById('agentTargetTab').value,
       attachments,
       ideContext: buildIdeContext(),
     });
     if (myGen !== runGen) return;
+    if (cloud) {
+      if (cloudMode && cloudTag === cloud.tag) await refreshCloud(null, true);
+      return;
+    }
     await refreshChatList();
     const conv = await window.schaiSystem.getConversation(activeId);
     if (conv?.title) els.chatTitle.textContent = conv.title;
   } catch (error) {
+    if (cloud && myGen === runGen && cloud.tag === cloudTag && !els.input.value) els.input.value = cloud.text;
     if (myGen === runGen) appendStatus(`Ошибка: ${error?.message || error}`);
   } finally {
     runInFlight = false;
@@ -1914,6 +2112,7 @@ document.addEventListener('keydown', (event) => {
   }, 0);
 });
 els.newChatBtn.addEventListener('click', async () => {
+  if (cloudMode) return refreshCloud('+');
   const conv = await window.schaiSystem.newConversation();
   activeId = conv.id;
   await loadActiveChat();
@@ -2139,6 +2338,7 @@ function autosizeComposer() {
 els.input.addEventListener('input', autosizeComposer);
 
 window.schaiSystem.onSeedQuery((text) => {
+  if (cloudMode) { els.input.value = text; return; }
   void ask(text);
 });
 
