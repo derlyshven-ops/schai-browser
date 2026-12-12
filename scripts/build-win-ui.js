@@ -6,8 +6,8 @@ if (process.platform !== 'win32') throw new Error('Build the Windows UI helper o
 const framework = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
 function compile(source, out, refs) {
   execFileSync(path.join(framework, 'csc.exe'), [
-    '/nologo', '/codepage:65001', '/platform:x64', '/optimize+', '/out:' + out,
-    ...refs.map(ref => '/reference:' + path.join(framework, ref + '.dll')), source,
+    '/nologo', '/codepage:65001', '/platform:x64', '/optimize+', '/out:' + path.resolve(out),
+    ...refs.map(ref => '/reference:' + path.join(framework, ref + '.dll')), path.resolve(source),
   ], { stdio: 'inherit' });
 }
 if (process.argv[2] === '--fixture') {

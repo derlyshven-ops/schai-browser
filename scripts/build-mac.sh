@@ -86,6 +86,8 @@ step "Копирую исходники в рабочую папку"
 mkdir -p "$WORK_DIR"
 rsync -a --delete \
   --exclude '.git/' \
+  --exclude '.win-build/' \
+  --exclude 'dist-win/' \
   --exclude '.mac-build/' \
   --exclude '.dev-profile/' \
   --exclude 'node_modules/' \
