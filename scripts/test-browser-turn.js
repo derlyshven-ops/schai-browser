@@ -20,6 +20,13 @@ test('match requested site, explicit tab wins, other sites stay private',()=>{
   assert(!planPage(ctx(task,[{...consoleTab,url:'https://rustore.ru.example.org'}])).target);
   assert(!planPage(ctx(task,[consoleTab,{...consoleTab,id:'c'}])).target);
 });
+test('reading this page always gets a fresh observation, even without a verb like click',()=>{
+  for(const input of ['На этой странице найди типы установщиков','Что на открытой странице?', 'Summarize this page']){
+    assert.equal(planPage(ctx(input)).target.id,'b');
+    assert.equal(planPage({...ctx(input),explicitTabId:'a'}).target.id,'a');
+  }
+  assert.equal(planPage(ctx('На этой странице исправь код в файле')),null);
+});
 test('disabled control, local work, files and planning keep the normal tool policy',()=>{
   for(const extras of [{planOnly:true},{attachments:[{}]},{canControlPage:()=>false},{ideContext:{viewer:{path:'a.md'}}},{reviewOnly:true}]){
     assert.equal(planPage({...ctx(),...extras}),null);
@@ -89,4 +96,25 @@ test('Composer field aliases preserve false and empty strings, malformed batch c
 });
 test('disabled page control blocks the new keyboard and navigation tool',()=>{
   assert.equal(require('../electron/agent/tool-profiles').isSidebarToolAllowed('browser_control',false),false);
+});
+
+test('premium chat retains the browser protocol and latest observation after many actions',async t=>{
+  const http=require('../electron/agent/http-fetch');
+  let payload;
+  t.mock.method(http,'schaiFetch',async (_url,opts)=>{
+    assert.equal(opts.headers['X-Schai-Desktop'],'1');
+    payload=JSON.parse(opts.body);
+    return new Response('data: {"delta":"OK"}\n\ndata: [DONE]\n\n');
+  });
+  const api=require.resolve('../electron/agent/schai-api');
+  const prior=require.cache[api];
+  delete require.cache[api];
+  t.after(()=>{delete require.cache[api];if(prior)require.cache[api]=prior;});
+  const {chatPremium}=require(api);
+  const prompt={role:'system',content:pagePrompt(defs,false)};
+  const history=Array.from({length:40},(_,i)=>({role:i%2?'user':'assistant',content:'Step '+i}));
+  await chatPremium({accessToken:'fixture',messages:[prompt,...history]});
+  assert.deepEqual(payload.messages,[prompt,...history.slice(-27)]);
+  await chatPremium({accessToken:'fixture',messages:history});
+  assert.deepEqual(payload.messages,history.slice(-28));
 });

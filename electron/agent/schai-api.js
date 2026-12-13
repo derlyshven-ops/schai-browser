@@ -225,8 +225,9 @@ async function chatPremium({
     .map((m) => ({
       role: m.role,
       content: String(m.content || '').trim().slice(0, 24000),
-    }))
-    .slice(-28);
+    }));
+  // Long tool runs still need the client action protocol on every round.
+  if (thread.length > 28) thread.splice(thread[0].role === 'system' ? 1 : 0, thread.length - 28);
   if (!thread.some((m) => m.role === 'user' || m.role === 'assistant')) {
     throw new Error('Пустой диалог');
   }

@@ -62,7 +62,7 @@ function resolveServerCommand(key) {
     if (tls) return { command: tls, args: ['--stdio'], key };
     // npx fallback (slow first time)
     const npx = which('npx') || which('npx.cmd');
-    if (npx) return { command: npx, args: ['-y', 'typescript-language-server', '--stdio'], key };
+    if (npx) return { command: npx, args: ['-y', '--package=typescript@5.9.3', '--package=typescript-language-server@6.1.0', 'typescript-language-server', '--stdio'], key };
     return null;
   }
   if (key === 'python') {

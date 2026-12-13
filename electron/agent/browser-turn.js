@@ -4,7 +4,8 @@
 // silently redirect a follow-up to whichever page happens to be in front.
 const turns = new Map();
 const resume = /^(?:вс[её][, ]+)?(?:готов[оа]?|продолж(?:и|ай|аем)|вош[её]л|вошла|я вош[её]л|я вошла|заш[её]л|зашла|авторизовал(?:ся|ась)|проверяй|дальше|пробуй|сделал[аи]?|я в системе|давай дальше|попробуй ещ[её] раз|done|continue|logged in)[.!…\s]*$/iu;
-const pageIntent = /вкладк|на сайт|на страниц|браузер|откро[йю]|перей(?:ти|ди)|наж[ам]|клик|заполн|верификац|авториз|войти в|вход в|в консоли|нажать|в меню|личн\w* кабинет|(?:click|browser|webpage|open tab|log in|sign in|on the page)\b/iu;
+const currentPage = /(?:в (?:этой|текущей|открытой) вкладке|на (?:этой|текущей|открытой) странице|текущей странице|в этом окне|active tab|current tab|this page)/iu;
+const pageIntent = /вкладк|на сайт|на страниц|браузер|откро[йю]|перей(?:ти|ди)|наж[ам]|клик|заполн|верификац|авториз|войти в|вход в|в консоли|нажать|в меню|личн[а-яё]* кабинет|(?:click|browser|webpage|open tab|log in|sign in|on the page)\b/iu;
 const mixed = /файл|папк|исходник|репозитор|терминал|программи|напиши код|исправь|отлад|рефактор|создай (?:сайт|страниц)|скачай|загрузи|(?:ssh|github actions|git |terminal|file\b|codebase|download|upload)/iu;
 
 function origin(url) { try { return new URL(url).origin; } catch { return ''; } }
@@ -31,7 +32,7 @@ function planPage(ctx, previous) {
   const again = cont && (previous || prior);
   const task = again ? previous?.task || [...history].reverse().find(m=>m.role==='user' && !resume.test(m.content.trim()))?.content : text;
   if (cont && !again) return null;
-  if (!task || task.length>4000 || mixed.test(task) || (!again && !pageIntent.test(task))) return null;
+  if (!task || task.length>4000 || mixed.test(task) || (!again && !pageIntent.test(task) && !currentPage.test(task))) return null;
   const tabs = ctx.helpers.listTabs();
   const named = findSite(tabs,task);
   let target = ctx.explicitTabId ? tabs.find(t=>t.id===ctx.explicitTabId) : null;
@@ -41,7 +42,7 @@ function planPage(ctx, previous) {
     if (!target) return { blocked:'Вкладка задачи закрыта или перешла на другой сайт. Выберите нужную страницу в поле «Вкладка» и напишите «продолжай».' };
   }
   target ||= named;
-  if (!target && !again && /(?:в этой вкладке|в текущей вкладке|на этой странице|на открытой странице|текущей странице|в этом окне|active tab|current tab)/iu.test(task))
+  if (!target && !again && currentPage.test(task))
     target = tabs.find(t=>t.selected);
   if (!target && !again && !/(?:на сайт|в браузер|верификац|^открой https?:|вкладк|на страниц)/iu.test(task)) return null;
   return { task, target, again:!!again };
