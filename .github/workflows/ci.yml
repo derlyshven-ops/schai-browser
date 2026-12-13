@@ -16,4 +16,4 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: node --test scripts/test-automation.js scripts/test-harness-compatibility.js scripts/test-cloud-chats.js scripts/test-local-runtimes.js
+      - run: node --test scripts/test-browser-turn.js scripts/test-automation.js scripts/test-harness-compatibility.js scripts/test-cloud-chats.js scripts/test-local-runtimes.js

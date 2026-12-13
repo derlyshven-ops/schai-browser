@@ -9038,7 +9038,8 @@ async function runChatMessage(
   try {
     const wc = helpers.getActiveWebContents();
     if (wc) {
-      const sel = await browserSelection(wc);
+      const sel = await Promise.race([browserSelection(wc),
+        new Promise(resolve => setTimeout(() => resolve({}), 400))]);
       selection = sel.selection || '';
     }
   } catch {
@@ -9062,6 +9063,8 @@ async function runChatMessage(
     conversationId: isSystem ? conversationId : null,
     history,
     toolProfile: profile,
+    visibleModel: isSystem ? payload?.visibleModel : null,
+    explicitTabId: isSystem && payload?.tabId ? String(payload.tabId) : null,
     userDataPath: userData(),
     workspace: workspaceForAgent,
     project: activeProject,
@@ -9156,6 +9159,10 @@ async function runChatMessage(
       }
       if (event.type === 'tool_result') {
         const { result: _result, args: _args, ...chatEvent } = event;
+        if (isSystem && event.ok && /^browser_(snapshot|switch|click|type|fill|navigate|page_text)$/.test(event.tool)) {
+          const page = helpers.getActiveTab?.();
+          if (page) chatEvent.page = { id: page.id, host: new URL(page.url).hostname };
+        }
         emitChat({ ...chatEvent, conversationId });
         // Готовый документ (Word/Excel/PDF) — карточкой в чате: открыть здесь, в программе, показать в Finder.
         if (event.ok && event.result?.path && (event.tool === 'office_edit' || (/^(sheet_(write|tabs|format|undo|structure)|doc_(edit|export|undo))$/.test(event.tool) && event.result.changed))) {
@@ -9192,11 +9199,13 @@ async function runChatMessage(
   }
   if (ac.signal.aborted) return { ok: true, aborted: true, conversationId };
   emitChat({ type: 'run_end', conversationId });
+  // External provider requests have no Schai balance to refresh.
+  if (cfg.model === require('./agent/external-provider').MODEL_ID) return { ok: true, conversationId };
   // Billing is server-side per API call; refresh displayed balance after the turn.
   try {
     const usage = await getUsageSnapshot(userData());
     if (usage?.label) {
-      emitChat({ type: 'status', content: `Токены: ${usage.label}`, conversationId });
+      emitChat({ type: 'status', content: usage.label.startsWith('Токены:') ? usage.label : 'Токены: ' + usage.label, conversationId });
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('schai:usage', usage);
       }
@@ -9940,6 +9949,7 @@ function registerIpc() {
   const systemAgentChannels = new Set([
     'schai:system-ask',
     'schai:system-tabs',
+    'schai:system-show-page',
     'schai:system-cloud',
     'schai:system-automation',
     'schai:system-bots',
@@ -10359,6 +10369,12 @@ function registerIpc() {
     throw new Error('Неизвестная операция.');
   });
   ipcMain.handle('schai:system-tabs', () => agentHelpers().listTabs());
+  ipcMain.handle('schai:system-show-page', (event, id) => {
+    if (!senderTab(event)?.isSystemAgent || !agentHelpers().listTabs().some(t=>t.id===id)) return false;
+    releasePanelPageTabPinForUser(id);
+    switchTab(id);
+    return true;
+  });
   ipcMain.handle('schai:system-ask', async (event, payload) => {
     const tab = senderTab(event);
     if (!tab?.isSystemAgent) throw new Error('Запрос не из системной вкладки');

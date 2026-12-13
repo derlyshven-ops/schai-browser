@@ -28,7 +28,7 @@ const SNAPSHOT_SCRIPT = `(() => {
     'a,button,input,textarea,select,summary,option,' +
     '[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="textbox"],[role="searchbox"],[role="combobox"],' +
     '[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],' +
-    '[aria-label],[data-testid],' +
+    '[aria-label],[data-testid],[aria-haspopup],[aria-expanded],[aria-controls],[role="menubar"],[role="switch"],[onclick],[tabindex="0"],' +
     '[placeholder],[aria-placeholder],' +
     'footer [contenteditable], form [contenteditable], [class*="composer"] [contenteditable], [class*="Composer"] [contenteditable],' +
     '[class*="message"] [contenteditable], [class*="Message"] [contenteditable], [class*="chat"] [contenteditable], [class*="Chat"] [contenteditable],' +
@@ -153,13 +153,15 @@ const SNAPSHOT_SCRIPT = `(() => {
       el.getAttribute('contenteditable') === 'plaintext-only';
     const sensitive =
       type === 'password' ||
-      autocomplete.includes('password') ||
+      autocomplete.includes('password') || autocomplete === 'one-time-code' ||
       /pass|pwd|secret|token|otp|cvv|cvc|card/.test(name);
     const safeValue = sensitive ? '[REDACTED]' : el.value;
     const text = (
       el.innerText ||
       safeValue ||
       el.getAttribute('aria-label') ||
+      el.querySelector('img[alt]')?.getAttribute('alt') ||
+      el.querySelector('svg title')?.textContent ||
       el.getAttribute('placeholder') ||
       el.getAttribute('aria-placeholder') ||
       el.getAttribute('data-placeholder') ||
@@ -211,6 +213,9 @@ const SNAPSHOT_SCRIPT = `(() => {
       x: Math.round(rect.left + rect.width / 2),
       y: Math.round(rect.top + rect.height / 2),
     };
+    if (!label) label = String(el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-testid') ||
+      (el.hasAttribute('aria-haspopup') ? 'Меню' : '')).slice(0,80);
+    if (el.hasAttribute('aria-expanded')) item.expanded = el.getAttribute('aria-expanded') === 'true';
     if (label) item.label = label;
     if (el.getAttribute('placeholder')) item.placeholder = String(el.getAttribute('placeholder')).slice(0, 80);
     if (!sensitive && typeof el.value === 'string' && el.value && tagLow !== 'select') item.value = String(el.value).slice(0, 120);
@@ -227,6 +232,7 @@ const SNAPSHOT_SCRIPT = `(() => {
   return {
     url: location.href,
     title: document.title,
+    text: String(document.body?.innerText || '').trim().slice(0, 2400),
     selection: selection.slice(0, 2000),
     composers: composers.slice(0, 12).map((i) => ({
       ref: i.ref,
@@ -859,32 +865,6 @@ async function moveOverlayCursor(webContents, x, y, { click = false, ms = 420 } 
   }
 }
 
-async function cdpMovePath(webContents, fromX, fromY, toX, toY, steps = 12) {
-  const epoch = pageActionEpoch;
-  const dbg = webContents.debugger;
-  if (!dbg.isAttached()) {
-    dbg.attach('1.3');
-  }
-  const n = Math.max(6, Math.min(20, Number(steps) || 12));
-  const x0 = Math.max(0, Number(fromX) || 0);
-  const y0 = Math.max(0, Number(fromY) || 0);
-  const x1 = Math.max(0, Number(toX) || 0);
-  const y1 = Math.max(0, Number(toY) || 0);
-  for (let i = 1; i <= n; i += 1) {
-    if (isPageActionAborted(epoch)) return;
-    const t = i / n;
-    const e = 1 - (1 - t) * (1 - t);
-    await dbg.sendCommand('Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      x: x0 + (x1 - x0) * e,
-      y: y0 + (y1 - y0) * e,
-      button: 'none',
-      buttons: 0,
-    });
-    await sleep(14);
-  }
-}
-
 async function pageFingerprint(webContents) {
   if (!webContents || webContents.isDestroyed?.()) return null;
   try {
@@ -1001,11 +981,8 @@ async function cdpClick(webContents, x, y) {
       clickCount: 1,
       buttons: 1,
     };
-    const from = lastCursor.get(webContents) || {
-      x: Math.max(0, common.x - 80),
-      y: Math.max(0, common.y - 60),
-    };
-    await cdpMovePath(webContents, from.x, from.y, common.x, common.y);
+    // The overlay already animates the pointer. Chromium can take a frame per
+    // mouseMoved in an occluded tab, so dispatch only the actual target.
     lastCursor.set(webContents, { x: common.x, y: common.y });
     await dbg.sendCommand('Input.dispatchMouseEvent', {
       type: 'mouseMoved',
@@ -1108,7 +1085,7 @@ async function browserClick(webContents, ref) {
   let method = 'pointer';
   try {
     if (isPageActionAborted(epoch)) return { ok: false, aborted: true };
-    await moveOverlayCursor(webContents, target.x, target.y, { click: true, ms: 420 });
+    await moveOverlayCursor(webContents, target.x, target.y, { click: true, ms: 190 });
     if (isPageActionAborted(epoch)) return { ok: false, aborted: true };
     method = await cdpClick(webContents, target.x, target.y);
   } catch (err) {

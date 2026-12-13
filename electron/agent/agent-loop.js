@@ -24,6 +24,7 @@ const { readNativeCalls, nativeAssistantMessage, projectNativeMessages } = requi
 
 const MAX_ROUNDS = 60;
 const CONTEXT_BUDGET_CHARS = 140000;
+const { compactPage, deniesControl } = require('./browser-turn');
 const TOOL_RESULT_MAX_CHARS = 14000;
 const READ_RESULT_MAX_CHARS = 60000;
 const KEEP_RECENT_MESSAGES = 6;
@@ -578,7 +579,7 @@ function splitDependentBatch(calls) {
   for (let i = 0; i < calls.length; i += 1) {
     const name = calls[i].name;
     if (observed && ACT_TOOLS.has(name)) return { run: calls.slice(0, i), deferred: calls.slice(i) };
-    if (OBSERVE_TOOLS.has(name)) observed = true;
+    if (OBSERVE_TOOLS.has(name) || name === 'browser_click') observed = true;
   }
   if (calls.length > 8) return { run: calls.slice(0, 8), deferred: calls.slice(8) };
   return { run: calls, deferred: [] };
@@ -608,6 +609,7 @@ function serializeCall(call, id) {
 }
 
 function clampResult(name, payload) {
+  if (name === 'browser_snapshot') payload = compactPage(payload);
   const max = name === 'read_file' || name === 'web_fetch' || name === 'sftp_read' || name === 'read_document'
     ? READ_RESULT_MAX_CHARS
     : TOOL_RESULT_MAX_CHARS;
@@ -708,6 +710,27 @@ async function runAgentLoop(ctx, opts, deps) {
   let imageForRound = opts.imageBase64 || null;
   let liveTokens = tokens;
   const taskLedger = [];
+  const browserGoal = ctx.pagePlan?.task || ctx.text;
+  let refreshed = false;
+  const pageClicks = new Set();
+  let currentView = '';
+  const observe = async name => {
+    const step = {tool:name,args:{}};
+    const out = await runToolStep({step,ctx,onEvent:ctx.onEvent});
+    if (aborted()) return '';
+    const payload = out.error ? {error:out.error} : out.result;
+    if (name==='browser_snapshot' && !out.error) currentView = clampResult(name,payload);
+    runState.toolCalls++;
+    taskLedger.push({tool:name, target:toolExecutionTarget(name) || 'external',
+      ok:!out.error && !payload?.error, args:'{}',result:clampResult(name,payload).slice(0,1800)});
+    return serializeResult(name, 'view'+runState.toolCalls, payload);
+  };
+  if (ctx.pagePlan) {
+    const first = await observe(ctx.pagePlan.target ? 'browser_snapshot' : 'browser_tabs');
+    if (aborted()) return;
+    messages[messages.length-1].content += '\n\n' + first + '\nЦель: ' + browserGoal +
+      '\nИспользуй доступные функции Schai. Действуй по результату, не повторяй уже выполненное.';
+  }
   let progressRetries = 0;
   const doneOk = new Map(); // callKey → payload успешных вызовов (для кэша и защиты от повторов stop hook)
   let taskIdx = messages.length - 1; // сообщение пользователя с задачей этого хода
@@ -752,7 +775,7 @@ async function runAgentLoop(ctx, opts, deps) {
     if (aborted()) return;
     pruneTranscript(messages);
 
-    if (round > 0) emit({ type: 'thinking', content: 'Продолжаю…', phase: 'continue' });
+    if (round > 0) emit({ type: 'thinking', content: ctx.pagePlan ? 'Выбираю следующий шаг…' : 'Продолжаю…', phase: 'continue' });
 
     let streamed = '';
     let lastVisible = '';
@@ -887,6 +910,18 @@ async function runAgentLoop(ctx, opts, deps) {
           finalText.replace(/\{\s*"(?:name|tool)"[\s\S]*$/, '').trim() ||
           (runState.toolCalls ? 'Готово.' : 'Не удалось выполнить действие — попробуйте переформулировать задачу.');
       }
+      // Distinguish a genuine handoff (sign-in, consent) from a model denying tools it has.
+      if (ctx.pagePlan && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
+          && deniesControl(finalText) && !/(?:парол|код подтверждения|captcha|капч|войдите|отказал|запрещено)/iu.test(finalText)
+          && !taskLedger.some(e=>!e.ok || /^(browser_click|browser_fill|browser_type)$/.test(e.tool))) {
+        refreshed = true;
+        emit({type:'stream_clear'});
+        const snapshot = await observe(ctx.helpers?.getActiveTab?.() ? 'browser_snapshot':'browser_tabs');
+        if(aborted()) return;
+        messages.push({role:'user',content:snapshot+'\nИсходная просьба: '+browserGoal+
+          '\nФункции browser_click и browser_switch доступны в Schai. Выбери подходящий ref на свежем снимке и вызови функцию. Не выдумывай элементы.'});
+        continue;
+      }
       // A switch only changes the target. It is not evidence that a form was edited.
       const last = taskLedger.at(-1);
       const formRequested = /(?:^|[\s,])(?:заполни|перенеси|введи|выбери|нажми|fill|click|select|type)(?:те)?(?=[\s,.!]|$)/i.test(ctx.text || '');
@@ -899,7 +934,7 @@ async function runAgentLoop(ctx, opts, deps) {
         emit({ type: 'stream_clear' });
         messages.push({ role: 'assistant', content: finalText });
         messages.push({ role: 'user', content:
-          'Исходная задача: ' + String(ctx.text || '').slice(0, 1000) +
+          'Исходная задача: ' + String(browserGoal || '').slice(0, 1000) +
           '\nЭто ещё промежуточный ответ. ' +
           (last.tool === 'browser_switch' ? 'Прочти выбранную вкладку через browser_snapshot. ' : '') +
           (incomplete ? 'Пока были только наблюдения. Для полей используй browser_fill по свежим ref. ' : '') +
@@ -908,7 +943,9 @@ async function runAgentLoop(ctx, opts, deps) {
       }
       // Самопроверка нужна и для ответа БЕЗ инструментов: именно она не даёт агенту отделаться
       // пересказом/инструкцией на просьбу «сделай» (0.45.181 ответил текстом на задачу про прокси).
-      if (typeof deps.reviewCompletion === 'function' && completionReviews < MAX_COMPLETION_REVIEWS) {
+      const personalStep = ctx.pagePlan && taskLedger.at(-1)?.ok &&
+        /войдите|авторизуйтесь|одноразов.{0,10}код|код подтверждения|captcha|капч|подтвердите личность/iu.test(finalText);
+      if (!personalStep && typeof deps.reviewCompletion === 'function' && completionReviews < MAX_COMPLETION_REVIEWS) {
         emit({
           type: 'thinking',
           content: runState.toolCalls ? 'Проверяю, всё ли сделано…' : 'Решаю, с чего начать…',
@@ -1064,7 +1101,11 @@ async function runAgentLoop(ctx, opts, deps) {
 
       let out;
       const cached = CACHEABLE_TOOLS.test(call.name) && doneOk.has(key) ? doneOk.get(key) : undefined;
-      if (cached !== undefined) {
+      const clickKey = ctx.pagePlan && currentView && call.name==='browser_click' ?
+        JSON.stringify([currentView,call.args.ref || call.args.text]) : '';
+      if (clickKey && pageClicks.has(clickKey)) {
+        out={error:'Этот элемент уже нажат. На том же снимке не повторяй клик. Проверь состояние страницы или выбери следующий шаг.'};
+      } else if (cached !== undefined) {
         // Повтор чтения: показываем шаг как выполненный мгновенно, модели — прошлый результат с пометкой.
         emit({ type: 'tool_start', tool: call.name, label: `${call.name} (повтор — беру прошлый результат)`, args: call.args });
         emit({ type: 'tool_result', tool: call.name, ok: true, summary: 'Результат уже был выше — не изменился.' });
@@ -1072,6 +1113,8 @@ async function runAgentLoop(ctx, opts, deps) {
       } else {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
+      if (clickKey && !out.error) pageClicks.add(clickKey);
+      if (ctx.pagePlan && call.name==='browser_snapshot' && !out.error) currentView=clampResult(call.name,out.result);
       runState.toolCalls += 1;
       let payload = out.error ? { error: out.error } : out.result;
       if (!out.error && !out.cached) {
@@ -1147,6 +1190,11 @@ async function runAgentLoop(ctx, opts, deps) {
           `\n[Внимание: вызов ${call.name} с теми же аргументами повторён ${sameCount} раз подряд. ` +
           'Результат уже известен — смени подход или дай итог пользователю.]';
       }
+      if (ctx.pagePlan && !out.error && !payload?.error && call===calls.at(-1) &&
+          /^(browser_switch|browser_navigate|browser_click)$/.test(call.name) && ctx.helpers?.getActiveTab?.()) {
+        toolFeedback += '\n' + await observe('browser_snapshot');
+        if (aborted()) return;
+      }
       recordNativeResult(call, clampResult(call.name, payload) + toolFeedback);
       resultBlocks.push(serializeResult(call.name, id, payload) + toolFeedback);
     }
@@ -1165,7 +1213,7 @@ async function runAgentLoop(ctx, opts, deps) {
 
     const reminder =
       /^browser_/.test(taskLedger.at(-1)?.tool || '')
-        ? `\n\nЗадача пользователя: ${String(ctx.text || '').slice(0, 800)}\nУже выполнены: ${taskLedger.slice(-12).map(e => e.tool + (e.ok ? '' : ' (ошибка)')).join(' → ')}. Не повторяй отправку. Для следующего шага верни <tool_call> без предварительного комментария.`
+        ? `\n\nЗадача пользователя: ${String(browserGoal || '').slice(0, 800)}\nУже выполнены: ${taskLedger.slice(-12).map(e => e.tool + (e.ok ? '' : ' (ошибка)')).join(' → ')}. Не повторяй отправку. Для следующего шага верни <tool_call> без предварительного комментария.`
         : round > 0 && (round + 1) % TASK_REMINDER_EVERY === 0
         ? `\n\n[Напоминание — исходная задача пользователя: «${String(ctx.text || '').slice(0, 400)}». ` +
           'Сверься с ней: что уже сделано, что осталось. Если шагов несколько — обнови todo_write и доведи до результата, который просил пользователь (файл, действие, ответ).]'

@@ -2325,3 +2325,12 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 @media(max-width:1050px){.composer #modelPriceHint{display:none}.composer .model-wrap select{max-width:142px}}
 .composer .composer-bar{flex-wrap:nowrap;align-items:flex-end}
 .composer .composer-left{flex-basis:0}
+
+.agent-page-link {
+  display: block; width: fit-content; max-width: 100%; margin: 6px 0;
+  padding: 5px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb,currentColor 16%,transparent);
+  color: inherit; background: color-mix(in srgb,currentColor 4%,transparent); cursor: pointer;
+  font: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.agent-page-link:hover { background: color-mix(in srgb,currentColor 10%,transparent); }
+.agent-page-link:disabled { opacity:.7; cursor:default; }

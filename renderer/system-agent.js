@@ -56,7 +56,7 @@ function fillModelSelect(selectEl, models, selected) {
   const cur = selected || selectEl.value || 'schai-gpt';
   selectEl.innerHTML = '';
   // Решение владельца 15.10.2026: в окне агента — только модели для работы (чат).
-  // Картинки и видео делаются на schai.ru: пункты ниже открывают сайт.
+  // Для фото и видео есть отдельная кнопка «Веб-версия».
   groups.image.items = [];
   groups.video.items = [];
   for (const group of Object.values(groups)) {
@@ -73,20 +73,8 @@ function fillModelSelect(selectEl, models, selected) {
     }
     selectEl.appendChild(og);
   }
-  const site = document.createElement('optgroup');
-  site.label = 'Фото и видео — на schai.ru';
-  for (const [value, label] of [['open:image', 'Фото → открыть schai.ru'], ['open:video', 'Видео → открыть schai.ru']]) {
-    const opt = document.createElement('option');
-    opt.value = value;
-    opt.textContent = label;
-    site.appendChild(opt);
-  }
-  selectEl.appendChild(site);
   if ([...selectEl.options].some((o) => o.value === cur)) selectEl.value = cur;
-  if (!String(selectEl.value || '').startsWith('open:')) lastChosenModel = selectEl.value;
 }
-
-let lastChosenModel = 'schai-gpt';
 
 /** Режим подтверждений: «Ручной» — каждое действие, «Авто» — только опасные (удаление, sudo, ключи). */
 function applyApprovalMode(mode) {
@@ -105,24 +93,6 @@ document.querySelectorAll('#approvalSeg [data-approval]').forEach((btn) => {
   });
 });
 const SITE_GPT_URL = 'https://schai.ru/persona-gpt';
-
-/**
- * Пункты «Фото/Видео → schai.ru» — не модели: открываем сайт и возвращаем прежний выбор.
- * Возвращает true, если выбор был таким пунктом (обработчику дальше делать нечего).
- */
-function takeSiteModelEntry(selectEl) {
-  const value = String(selectEl?.value || '');
-  if (!value.startsWith('open:')) {
-    lastChosenModel = value || lastChosenModel;
-    return false;
-  }
-  void window.schaiSystem.openInBrowser({ url: SITE_GPT_URL });
-  appendStatus(value === 'open:video' ? 'Видео создаются на schai.ru — открыл сайт.' : 'Картинки создаются на schai.ru — открыл сайт.');
-  for (const el of [els.model, els.setupModelSelect]) {
-    if (el && [...el.options].some((o) => o.value === lastChosenModel)) el.value = lastChosenModel;
-  }
-  return true;
-}
 
 function syncModelHints(models, modelId) {
   const item = (models || []).find((m) => m.id === modelId);
@@ -160,6 +130,25 @@ let runGen = 0;
 let streamEl = null;
 let openToolCard = null;
 let thinkingEl = null;
+let workingPage = null;
+let phaseTick;
+function showWorkingPage(page) {
+  if (!workingPage?.isConnected) {
+    const link = document.createElement('button');
+    link.className = 'agent-page-link';
+    link.type = 'button';
+    link.addEventListener('click', async () => {
+      if (!await window.schaiSystem.showPage(link.dataset.tabId).catch(() => false)) {
+        link.textContent = 'Вкладка недоступна · выберите другую';
+        link.disabled = true;
+      }
+    });
+    workingPage = appendNode(link);
+  }
+  workingPage.dataset.tabId = page.id;
+  workingPage.disabled = false;
+  workingPage.textContent = 'Открыть вкладку · ' + page.host + ' ↗';
+}
 
 // Значки проектов — те же линейные иконки, что в левой полосе (папка, сервер SSH).
 const PROJECT_ICON_FOLDER =
@@ -571,6 +560,8 @@ function scrollChatToEnd(node) {
 }
 
 function clearTranscript() {
+  clearInterval(phaseTick);
+  workingPage = null;
   els.transcript.innerHTML = '';
   streamEl = null;
   openToolCard = null;
@@ -682,12 +673,21 @@ function showThinking(content) {
   }
   els.transcript.appendChild(thinkingEl);
   setEmptyVisible(false);
-  thinkingEl.querySelector('.think-label').textContent = label;
+  clearInterval(phaseTick);
+  const line = thinkingEl.querySelector('.think-label');
+  line.textContent = label;
+  const since = Date.now();
+  if (!activeBot) phaseTick = setInterval(() => {
+    if (!line.isConnected) return clearInterval(phaseTick);
+    const sec = Math.floor((Date.now() - since) / 1000);
+    if (sec >= 3) line.textContent = label + ' · ' + sec + ' с';
+  }, 1000);
   thinkingEl.classList.add('active');
   scrollChatToEnd(thinkingEl);
 }
 
 function endThinking() {
+  clearInterval(phaseTick);
   if (!thinkingEl) return;
   thinkingEl.classList.remove('active');
   thinkingEl.remove();
@@ -1765,6 +1765,7 @@ async function ask(value) {
       cloud,
       text,
       tabId: document.getElementById('agentTargetTab').value,
+      visibleModel: els.model?.value,
       attachments,
       ideContext: buildIdeContext(),
     });
@@ -2079,7 +2080,6 @@ els.input.addEventListener('keydown', (event) => {
 });
 
 els.model?.addEventListener('change', async () => {
-  if (takeSiteModelEntry(els.model)) return;
   const model = els.model.value;
   await window.schaiSystem.setModel(model);
   if (els.setupModelSelect) els.setupModelSelect.value = model;
@@ -2088,7 +2088,6 @@ els.model?.addEventListener('change', async () => {
 });
 
 els.setupModelSelect?.addEventListener('change', async () => {
-  if (takeSiteModelEntry(els.setupModelSelect)) return;
   const model = els.setupModelSelect.value;
   await window.schaiSystem.setModel(model);
   if (els.model) els.model.value = model;
@@ -2310,10 +2309,6 @@ document.addEventListener('keydown', (event) => {
     void saveActiveEditor();
   }
 });
-els.model.addEventListener('change', () => {
-  if (String(els.model.value || '').startsWith('open:')) return;
-  void window.schaiSystem.setModel(els.model.value);
-});
 document.querySelectorAll('[data-query]').forEach((button) => {
   button.addEventListener('click', () => void ask(button.dataset.query));
 });
@@ -2351,7 +2346,9 @@ window.schaiSystem.onChatEvent((event) => {
     return;
   }
   if (event.type === 'run_start') {
+    workingPage = null;
     setComposerBusy(true);
+    showThinking('Подключаюсь…');
     todoCard = null;
     return;
   }
@@ -2397,9 +2394,16 @@ window.schaiSystem.onChatEvent((event) => {
   }
   else if (event.type === 'tool_start') {
     startTool(event.label || event.tool, event.tool, event.args, event.team);
-    showThinking(event.label || 'Делаю шаг…');
+    const action = { browser_click:'Нажимаю элемент', browser_snapshot:'Читаю страницу',
+      browser_switch:'Переключаю вкладку', browser_tabs:'Проверяю открытые вкладки',
+      browser_fill:'Заполняю форму', browser_type:'Ввожу текст', browser_navigate:'Открываю страницу' }[event.tool];
+    showThinking(action ? action + '…' : event.label || 'Делаю шаг…');
   } else if (event.type === 'tool_result') {
     finishTool(event.summary || event.tool, !!event.ok);
+    if (event.page) {
+      showWorkingPage(event.page);
+      showThinking('Проверяю результат на ' + event.page.host + '…');
+    }
   } else if (event.type === 'result') {
     endThinking();
     appendResultCard(event);

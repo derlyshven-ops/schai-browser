@@ -432,17 +432,17 @@ async function cursorEngineAvailable(userDataPath) {
     const tokens = await ensureFreshTokens(userDataPath);
     if (!tokens?.access_token) return false;
     const key = String(tokens.user_id || userIdFromJwt(tokens.access_token) || '');
-    if (cursorEngineCache.key === key && Date.now() - cursorEngineCache.at < 10 * 60 * 1000) return cursorEngineCache.value;
-    const res = await fetch('https://schai.ru/api/cursor/engine', {
+    if (key && cursorEngineCache.key === key && Date.now() - cursorEngineCache.at < (cursorEngineCache.value ? 600000 : 30000)) return cursorEngineCache.value;
+    const res = await require('./http-fetch').schaiFetch('https://schai.ru/api/cursor/engine', {
       headers: { Authorization: `Bearer ${tokens.access_token}` },
       signal: AbortSignal.timeout(8000),
     });
     const data = res.ok ? await res.json().catch(() => null) : null;
     const value = Boolean(data?.status?.allowed && data?.status?.connected);
-    cursorEngineCache = { at: Date.now(), key, value };
+    if (res.ok && data?.status) cursorEngineCache = { at: Date.now(), key, value };
     return value;
   } catch (_) {
-    return cursorEngineCache.value;
+    return false;
   }
 }
 

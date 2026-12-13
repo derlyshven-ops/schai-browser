@@ -33,6 +33,7 @@ const {
   assertToolAllowed,
   isSidebarToolAllowed,
   PAGE_ACTION_TOOLS,
+  BROWSER_TOOLS,
 } = require('./tool-profiles');
 const { memoryPromptBlock } = require('./agent-memory');
 const {
@@ -1521,7 +1522,8 @@ async function runToolStep({ step, ctx, onEvent }) {
   if (normalized?.tool) {
     step = { ...step, tool: normalized.tool, args: normalized.args || {} };
   }
-  if (!isToolAllowed(ctx.toolProfile, step.tool) ||
+  if ((ctx.pagePlan && !BROWSER_TOOLS.has(step.tool) && step.tool !== "ask_user") ||
+      !isToolAllowed(ctx.toolProfile, step.tool) ||
       (ctx.sidebarFallback && !isSidebarToolAllowed(step.tool, ctx.canControlPage?.())) ||
       (ctx.canControlPage?.() === false && (PAGE_ACTION_TOOLS.has(step.tool) || step.tool === 'open_url'))) {
     const summary = `Недоступный tool «${step.tool}» — пропускаю`;
@@ -2294,7 +2296,7 @@ async function reviewAgentCompletion(
     `Контекст проекта: ${project}`,
     `Окружение: ${JSON.stringify(environment || {})}`,
     `Доступные tools для продолжения:\n${JSON.stringify(completionTools)}`,
-    `Исходная просьба:\n${String(ctx.text || '').slice(0, 5000)}`,
+    `Исходная просьба:\n${String(ctx.pagePlan?.task || ctx.text || '').slice(0, 5000)}`,
     ctx.attachmentNote ? `Вложения к просьбе (что на фото):\n${String(ctx.attachmentNote).slice(0, 3000)}` : '',
     ctx.openFileNote ? `Открытый файл (контекст просьбы, уже у агента):\n${String(ctx.openFileNote).slice(0, 3200)}` : '',
     `Фактический ledger инструментов (по порядку; stale=true — устаревший результат: тот же вызов повторён позже, верь последнему):\n${JSON.stringify(ledgerForReview(ledger))}`,
@@ -2794,9 +2796,13 @@ async function runApiAgent(ctx, selection) {
   if (isDelegatModel(config.model)) config.model = 'schai-gpt';
   const external = selection ? selection.external : config.model === MODEL_ID ? loadExternalProvider(ctx.userDataPath) : null;
   if (config.model === MODEL_ID && !external) throw new Error('Настройте свой API в параметрах Schai GPT.');
-  if (!selection && config.model === 'schai-cursor' && !(await cursorEngineAvailable(ctx.userDataPath))) {
-    config.model = 'schai-gpt';
-    ctx.onEvent({ type: 'status', content: 'Schai Cursor недоступен. Использую Schai GPT.' });
+  if (!selection && config.model === 'schai-cursor') {
+    if (ctx.visibleModel === 'schai-gpt') config.model = 'schai-gpt';
+    else if (!(await cursorEngineAvailable(ctx.userDataPath))) {
+      if (ctx.visibleModel === 'schai-cursor') throw new Error('Cursor не отвечает. Проверьте подключение или выберите Schai GPT.');
+      config.model = 'schai-gpt';
+      ctx.onEvent({ type: 'status', content: 'Schai Cursor недоступен. Использую Schai GPT.' });
+    }
   }
   const modelInfo = external ? { ...externalModel, label: external.model } : getModel(config.model);
   const classic = !external && isClassicModel(config.model);
@@ -2829,15 +2835,33 @@ async function runApiAgent(ctx, selection) {
     return;
   }
 
-  // Emit progress before context collection/API work so the UI never looks frozen.
-  ctx.onEvent({ type: 'thinking', content: 'Анализирую задачу…', phase: 'context' });
+  ctx = { ...ctx };
+  const pagePlan = require('./browser-turn').beginPage(ctx, tokens?.user_id || external?.id || '');
+  if (pagePlan?.blocked) return emitAgentStop(ctx, pagePlan.blocked);
+  if (pagePlan) {
+    ctx.pagePlan = pagePlan;
+    ctx.onEvent({ type: 'thinking', content: 'Проверяю вкладку…', phase: 'page' });
+    if (pagePlan.target) {
+      const { id, url } = pagePlan.target;
+      const tab = await ctx.helpers.switchTab(id);
+      throwIfAborted(ctx);
+      if (new URL(tab.url).origin !== new URL(url).origin) {
+        return emitAgentStop(ctx, 'Вкладка перешла на другой сайт. Проверьте адрес и выберите вкладку для продолжения.');
+      }
+      ctx.tabContext = { ...tab, selection: ctx.tabContext?.id === id ? ctx.tabContext.selection : '' };
+    } else {
+      ctx.tabContext = null;
+    }
+  } else {
+    ctx.onEvent({ type: 'thinking', content: 'Проверяю контекст проекта…', phase: 'context' });
+  }
   const openFileBlock = ctx.toolProfile === 'system' && !ctx.planOnly ? await openFileContext(ctx) : '';
   const attachedVision = external || ctx.planOnly ? { note: '', imageBase64: null } : await attachmentVision(ctx, tokens, classic);
   ctx.attachmentNote = attachedVision.note || ''; // stop hook видит текст ошибки со скриншота
 
   // Project rules (.schai/rules.json) for the active workspace.
   let projectRules = '';
-  if (ctx.toolProfile === 'system' && ctx.workspace) {
+  if (!pagePlan && ctx.toolProfile === 'system' && ctx.workspace) {
     try {
       const rulesStore = require('./rules-store');
       projectRules = rulesStore.promptBlock(await rulesStore.load(ctx.workspace));
@@ -2848,7 +2872,7 @@ async function runApiAgent(ctx, selection) {
 
   // AGENTS.md (как в Codex): локальный проект, иначе рабочая папка.
   let agentsMd = '';
-  if (ctx.toolProfile === 'system') {
+  if (!pagePlan && ctx.toolProfile === 'system') {
     const dir = ctx.project && ctx.project.type !== 'ssh' && ctx.project.path ? ctx.project.path : ctx.workspace;
     try {
       agentsMd = dir ? require('./agents-md').promptBlock(dir) : '';
@@ -2858,10 +2882,10 @@ async function runApiAgent(ctx, selection) {
   }
 
   let learned='';
-  if (ctx.toolProfile==='system' && !ctx.reviewOnly && ctx.project?.type!=='ssh' && !ctx.conversationId?.startsWith('cloud:')) {
+  if (!pagePlan && ctx.toolProfile==='system' && !ctx.reviewOnly && ctx.project?.type!=='ssh' && !ctx.conversationId?.startsWith('cloud:')) {
     try { learned=require('./automation').get(ctx.userDataPath).hint(ctx.workspace,ctx.text); } catch {}
   }
-  const extraBlocks = [
+  const extraBlocks = pagePlan ? [] : [
     learned,
     ctx.toolProfile==='system' && !ctx.planOnly && pluginSettings(config).analysis && ctx.project?.type!=='ssh'
       ? 'Для сложной отладки, TDD, ревью и рефакторинга используй development_guide. При спорном плане или сложной ошибке проверь выводы через deep_analysis. Не копируй секреты в запрос. Ты сам отвечаешь за действия и их проверку.' : '',
@@ -2885,20 +2909,21 @@ async function runApiAgent(ctx, selection) {
   const environment = {
       os: osLabel(),
       date: new Date().toISOString().slice(0, 10),
-      workspace: ctx.workspace || '',
-      project: ctx.project
+      workspace: pagePlan ? '' : ctx.workspace || '',
+      project: !pagePlan && ctx.project
         ? `${ctx.project.name} [${ctx.project.type === 'ssh' ? `SSH hostId=${ctx.project.hostId} path=${ctx.project.remotePath || '.'}` : ctx.project.path || ''}]`
         : '',
       activeTab: ctx.planOnly ? '' : activeTabLine(ctx),
-      integrations: !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
+      integrations: !pagePlan && !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
   const profileDefinitions = profileToolDefs(ctx.toolProfile).filter((tool) =>
+    (!pagePlan || BROWSER_TOOLS.has(tool.name) || tool.name === "ask_user") &&
     (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
     (ctx.canControlPage?.() !== false || (!PAGE_ACTION_TOOLS.has(tool.name) && tool.name !== 'open_url'))
   );
   const definitions = ctx.planOnly ? planningTools(profileDefinitions) : profileDefinitions;
-  const individualReview = canDelegate(ctx);
+  const individualReview = !pagePlan && canDelegate(ctx);
   const delegationAllowed = individualReview || !!ctx.teamOnly;
   const executeReview = delegationAllowed ? async ({ description, prompt }) => {
     const deadline = AbortSignal.timeout(90_000);
@@ -2946,7 +2971,7 @@ async function runApiAgent(ctx, selection) {
       return executeReview(args);
     } };
   }
-  const plugins = ctx.toolProfile === 'system' && !ctx.reviewOnly
+  const plugins = !pagePlan && ctx.toolProfile === 'system' && !ctx.reviewOnly
     ? await openAgentPlugins(ctx, config, {
       analyze: (mode,question) => require('./local-runtimes').runtimeCommand({
         ...ctx, conversationId:'analysis:'+ctx.conversationId, attachments:[], text:'/'+mode+' run '+question,
@@ -2962,7 +2987,7 @@ async function runApiAgent(ctx, selection) {
   }
   try {
     const nativeTools = external?.toolProtocol === 'native' ? definitions.map(openAiToolDefinition) : undefined;
-    const systemPrompt = buildSystemPrompt({
+    const systemPrompt = pagePlan ? require('./browser-turn').pagePrompt(definitions, !!nativeTools) : buildSystemPrompt({
       native: !!nativeTools,
       profile: ctx.toolProfile,
       toolDefs: definitions,
@@ -2981,7 +3006,7 @@ async function runApiAgent(ctx, selection) {
         nativeTools,
         maxRounds: ctx.reviewOnly ? 8 : undefined,
         replayReasoning: !!nativeTools && (new URL(external.url).hostname === 'api.deepseek.com' || /deepseek/i.test(external.model)),
-        userText: ctx.projectSkill
+        userText: pagePlan?.again ? pagePlan.task + "\nПользователь продолжил задачу: " + ctx.text : ctx.projectSkill
           ? [ctx.text, '', `[Навык проекта «${ctx.projectSkill.name}», выбранный пользователем для этой задачи]`, ctx.projectSkill.body].join('\n')
           : ctx.text,
         history: ctx.history,
