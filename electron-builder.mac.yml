@@ -56,6 +56,7 @@ asarUnpack:
   - '**/node_modules/onnxruntime-node/**/*'
   - '**/node_modules/sharp/**/*'
   - '**/node_modules/@img/**/*'
+  - '**/node_modules/@napi-rs/**/*'
 
 extraMetadata:
   main: electron/main.js
