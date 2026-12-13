@@ -181,6 +181,13 @@ function loadConfig(userDataPath) {
       const loaded = { ...DEFAULTS, ...raw };
       loaded.mask = mergeMask(loaded.mask);
       let persist = false;
+      // Only retire built-in chat IDs. Never change a custom provider's model.
+      if (['gpt-5.4', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol',
+           'claude-opus-5', 'claude-fable-5', 'grok-4.5', 'gemini-3.1-pro',
+           'kimi-k2.7-code', 'kimi-k3'].includes(loaded.model)) {
+        loaded.model = 'schai-gpt';
+        persist = true;
+      }
       if (Number(loaded.searchDefaultsRev || 0) < 1) {
         if (!loaded.searchEngine || loaded.searchEngine === 'schai') {
           loaded.searchEngine = 'yandex';

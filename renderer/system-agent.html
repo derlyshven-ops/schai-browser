@@ -189,8 +189,8 @@
                 <div class="composer-left">
                   <button type="button" class="btn-icon" id="attachFileBtn" title="Прикрепить файл" aria-label="Прикрепить файл"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg></button>
                   <label class="model-wrap">
-                    <span>Вкладка</span>
-                    <select id="agentTargetTab" aria-label="Вкладка для задачи"><option value="">Авто</option></select>
+                    <span title="Авто выбирает активную или последнюю открытую страницу. Для работы с конкретным сайтом выберите его из списка.">Вкладка</span>
+                    <select id="agentTargetTab" title="Авто выбирает активную или последнюю доступную страницу. Здесь можно выбрать другую вкладку для начала задачи." aria-label="Вкладка для задачи"><option value="">Авто · по контексту</option></select>
                   </label>
                   <label class="model-wrap">
                     <span>Модель</span>
@@ -427,10 +427,14 @@
       </section>
 
       <section class="drawer-block">
+        <h3>Мессенджеры</h3>
+        <button type="button" class="btn-secondary" id="setupBots">Подключить Telegram или MAX</button>
+      </section>
+
+      <section class="drawer-block">
         <h3>Модели и стоимость</h3>
         <p class="section-hint">
-          Те же модели, что на schai.ru: текст, картинки и видео. Рядом с названием — расход
-          токенов. Списание идёт с баланса вашего аккаунта Schai.
+          Базовая модель Schai GPT доступна на всех тарифах. Расход премиум-моделей зависит от тарифа Schai. Для своего API действуют цены провайдера.
         </p>
         <label>
           Модель по умолчанию
@@ -454,6 +458,7 @@
           </label>
           <label>Модель <input id="providerModel" list="providerModels" type="text" placeholder="Идентификатор у провайдера" required></label>
           <datalist id="providerModels"></datalist>
+          <button type="button" class="btn-ghost" id="loadRouterModels" hidden>Обновить список из OpenRouter</button>
           <label>Протокол API
             <select id="providerApiFormat">
               <option value="chat-completions">Chat Completions (DeepSeek, OpenAI)</option>

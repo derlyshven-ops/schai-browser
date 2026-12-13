@@ -108,3 +108,68 @@ test('published Harness todo plugin projects sessions and rejects duplicate task
   assert.deepEqual(event.todos,result.todos);
   await assert.rejects(executeExtraTool('todo_write',{todos:['a','a']}),/duplicate/);
 });
+
+test('Telegram pairing verifies a private sender, token and single-use code',async t=>{
+  let messages=[],url='';
+  const token='mock-only-1234567890';
+  const {dispatch}=create(dir(t),{fetcher:async endpoint=>{
+    const method=endpoint.split('/').at(-1);
+    const result=method==='getMe'?{username:'SchaiTestBot'}:method==='getWebhookInfo'?{url}:messages;
+    return {ok:true,json:async()=>({ok:true,result})};
+  }});
+  const check=()=>dispatch({action:'telegramCheck',token});
+  const {command,username}=await dispatch({action:'telegramCode',token});
+  assert.equal(username,'SchaiTestBot');
+  await assert.rejects(dispatch({action:'telegramCheck',token:token+'0'}));
+  const message={from:{id:123},chat:{id:123,type:'private'},text:command};
+  messages=[{message:{...message,chat:{id:123,type:'group'}}},{message:{...message,text:'wrong'}}];
+  await assert.rejects(check());
+  messages.push({message});
+  assert.deepEqual(await check(),{user:'123'});
+  await assert.rejects(check());
+  assert.deepEqual((await dispatch({action:'state'})).links,[]);
+  url='https://example.com/hook';
+  await assert.rejects(dispatch({action:'telegramCode',token}),/вебхук/);
+});
+
+test('Schai public catalog, legacy built-in model fallback and custom provider isolation',t=>{
+  const {modelsByModality,isPremiumModel}=require('../electron/agent/models');
+  const {loadConfig}=require('../electron/agent/config');
+  const d=dir(t), file=path.join(d,'schai-config.json');
+  const ids=modelsByModality().chat.filter(m=>!m.cursorOnly&&!m.delegatOnly).map(m=>m.id);
+  assert.deepEqual(ids,['schai-gpt','gpt-astra','gpt-6.2-sol','gpt-6-sol','grok-4.7','gemini-4-argon','gemini-3.8-flash']);
+  assert(ids.slice(1).every(isPremiumModel));
+  fs.writeFileSync(file,JSON.stringify({model:'gpt-5.5'}));
+  assert.equal(loadConfig(d).model,'schai-gpt');
+  fs.writeFileSync(file,JSON.stringify({model:'external-provider'}));
+  assert.equal(loadConfig(d).model,'external-provider');
+});
+
+test('Schai profile recovery retries once and respects other navigation',()=>{
+  const {watchProfile}=require('../electron/browser/profile-recovery');
+  const wc=new (require('node:events').EventEmitter)();
+  const pending=[],loads=[];
+  let url;
+  Object.assign(wc,{getURL:()=>url,isDestroyed:()=>false,isLoadingMainFrame:()=>false,loadURL:async target=>loads.push(target)});
+  watchProfile(wc,fn=>pending.push(fn));
+  const navigate=(next,status=200)=>{
+    url=next;
+    wc.emit('did-start-navigation',{},url,false,true);
+    wc.emit('did-navigate',{},url,status);
+  };
+  const profile='https://schai.ru/profile', rescue='https://schai.ru/rescue.html';
+  navigate(rescue);
+  navigate('https://other.example/profile',502);
+  navigate(profile+'?_fresh=123');
+  navigate(rescue);
+  assert.equal(pending.length,1);
+  pending.shift()();
+  navigate(profile,502);
+  navigate(rescue);
+  assert.equal(pending.length,0);
+  navigate('https://other.example');
+  navigate(profile,503);
+  navigate('https://other.example');
+  pending.shift()();
+  assert.deepEqual(loads,[profile]);
+});

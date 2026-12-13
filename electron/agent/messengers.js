@@ -36,7 +36,40 @@ function gateway({ask,save,fetcher=fetch}) {
     if (data.ok===false || data.success===false) throw Error('API');
     return data;
   }
+  let challenge;
+  async function telegramPair(input) {
+    if (live.has('telegram')) throw Error('Сначала отключите текущего бота.');
+    const link=credentials({kind:'telegram',token:input.token,user:'1'});
+    if (input.action==='telegramCode') {
+      const [me,hook]=await Promise.all([
+        api('telegram',link,'/getMe'),api('telegram',link,'/getWebhookInfo'),
+      ]).catch(()=>{throw Error('Не удалось проверить бота. Проверьте токен и сеть.');});
+      if (hook.result?.url) throw Error('У бота уже есть вебхук. Создайте отдельного бота в @BotFather.');
+      const username=me.result?.username;
+      if (!/^[A-Za-z0-9_]{5,32}$/.test(username||'')) throw Error('Не удалось определить имя бота.');
+      const command='/start '+randomBytes(12).toString('base64url');
+      const ticket={command,token:link.token,expires:Date.now()+300000};
+      challenge=ticket;
+      setTimeout(()=>{if(challenge===ticket) challenge=null;},300000).unref();
+      return {command,username};
+    }
+    const ticket=challenge;
+    if (!ticket || ticket.token!==link.token || Date.now()>=ticket.expires)
+      throw Error('Запросите новый код для этого бота.');
+    const {result}=await api('telegram',link,'/getUpdates','POST',{timeout:0,limit:100,allowed_updates:['message']})
+      .catch(()=>{throw Error('Не удалось прочитать команду. Проверьте сеть и отключите другие подключения этого бота.');});
+    if (challenge!==ticket || Date.now()>=ticket.expires) throw Error('Запросите новый код.');
+    for (const {message} of result) {
+      const user=String(message?.from?.id||'');
+      if (user && incoming('telegram',message,user)===ticket.command) {
+        challenge=null;
+        return {user};
+      }
+    }
+    throw Error('Команда пока не получена. Отправьте её боту в личном чате и повторите проверку.');
+  }
   function stop(kind) {
+    if (kind==='telegram') challenge=null;
     const current=live.get(kind);
     live.delete(kind);
     current?.ac.abort();
@@ -114,7 +147,7 @@ function gateway({ask,save,fetcher=fetch}) {
     if(register) await api(kind,link,'/subscriptions','POST',{url:link.url,secret:link.secret,update_types:['message_created']},signal);
     current.status='Webhook · 127.0.0.1:18473';
   }
-  return {start,stop,status:kind=>live.get(kind)?.status||'Отключён',
+  return {start,stop,telegramPair,status:kind=>live.get(kind)?.status||'Отключён',
     async remove(kind,link) {
       if(kind==='max') await api(kind,link,'/subscriptions?url='+encodeURIComponent(link.url),'DELETE');
       stop(kind);

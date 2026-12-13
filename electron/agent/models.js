@@ -1,17 +1,7 @@
 'use strict';
 
-/**
- * Models catalog for Schai Desktop (aligned with schai.ru Persona GPT).
- * priceLabel — cost vs Schai GPT (1×), from schai.ru/p/tariffs:
- *   chat Nx = max(1, round((3·in + out) / (3·in_base + out_base)))
- *   where base is gpt-4o-mini; USD table lives in the tariffs page bundle.
- * Unknown cabinet rows: «цена с кабинета», do not invent.
- * Image/video tokens via cabinet l(usd·rate): Flux $0.03 → ~57k; Veo Fast 5с $0.80 → ~1.5M;
- * Kling Std 5с $0.63 → ~1.2M; Banana = gemini-3.1-flash-image-preview $0.068 → ~130k;
- * GPT Image: cabinet x() fallback 80k (id not in d/c) ≈ OpenAI medium $0.042.
- * Gemini 3.1 Pro / Kimi: not on tariffs table; Nx from official $/1M via u().
- */
-
+// Public chat choices mirror schai.ru/src/lib/chatModelCatalog.ts.
+// Keep account-specific engines separate. The server controls billing.
 const CHAT_MODELS = [
   {
     id: 'schai-gpt',
@@ -19,7 +9,7 @@ const CHAT_MODELS = [
     kind: 'classic',
     modality: 'chat',
     priceLabel: '1× токены',
-    description: 'Базовая модель для текста и задач на ПК',
+    description: 'GPT-6 Luna · базовая модель Schai для текста и задач на ПК',
   },
   {
     // Модели Cursor по ключу владельца (его подписка). Показывается только аккаунту с подключённым
@@ -43,94 +33,18 @@ const CHAT_MODELS = [
     description: 'ИИ-агент корпоративного портала — как бот @delegat в мессенджере; ответ за 2–5 мин',
     delegatOnly: true,
   },
-  {
-    id: 'gpt-5.4',
-    label: 'GPT 5.4',
-    kind: 'premium',
-    modality: 'chat',
-    priceLabel: '~21× токены',
-    description: 'Премиум · OpenAI',
-  },
-  {
-    id: 'gpt-5.5',
-    label: 'GPT 5.5',
-    kind: 'premium',
-    modality: 'chat',
-    priceLabel: '~43× токены',
-    description: 'Премиум · OpenAI',
-  },
-  {
-    id: 'gpt-5.6-luna',
-    label: 'GPT-5.6 Luna',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~1× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'gpt-5.6-terra',
-    label: 'GPT-5.6 Terra',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~9× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'gpt-5.6-sol',
-    label: 'GPT-5.6 Sol',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~43× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'claude-opus-5',
-    label: 'Claude Opus 5',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~38× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'claude-fable-5',
-    label: 'Claude Fable 5',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~76× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'grok-4.5',
-    label: 'Grok 4.5',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~11× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'gemini-3.1-pro',
-    label: 'Gemini 3.1 Pro',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~17× токены',
-    description: 'Премиум · OpenRouter',
-  },
-  {
-    id: 'kimi-k2.7-code',
-    label: 'Kimi K2.7 Code',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~7× токены',
-    description: 'Премиум · код',
-  },
-  {
-    id: 'kimi-k3',
-    label: 'Kimi K3',
-    kind: 'openrouter',
-    modality: 'chat',
-    priceLabel: '~23× токены',
-    description: 'Премиум · Moonshot',
-  },
+  ...[
+    ['gpt-astra', 'GPT Astra', 'OpenAI'],
+    ['gpt-6.2-sol', 'GPT-6.2 Sol', 'OpenAI'],
+    ['gpt-6-sol', 'GPT-6 Sol', 'OpenAI'],
+    ['grok-4.7', 'Grok 4.7', 'xAI'],
+    ['gemini-4-argon', 'Gemini 4 Argon', 'Google'],
+    ['gemini-3.8-flash', 'Gemini 3.8 Flash', 'Google'],
+  ].map(([id, label, vendor]) => ({
+    id, label, kind: 'premium', modality: 'chat',
+    priceLabel: 'Премиум',
+    description: vendor + ' · списание по тарифу Schai',
+  })),
   {
     id: 'schai-image',
     label: 'Banana',

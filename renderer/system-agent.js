@@ -1744,7 +1744,7 @@ const providerTools = document.getElementById('providerToolProtocol');
 const providerPresets = [
   { name: 'Яндекс AI Studio · YandexGPT', url: 'https://ai.api.cloud.yandex.net/v1', service: 'yandex', models: ['yandexgpt/latest', 'yandexgpt-lite/latest'] },
   { name: 'Сбер · GigaChat', url: 'https://api.giga.chat/v1', service: 'giga', models: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max'] },
-  { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', models: ['openrouter/auto', 'openai/gpt-4o', 'google/gemini-2.5-pro'] },
+  { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', models: ['openrouter/auto'] },
   { name: 'DeepSeek', url: 'https://api.deepseek.com', models: ['deepseek-flash', 'deepseek-v4-pro'] },
   { name: 'SiliconFlow · Китай', url: 'https://api.siliconflow.cn/v1', models: ['deepseek-ai/DeepSeek-V4-Flash', 'moonshotai/Kimi-K2.7-Code'] },
   { name: 'Alibaba Cloud · Сингапур', url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', models: ['qwen-plus', 'qwen-max'] },
@@ -1754,7 +1754,25 @@ const providerPresets = [
 ];
 for (const preset of providerPresets) providerPreset.add(new Option(preset.name, preset.url));
 
+const routerButton = document.getElementById('loadRouterModels');
+routerButton.onclick = async () => {
+  const status = document.getElementById('providerStatus');
+  routerButton.disabled = true;
+  status.textContent = 'Запрашиваю модели OpenRouter…';
+  try {
+    const ids = await window.schaiSystem.routerModels();
+    if (routerButton.hidden) return;
+    document.getElementById('providerModels').replaceChildren(...ids.map(id => new Option(id, id)));
+    status.textContent = 'Загружено моделей OpenRouter — ' + ids.length + '. Введите часть названия в поле «Модель».';
+  } catch {
+    if (!routerButton.hidden) status.textContent = 'Каталог OpenRouter недоступен. Можно вписать ID модели вручную.';
+  } finally {
+    routerButton.disabled = false;
+  }
+};
+
 function showProviderModels(preset) {
+  routerButton.hidden = preset?.name !== 'OpenRouter';
   const yandex = preset?.service === 'yandex';
   const giga = preset?.service === 'giga';
   providerFolder.parentElement.hidden = !yandex;
@@ -2343,6 +2361,16 @@ function autosizeComposer() {
 }
 els.input.addEventListener('input', autosizeComposer);
 
+window.schaiSystem.onSettingsPane(async (pane) => {
+  await agentReady;
+  if (pane === 'bots') return document.getElementById('setupBots').click();
+  if (document.getElementById('automation').open) document.getElementById('automation').close();
+  await refreshSetup();
+  setDrawerOpen(true);
+  els.setupModelSelect.scrollIntoView({ block: 'center' });
+  els.setupModelSelect.focus();
+});
+
 window.schaiSystem.onSeedQuery(async (text) => {
   await agentReady;
   if (cloudMode || activeBot || busy || pendingAttachments.length || els.input.value.trim()) {
@@ -2807,7 +2835,10 @@ async function refreshAgentTabs() {
     option.title = tab.url;
     return option;
   });
-  agentTargetTab.replaceChildren(new Option('Авто', ''), ...options);
+  const current = tabs.find(tab => tab.selected);
+  const automatic = new Option(current ? 'Авто · ' + (current.title || current.url) : 'Авто · нет страницы', '');
+  automatic.title = current?.url || 'Откройте сайт в обычной вкладке';
+  agentTargetTab.replaceChildren(automatic, ...options);
   if (chosen && !tabs.some((tab) => tab.id === chosen)) {
     const unavailable = new Option('Вкладка закрыта', chosen);
     unavailable.disabled = true;

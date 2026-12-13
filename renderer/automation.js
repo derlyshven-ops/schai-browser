@@ -102,11 +102,46 @@
         button('Отключить',panel,()=>change({action:'disconnect',kind}));
         continue;
       }
-      el('p',kind==='max'?'Направьте HTTPS-запросы с /schai/max на http://127.0.0.1:18473/schai/max. При подключении Schai зарегистрирует вебхук.':'Используйте отдельного бота без активного вебхука. Schai будет получать сообщения через Telegram API.',panel);
+      const max=kind==='max';
+      el('p',max?'1. В «MAX для бизнеса» откройте «Чат-боты» → настройки вашего бота и скопируйте токен.':
+        '1. Напишите @BotFather в Telegram, отправьте /newbot и скопируйте токен нового бота. Используйте отдельного бота без вебхука.',panel);
       const token=field(panel,'password','Токен бота');
-      const user=field(panel,'text','Числовой ID пользователя');
-      const url=kind==='max'?field(panel,'url','https://домен/schai/max'):null;
-      button('Подключить',panel,()=>change({action:'connect',kind,token:token.value,user:user.value,url:url?.value}));
+      el('p',max?'2. Укажите свой числовой ID из поля sender.user_id личного сообщения боту.':
+        '2. Получите команду и отправьте её своему боту. Если знаете свой числовой ID, его можно ввести вручную.',panel);
+      const pairing=el('div',null,panel);
+      const user=field(panel,'text','Ваш числовой ID');
+      user.inputMode='numeric';
+      const url=max?field(panel,'url','https://домен/schai/max'):null;
+      if(max){
+        pairing.remove();
+        const info=el('p','3. Нужен публичный HTTPS-адрес. Направьте запросы с /schai/max на http://127.0.0.1:18473/schai/max на этом компьютере. Сохраните заголовок X-Max-Bot-Api-Secret. Schai зарегистрирует вебхук при подключении.',panel);
+        url.before(info);
+      }else{
+        const steps=el('div',null,pairing);
+        const request=button('Получить код',pairing,async()=>{
+          notice.textContent='';
+          steps.replaceChildren();
+          const value=token.value;
+          const {command,username}=await api({action:'telegramCode',token:value});
+          if(token.value!==value || !panel.isConnected)return;
+          el('p','Отправьте @'+username+' в течение 5 минут. Никому больше не показывайте этот код.',steps);
+          const copy=field(steps,'text','Команда для Telegram');
+          copy.readOnly=true;
+          copy.value=command;
+          button('Скопировать',steps,()=>navigator.clipboard.writeText(command));
+          button('Проверить код',steps,async()=>{
+            const match=await api({action:'telegramCheck',token:value});
+            if(token.value!==value || !panel.isConnected)return;
+            user.value=match.user;
+            steps.replaceChildren();
+            el('p','ID найден. Проверьте его и нажмите «Подключить Telegram».',steps);
+            notice.textContent='';
+          });
+        });
+        pairing.prepend(request);
+        token.oninput=()=>{steps.replaceChildren();user.value='';};
+      }
+      button(max?'Подключить MAX':'Подключить Telegram',panel,()=>change({action:'connect',kind,token:token.value,user:user.value,url:url?.value})).className='primary';
     }
   }
   async function monitor(n) {
@@ -145,6 +180,11 @@
   }
   for(const b of modal.querySelectorAll('[data-pane]'))b.onclick=()=>show(b.dataset.pane);
   for(const id of ['autoRail','automationOpen']) $(id).onclick=()=>{modal.showModal();void show('jobs');};
+  $('setupBots').onclick=()=>{
+    $('closeSetupBtn').click();
+    modal.showModal();
+    void show('bots');
+  };
   $('autoClose').onclick=()=>modal.close();
   modal.onclose=()=>{clearTimeout(timer);++revision;box.replaceChildren();};
 })();

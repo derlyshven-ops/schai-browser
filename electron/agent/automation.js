@@ -112,6 +112,8 @@ function create(dir,options={}) {
       case 'delete':running.get(p.id)?.abort();data.jobs=data.jobs.filter(j=>j!==job);break;
       case 'learn':data.learning=p.enabled===true;break;
       case 'forget':data.skills=data.skills.filter(s=>s.id!==p.id);break;
+      case 'telegramCode':
+      case 'telegramCheck':return bots.telegramPair(p);
       case 'connect':{
         const link=credentials(p);
         if(data.links[p.kind]) throw Error('Сначала отключите текущего бота.');

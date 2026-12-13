@@ -122,6 +122,12 @@ async function test() {
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));
     assert(await agent('document.querySelector("#providerPreset").options.length >= 10'));
     assert(await agent('!!document.getElementById("cloudChats")'));
+    assert(await agent('!!document.querySelector("#setupModelSelect option[value=gpt-astra]")'));
+    await agent('document.getElementById("setupBots").click()');
+    for(let i=0;i<40 && !(await agent('document.querySelectorAll("#autoContent article").length===2'));i++) await sleep(100);
+    assert(await agent('document.querySelector("#automation").open && document.getElementById("autoContent").textContent.includes("Получить код") && document.getElementById("autoContent").textContent.includes("Подключить MAX")'));
+    await agent('document.getElementById("autoClose").click()');
+    console.log('PASS updated Schai models and Telegram/MAX settings');
     for (const [theme, expected] of [['dark','rgb(34, 38, 46)'], ['light','rgb(246, 247, 251)']]) {
       const color = await agent("applyTheme('" + theme + "'); getComputedStyle(document.querySelector('.rail')).backgroundColor");
       assert.equal(color, expected, theme + ' chat history');

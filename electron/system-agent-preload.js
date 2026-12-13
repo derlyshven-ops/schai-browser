@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
     ipcRenderer.on('schai:chrome-theme', listener);
     return () => ipcRenderer.removeListener('schai:chrome-theme', listener);
   },
+  routerModels: () => ipcRenderer.invoke('schai:system-router-models'),
   saveExternalProvider: (form) => ipcRenderer.invoke('schai:system-external-provider-save', form),
   changeExternalProvider: (payload) => ipcRenderer.invoke('schai:system-external-provider-change', payload),
   setModel: (model) => ipcRenderer.invoke('schai:system-set-model', model),
@@ -135,6 +136,11 @@ contextBridge.exposeInMainWorld('schaiSystem', {
     const listener = (_event, payload) => cb(payload);
     ipcRenderer.on('schai:system-chat-event', listener);
     return () => ipcRenderer.removeListener('schai:system-chat-event', listener);
+  },
+  onSettingsPane: (cb) => {
+    const listener = (_event, pane) => cb(pane);
+    ipcRenderer.on('schai:system-settings-pane', listener);
+    return () => ipcRenderer.removeListener('schai:system-settings-pane', listener);
   },
   onSeedQuery: (cb) => {
     const listener = (_event, text) => cb(text);

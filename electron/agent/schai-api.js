@@ -234,7 +234,7 @@ async function chatPremium({
   const body = {
     messages: thread,
     webSearch: !!webSearch,
-    model: model || 'gpt-5.5',
+    model: model || 'schai-gpt',
     skillId: skillId || null,
   };
   // Forward OpenAI-style tools when the site/OpenRouter path supports them.

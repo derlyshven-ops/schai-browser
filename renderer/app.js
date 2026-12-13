@@ -231,6 +231,7 @@ const CHROME_PROMPT_IDS = [
   'vaultLockBar',
 ];
 
+let lastChromeHeight = 0;
 function applyMeasuredChromeHeight() {
   if (!chromeEl) return;
   // WebContentsView covers HTML. Grow chromeHeight to the bottom of any
@@ -244,6 +245,8 @@ function applyMeasuredChromeHeight() {
     if (r.height > 0) bottom = Math.max(bottom, r.bottom);
   }
   const total = Math.max(1, Math.ceil(bottom + 2));
+  if (total === lastChromeHeight) return;
+  lastChromeHeight = total;
   document.documentElement.style.setProperty('--chrome-h', `${total}px`);
   window.schai.setChromeHeight(total);
 }
@@ -2223,6 +2226,13 @@ async function openPanel(kind) {
     if (mask.fingerprint?.enabled !== false) maskActive.push('fingerprint');
     browserPanelBody.innerHTML = `
       <div class="settings-stack">
+        <section class="settings-block">
+          <header class="settings-block-head"><h3>Schai GPT</h3></header>
+          <div class="panel-actions">
+            <button type="button" data-agent-pane="models">Модели и API</button>
+            <button type="button" data-agent-pane="bots">Telegram и MAX</button>
+          </div>
+        </section>
         <section class="settings-block settings-block-mask">
           <header class="settings-block-head">
             <h3>Маска</h3>
@@ -2627,6 +2637,12 @@ async function openPanel(kind) {
     };
     document.getElementById('maskProxyToggle')?.addEventListener('change', syncMaskProxyFields);
     syncMaskProxyFields();
+    for (const btn of browserPanelBody.querySelectorAll('[data-agent-pane]')) {
+      btn.addEventListener('click', () => {
+        closePanel();
+        void window.schai.openAgentSettings(btn.dataset.agentPane);
+      });
+    }
     document.getElementById('maskSaveBtn')?.addEventListener('click', async () => {
       const next = await window.schai.setMaskConfig(collectMaskPatch());
       if (document.getElementById('maskSeedInput')) {

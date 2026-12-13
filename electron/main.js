@@ -1766,18 +1766,15 @@ function layoutAgentPanelView() {
   try {
     if (show) {
       ensureAgentPanelView();
-      try {
+      if (mainWindow.contentView.children.at(-1) !== agentPanelView) {
         mainWindow.contentView.addChildView(agentPanelView);
-      } catch (_) {
-        /* already attached */
       }
-      agentPanelView.setVisible(true);
       const bounds = extensionPanelBounds();
       // Keep the browser-owned controls above the remote web chat.
       const headerHeight = 76;
-      agentPanelView.setBounds({ ...bounds, y: bounds.y + headerHeight, height: Math.max(1, bounds.height - headerHeight) });
+      placeView(agentPanelView, true, { ...bounds, y: bounds.y + headerHeight, height: Math.max(1, bounds.height - headerHeight) });
     } else {
-      agentPanelView.setVisible(false);
+      placeView(agentPanelView, false);
     }
   } catch {
     /* view mid-destroy */
@@ -2615,14 +2612,15 @@ function broadcastBookmarks() {
   }
 }
 
-function raiseTabView(tab, bounds) {
-  if (!mainWindow || mainWindow.isDestroyed() || !tab?.view) return;
-  try {
-    tab.view.setVisible(true);
-    tab.view.setBounds(bounds);
-  } catch (_) {
-    /* view mid-destroy */
+// Calling native view setters even with identical values can invalidate the
+// macOS compositing surface during a live resize. Size before revealing a tab.
+function placeView(view, visible, bounds) {
+  if (visible) {
+    const old = view.getBounds();
+    if (old.x !== bounds.x || old.y !== bounds.y ||
+        old.width !== bounds.width || old.height !== bounds.height) view.setBounds(bounds);
   }
+  if (view.getVisible() !== visible) view.setVisible(visible);
 }
 
 function layout() {
@@ -2662,14 +2660,7 @@ function layout() {
       uiOverlay !== 'menu' &&
       uiOverlay !== 'prompt';
     try {
-      tab.view.setVisible(show);
-      if (show) {
-        raiseTabView(tab, pageBounds);
-        const twc = tab.view.webContents;
-        if (twc && !twc.isDestroyed()) {
-          twc.setIgnoreMouseEvents(false);
-        }
-      }
+      placeView(tab.view, show, pageBounds);
     } catch {
       /* tab view may be mid-destroy */
     }
@@ -2683,10 +2674,7 @@ function layout() {
       htmlFullscreenTabId !== activeTabId &&
       uiOverlay !== 'prompt';
     try {
-      extensionPanelView.setVisible(!!showExt);
-      if (showExt) {
-        extensionPanelView.setBounds(extensionPanelBounds());
-      }
+      placeView(extensionPanelView, !!showExt, showExt && extensionPanelBounds());
     } catch {
       /* view mid-destroy */
     }
@@ -4859,6 +4847,7 @@ function attachTabEvents(tab) {
   const wc = liveWebContents(tab);
   if (!wc) return;
   attachKeyboardShortcuts(wc);
+  require('./browser/profile-recovery').watchProfile(wc);
   wc.on('found-in-page', (_event, result) => {
     void finishFindIfEmpty(wc, result || {}).then((out) => {
       sendChrome('schai:found-in-page', out || {});
@@ -5804,7 +5793,7 @@ function openAgentNewTab() {
   return createTab(null, { isNtp: true, openAgent: false });
 }
 
-async function openSystemAgentTab(query = '') {
+async function openSystemAgentTab(query = '', pane = '') {
   let tab = [...tabs.values()].find((item) => item.isSystemAgent);
   if (!tab) {
     const id = await createTab(null, { isSystemAgent: true });
@@ -5813,13 +5802,14 @@ async function openSystemAgentTab(query = '') {
     switchTab(tab.id);
   }
   const text = String(query || '').trim();
-  if (text && tab?.view?.webContents) {
+  if ((text || pane) && tab?.view?.webContents) {
     const wc = tab.view.webContents;
     if (wc.isLoadingMainFrame?.()) {
       await new Promise((resolve) => wc.once('did-finish-load', resolve));
     }
     // Let the agent UI own the ask flow so local chat state stays consistent.
-    wc.send('schai:system-seed-query', text);
+    if (pane) wc.send('schai:system-settings-pane', pane);
+    else wc.send('schai:system-seed-query', text);
   }
   return tab?.id || null;
 }
@@ -9960,6 +9950,7 @@ function registerIpc() {
     'schai:system-set-agent-plugin',
     'schai:usage',
     'schai:system-set-model',
+    'schai:system-router-models',
     'schai:system-external-provider-save',
     'schai:system-external-provider-change',
     'schai:system-set-approval',
@@ -10130,7 +10121,8 @@ function registerIpc() {
     return createTab(url);
   });
   ipcMain.handle('schai:new-agent-tab', async () => openAgentNewTab());
-  ipcMain.handle('schai:open-system-agent', async (_e, query) => openSystemAgentTab(query));
+  ipcMain.handle('schai:open-system-agent', async (_e, query, pane) =>
+    openSystemAgentTab(query, ['models', 'bots'].includes(pane) ? pane : ''));
   ipcMain.handle('schai:open-messages', async () => openMessagesTab());
   ipcMain.handle('schai:toggle-messages', async () => toggleMessagesTab());
   ipcMain.handle('schai:new-incognito-tab', async () => openIncognitoTab());
@@ -10524,6 +10516,17 @@ function registerIpc() {
     return abortAllAgentWork();
   });
   const externalProvider = require('./agent/external-provider');
+  ipcMain.handle('schai:system-router-models', async (event) => {
+    if (!senderTab(event)?.isSystemAgent || event.senderFrame !== event.sender.mainFrame) throw Error('Откройте Schai GPT');
+    // Public endpoint only. No API keys, cookies or custom provider URLs.
+    const res = await fetch('https://openrouter.ai/api/v1/models', { redirect: 'error', signal: AbortSignal.timeout(12000) });
+    if (!res.ok) throw Error('Каталог недоступен');
+    const { data } = await res.json();
+    const ids = data.filter(m => m?.architecture?.output_modalities?.includes('text'))
+      .map(m => m.id).filter(id => typeof id === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(id));
+    if (!ids.length) throw Error('Пустой каталог');
+    return [...new Set(['openrouter/auto', ...ids])].slice(0, 3000);
+  });
   ipcMain.handle('schai:system-external-provider-save', async (_event, form = {}) => {
     const dataPath = userData();
     const provider = await externalProvider.testAndSaveExternalProvider(dataPath, form);
@@ -11482,7 +11485,7 @@ function registerIpc() {
   });
   ipcMain.handle('schai:set-chrome-height', async (_e, height) => {
     const h = Math.round(Number(height) || 0);
-    if (h >= CHROME_HEIGHT_MIN && h <= CHROME_HEIGHT_MAX) {
+    if (h !== measuredChromeHeight && h >= CHROME_HEIGHT_MIN && h <= CHROME_HEIGHT_MAX) {
       measuredChromeHeight = h;
       layout();
     }

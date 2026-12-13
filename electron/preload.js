@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('schai', {
   getState: () => ipcRenderer.invoke('schai:get-state'),
   createTab: (url) => ipcRenderer.invoke('schai:create-tab', url),
   newAgentTab: () => ipcRenderer.invoke('schai:new-agent-tab'),
+  openAgentSettings: (pane) => ipcRenderer.invoke('schai:open-system-agent', '', pane),
   openSystemAgent: (query) => ipcRenderer.invoke('schai:open-system-agent', query || ''),
   openMessages: () => ipcRenderer.invoke('schai:open-messages'),
   toggleMessages: () => ipcRenderer.invoke('schai:toggle-messages'),
