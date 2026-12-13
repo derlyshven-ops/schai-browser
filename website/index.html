@@ -16,9 +16,9 @@
   <meta name="twitter:title" content="Schai Browser — браузер с ИИ для Mac и Windows">
   <meta name="twitter:description" content="Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.">
   <meta name="twitter:image" content="https://browser.schai.ru/logo.png">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Schai Browser","description":"Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.","url":"https://browser.schai.ru/","applicationCategory":"BrowserApplication","operatingSystem":"macOS, Windows","inLanguage":"ru","image":"https://browser.schai.ru/logo.png","softwareVersion":"0.45.228","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"},"publisher":{"@type":"Organization","name":"Schai","url":"https://schai.ru/"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Schai Browser","description":"Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.","url":"https://browser.schai.ru/","applicationCategory":"BrowserApplication","operatingSystem":"macOS, Windows","inLanguage":"ru","image":"https://browser.schai.ru/logo.png","softwareVersion":"0.45.229","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"},"publisher":{"@type":"Organization","name":"Schai","url":"https://schai.ru/"}}</script>
   <link rel="icon" href="/logo.png" type="image/png">
-  <link rel="stylesheet" href="/style.css?v=228-features">
+  <link rel="stylesheet" href="/style.css?v=229-icons">
   <script src="/release.js?v=221w" defer></script>
   <title>Schai Browser — браузер с ИИ для Mac и Windows</title>
 </head>
@@ -40,11 +40,11 @@
         </a>
         <div class="downloads">
           <div>
-            <a class="cta" id="hero-download-link" data-download="mac" href="/desktop/Schai-0.45.228-mac-arm64.dmg">Скачать для Mac</a>
+            <a class="cta" id="hero-download-link" data-download="mac" href="/desktop/Schai-0.45.229-mac-arm64.dmg">Скачать для Mac</a>
             <p class="platform">DMG · Apple Silicon</p>
           </div>
           <div>
-            <a class="cta windows" id="hero-download-win" data-download="win" href="/desktop/Schai-0.45.228-win-x64-Setup.exe">Скачать для Windows</a>
+            <a class="cta windows" id="hero-download-win" data-download="win" href="/desktop/Schai-0.45.229-win-x64-Setup.exe">Скачать для Windows</a>
             <p class="platform">EXE · Windows 10 и 11 x64</p>
           </div>
         </div>
@@ -104,8 +104,8 @@
           <div>
             <p class="eyebrow">Доступ к российским сайтам</p>
             <h2 id="security-title">Сертификаты Минцифры России</h2>
-            <p>В Schai Browser для Mac и Windows встроены корневой и выпускающий сертификаты Национального удостоверяющего центра Минцифры России. На совместимых сайтах Schai проверяет соединение без отдельной установки этих сертификатов в систему.</p>
-            <p class="compatibility">Если сайт использует другой выпускающий сертификат и не передаёт его браузеру, соединение может не установиться.</p>
+            <p>В Schai Browser для Mac и Windows встроены корневой и два выпускающих сертификата Национального удостоверяющего центра Минцифры России. Устанавливать их в систему отдельно не нужно.</p>
+            <p class="compatibility">Начиная с версии 0.45.229, Schai может проверить цепочку доверия, даже если сайт не передал сертификат Russian Trusted Sub CA 2024.</p>
           </div>
         </div>
         <div class="cards">
@@ -117,36 +117,73 @@
     </section>
     <section class="wrap section assistant" id="assistant" aria-labelledby="features-title">
       <p class="eyebrow">Возможности Schai GPT</p>
-      <h2 id="features-title">Что можно поручить помощнику</h2>
+      <h2 id="features-title">Что можно поручить <span>помощнику</span></h2>
       <div class="cards tasks">
-        <article>
+        <article class="task-tabs">
+          <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
+            <rect class="pane" x="11" y="6" width="37" height="29" rx="5"/>
+            <rect class="front" x="4" y="13" width="37" height="29" rx="5"/>
+            <path d="M4 22h37M10 17.5h.5m4.5 0h.5"/>
+            <path class="accent" d="m26 28 21 8-9 3 5 8-5 3-5-9-5 7Z"/>
+          </svg>
           <h3>Работа во вкладках</h3>
-          <p>Агент переходит по ссылкам, выбирает пункты меню и заполняет формы в обычных вкладках. Если нужен вход, авторизуйтесь на сайте и напишите «готово» в чате.</p>
+          <p>Попросите агента найти данные в одной вкладке и заполнить форму в другой. Если сайт попросит войти, авторизуйтесь и напишите «готово».</p>
           <a href="https://schai.ru/help#tabs">Как выбрать вкладку</a>
         </article>
-        <article>
+        <article class="task-pdf">
+          <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
+            <path class="pane" d="M14 9h19l9 10v24a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4V13a4 4 0 0 1 4-4Z" transform="rotate(-10 26 28)"/>
+            <path class="front" d="M16 4h16l11 11v24a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z"/>
+            <path d="M32 4v8a3 3 0 0 0 3 3h8M19 16h6m-6 7h14m-14 7h7"/>
+            <g class="accent"><circle cx="37" cy="36" r="9"/><path d="m44 43 6 6" stroke-width="4"/></g>
+          </svg>
           <h3>Документы и PDF</h3>
-          <p>Приложите PDF с текстом и попросите найти сроки, суммы или условия договора. Schai GPT читает в том числе документы на русском языке.</p>
+          <p>Прикрепите договор в PDF и спросите, когда ждать поставку, сколько платить и какие условия действуют при возврате.</p>
           <a href="https://schai.ru/help#pdf">Как задать вопрос по PDF</a>
         </article>
-        <article>
+        <article class="task-code">
+          <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
+            <rect class="pane" x="8" y="7" width="42" height="33" rx="6"/>
+            <rect class="front" x="3" y="12" width="42" height="33" rx="6"/>
+            <path d="M3 21h42M10 16.5h.5m4.5 0h.5"/>
+            <path class="prompt" d="m12 28 6 5-6 5" stroke-width="3"/>
+            <path class="accent" d="M24 38h10" stroke-width="3"/>
+          </svg>
           <h3>Код и терминал</h3>
-          <p>Откройте проект, попросите найти ошибку, изменить файлы и запустить тесты. В браузер встроены Hermes Agent, DeepSeek Harness и терминал с PowerShell на Windows или zsh на Mac.</p>
+          <p>Поручите агенту исправить код и запустить тесты. Встроены Hermes Agent, DeepSeek Harness и терминал с PowerShell на Windows или zsh на Mac.</p>
           <a href="https://schai.ru/help#code">Как начать работу с кодом</a>
         </article>
-        <article>
+        <article class="task-apps">
+          <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
+            <rect class="pane" x="5" y="6" width="18" height="18" rx="4"/>
+            <rect class="front" x="5" y="30" width="18" height="18" rx="4"/>
+            <rect class="pane" x="29" y="30" width="18" height="18" rx="4"/>
+            <path class="accent" d="M38 3c1.8 8 3.5 9.7 12 12-8.5 2.3-10.2 4-12 12-1.8-8-3.5-9.7-12-12 8.5-2.3 10.2-4 12-12Z"/>
+          </svg>
           <h3>Приложения на компьютере</h3>
           <p>С вашего разрешения агент читает элементы окна, вводит текст и нажимает кнопки. На Mac включите для Schai «Универсальный доступ».</p>
           <a href="https://schai.ru/help#apps">Как дать разрешение</a>
         </article>
-        <article>
+        <article class="task-schedule">
+          <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
+            <rect class="front" x="4" y="10" width="39" height="34" rx="6"/>
+            <path d="M4 20h39M14 5v10M33 5v10"/>
+            <path d="M12 27h1m7 0h1m-9 7h1m7 0h1" stroke-width="3.2"/>
+            <g class="accent"><circle cx="38" cy="37" r="12"/><path d="M38 30v7l5 3"/></g>
+          </svg>
           <h3>Отчёты по расписанию</h3>
-          <p>Задайте время или интервал. Например, раз в час получайте сводку о загрузке процессора и памяти. Для запуска оставьте браузер открытым. Результат появится в карточке задания.</p>
+          <p>Настройте ежечасную сводку о загрузке процессора и памяти. Пока браузер открыт, новые отчёты появляются в карточке задания.</p>
           <a href="https://schai.ru/help#schedule">Как настроить расписание</a>
         </article>
-        <article>
+        <article class="task-chat">
+          <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
+            <path class="pane" d="M29 45h-1C15 45 5 37 5 26c0-10 10-19 22-19 13 0 22 9 22 19s-8 17-20 19Z"/>
+            <path class="front" d="M42 25c0 10-8 18-19 18q-4 0-8-1L5 47l3-11q-5-5-5-11C3 15 12 8 23 8s19 7 19 17Z"/>
+            <path d="M12 20h11m-11 7h6"/>
+            <path class="accent" d="m20 30 30-14-9 30-8-10 9-11-12 9Z"/>
+          </svg>
           <h3>Telegram и MAX</h3>
-          <p>Задайте личному боту вопрос о выбранной странице, узнайте объём свободной памяти на ПК или сохраните ответ в TXT. Для этого включите «Работу с телефона».</p>
+          <p>Включите «Работу с телефона». Через личного бота можно задать вопрос о выбранной странице, проверить память ПК или сохранить ответ в TXT.</p>
           <a href="/delegat.html">Как подключить бота и «Делегата»</a>
         </article>
       </div>
@@ -167,15 +204,15 @@
         <p>Для Mac на чипах M1 и новее или компьютеров с 64-разрядной Windows.</p>
         <div class="downloads">
           <div>
-            <a class="cta" id="download-link" data-download="mac" href="/desktop/Schai-0.45.228-mac-arm64.dmg">Скачать для Mac</a>
+            <a class="cta" id="download-link" data-download="mac" href="/desktop/Schai-0.45.229-mac-arm64.dmg">Скачать для Mac</a>
             <p class="platform">DMG · Apple Silicon</p>
           </div>
           <div>
-            <a class="cta windows" id="download-win" data-download="win" href="/desktop/Schai-0.45.228-win-x64-Setup.exe">Скачать для Windows</a>
+            <a class="cta windows" id="download-win" data-download="win" href="/desktop/Schai-0.45.229-win-x64-Setup.exe">Скачать для Windows</a>
             <p class="platform">EXE · Windows 10 и 11 x64</p>
           </div>
         </div>
-        <p class="platform" id="release-version">Версия 0.45.228</p>
+        <p class="platform" id="release-version">Версия 0.45.229</p>
         <p class="platform">Для первого запуска встроенных модулей оставьте не менее 3 ГБ свободного места. Отчёты и боты работают при открытом браузере. Для MAX нужен публичный HTTPS-адрес вебхука.</p>
         <p class="platform signing-note">Установщик Windows пока без подписи издателя. Версия для Mac подписана локально, без Apple Developer ID. <a href="https://github.com/derlyshven-ops/schai-browser/releases/latest">Контрольные суммы на GitHub</a></p>
       </div>
