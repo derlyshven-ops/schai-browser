@@ -25,6 +25,7 @@ class WindowsUI {
     delegate bool Visitor(IntPtr hwnd, IntPtr arg);
     [DllImport("user32.dll")] static extern bool EnumWindows(Visitor visit, IntPtr arg);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -169,8 +170,31 @@ class WindowsUI {
         Verify(w);
         return new { nodes, truncated=budget <= 0 || queue.Count > 0 };
     }
+    static object Stats() {
+        var hung = new HashSet<int>(Windows().Where(w=>IsHungAppWindow(w.handle)).Select(w=>w.pid));
+        var before = new Dictionary<string,double>();
+        var clock=Stopwatch.StartNew();
+        foreach (var p in Process.GetProcesses()) using (p) {
+            try { before[p.Id+":"+p.StartTime.Ticks]=p.TotalProcessorTime.TotalMilliseconds; }
+            catch (Exception) { continue; }
+        }
+        Thread.Sleep(400);
+        var rows = new List<object>();
+        foreach (var p in Process.GetProcesses()) using (p) {
+            try {
+                double prev;
+                if (!before.TryGetValue(p.Id+":"+p.StartTime.Ticks,out prev)) continue;
+                double delta=p.TotalProcessorTime.TotalMilliseconds-prev;
+                double cpu=Math.Max(0,100*delta/clock.Elapsed.TotalMilliseconds/Environment.ProcessorCount);
+                rows.Add(new {pid=p.Id,name=p.ProcessName,cpu=Math.Round(cpu,1),
+                    mb=Math.Round(p.WorkingSet64/1048576.0,1), hung=hung.Contains(p.Id)});
+            } catch (Exception) { continue; }
+        }
+        return new { rows };
+    }
     static object Run(Request req) {
-        if (req.action == "list") return new { apps=Windows().Select(w => new { w.name, w.pid, w.identity, w.path }).ToArray() };
+        if (req.action=="stats") return Stats();
+        if (req.action == "list") return new { apps=Windows().Select(w => new { w.name, w.pid, w.identity, w.path, hung=IsHungAppWindow(w.handle) }).ToArray() };
         if (req.action == "resolve" || req.action == "start") {
             string path = Resolve(req.query);
             if (req.action == "resolve") return new { path };
@@ -180,6 +204,22 @@ class WindowsUI {
         var window = Windows().FirstOrDefault(w => w.identity == req.identity);
         if (window == null) throw Changed();
         Verify(window);
+        if (req.action == "force_quit") {
+            using (var p = Process.GetProcessById(window.pid))
+            using (var self = Process.GetCurrentProcess()) {
+                // Open the handle first and recheck the selected window, process and lifetime.
+                var handle=p.Handle;
+                Verify(window);
+                if (!IsHungAppWindow(window.handle) || p.SessionId != self.SessionId ||
+                    p.SessionId == 0 || p.Id == self.Id || p.HasExited ||
+                    !window.identity.StartsWith(p.Id+":"+p.StartTime.ToFileTimeUtc()+":") ||
+                    window.path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows)+@"\",StringComparison.OrdinalIgnoreCase))
+                    throw Changed();
+                p.Kill();
+                if (!p.WaitForExit(3500)) throw new Exception("Завершение не подтверждено.");
+                return new { exited=true };
+            }
+        }
         if (req.action == "focus") {
             if (IsIconic(window.handle)) ShowWindowAsync(window.handle, 9);
             SetForegroundWindow(window.handle);

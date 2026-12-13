@@ -9064,6 +9064,9 @@ async function runChatMessage(
   const ac = beginChatRun();
   try {
   if (cloudChat) cloudService().check(cloudChat.tag);
+  const localTask = isSystem && !cloudChat && activeProject?.type!=='ssh';
+  const steps=[];
+  let completed=false;
   await handleUserMessage({
     text,
     conversationId: isSystem ? conversationId : null,
@@ -9085,6 +9088,8 @@ async function runChatMessage(
       if (ac.signal.aborted && event.type !== 'thinking_end' && event.type !== 'aborted') {
         return;
       }
+      if (localTask && event.type==='tool_result') steps.push({tool:event.tool,ok:event.ok});
+      if (event.type==='assistant' && event.content?.trim()) completed=true;
       if (event.type === 'assistant_delta') {
         emitChat({ ...event, conversationId });
         return;
@@ -9182,6 +9187,9 @@ async function runChatMessage(
       emitChat({ ...event, conversationId });
     },
   });
+  if (completed && !ac.signal.aborted && steps.length>=2) {
+    try { require('./agent/automation').get(userData()).learn(workspaceForAgent,text,steps); } catch {}
+  }
   } catch (err) {
     if (ac.signal.aborted) return { ok: true, aborted: true, conversationId };
     throw err;
@@ -9943,6 +9951,7 @@ function registerIpc() {
     'schai:system-ask',
     'schai:system-tabs',
     'schai:system-cloud',
+    'schai:system-automation',
     'schai:system-bots',
     'schai:system-bot-history',
     'schai:system-bot-send',
@@ -10293,6 +10302,10 @@ function registerIpc() {
   ipcMain.handle('schai:page-find', async (_e, action) => {
     requestFindBar(action === 'next' || action === 'prev' || action === 'close' ? action : 'open');
     return true;
+  });
+  ipcMain.handle('schai:system-automation', async (event,input={})=>{
+    if (!senderTab(event)?.isSystemAgent || event.senderFrame !== event.sender.mainFrame) throw Error('Откройте локального агента.');
+    return require('./agent/automation').get(userData()).dispatch(input);
   });
   ipcMain.handle('schai:system-cloud', async (event, input = {}) => {
     if (!senderTab(event)?.isSystemAgent) throw new Error('Откройте локального агента.');
@@ -12579,6 +12592,7 @@ if (gotTheLock) app.whenReady().then(async () => {
   // IPC must exist before the chrome window loads — otherwise every button
   // invoke fails and the renderer never recovers.
   registerIpc();
+  try { require('./agent/automation').get(userData()).start(); } catch { console.warn('Automation storage unavailable'); }
   // Show the window before proxy / adblock / extensions. session.setProxy can
   // hang on Windows — if we await it first, the app looks dead.
   createWindow();
@@ -12958,6 +12972,7 @@ if (gotTheLock) app.whenReady().then(async () => {
 app.on('will-quit', () => { void updater.installStagedOnQuit(); });
 
 app.on('before-quit', () => {
+  try { require('./agent/automation').get(userData()).stop(); } catch {}
   isQuitting = true;
 });
 

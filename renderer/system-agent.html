@@ -81,6 +81,7 @@
           <div class="chat-list" id="chatList"></div>
         </div>
         <div class="rail-foot">
+          <button type="button" class="btn-ghost" id="autoRail">Автоматизация</button>
           <button type="button" class="btn-ghost" id="openSetupBtn">ПК · SSH · Память</button>
           <p class="local-note" id="chatPrivacy">Чаты проекта хранятся на этом компьютере</p>
         </div>
@@ -537,6 +538,14 @@
     <script src="ide/at-mentions.js"></script>
     <script src="ide/inline-edit.js"></script>
     <script src="markdown.js"></script>
+    <dialog id="automation">
+      <header><strong>Автоматизация</strong><button type="button" id="autoClose" aria-label="Закрыть">×</button></header>
+      <nav><button data-pane="jobs">Расписание</button><button data-pane="skills">Навыки</button>
+        <button data-pane="bots">Telegram и MAX</button><button data-pane="monitor">Ресурсы</button></nav>
+      <section id="autoContent"></section>
+      <p role="status" id="autoNotice"></p>
+    </dialog>
+    <script src="automation.js"></script>
     <script src="system-agent.js"></script>
     <div id="agentTextPrompt" class="agent-text-prompt" hidden>
       <div class="agent-text-prompt-card">

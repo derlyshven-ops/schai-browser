@@ -31,8 +31,25 @@ jobs:
       - run: node scripts/build-win-ui.js --fixture
       - run: node scripts/build-win-ui.js
       - run: node scripts/test-windows-ui.js
-      - run: npm run build:win
+      - name: Restore portable engines
+        uses: actions/cache/restore@v4
+        id: engines
+        with:
+          path: |
+            build/engines.tar.gz
+            build/engines.json
+          key: windows-x64-${{ hashFiles('scripts/build-engines.js', 'scripts/engine-sources.js', 'scripts/dsh-dependencies.json') }}
+      - run: node scripts/build-engines.js
+        if: steps.engines.outputs.cache-hit != 'true'
       - run: node scripts/test-embedded.js
+      - uses: actions/cache/save@v4
+        if: steps.engines.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/engines.tar.gz
+            build/engines.json
+          key: ${{ steps.engines.outputs.cache-primary-key }}
+      - run: npx --no-install electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never
       - name: Install and test the packaged browser
         shell: pwsh
         run: |

@@ -68,14 +68,14 @@ async function install(dir, id, signal = AbortSignal.timeout(1200000)) {
   if (installed(dir, id) || jobs.has(folder)) return;
   if ((win && process.arch !== 'x64') || (!win && (process.platform !== 'darwin' || process.arch !== 'arm64')))
     throw Error('Поддерживаются Windows x64 и Mac с Apple Silicon.');
-  const progress = s => jobs.set(folder, s);
+  const progress = s => { console.log(id,s); jobs.set(folder, s); };
   progress('Подготовка папки');
   try {
     await fsp.mkdir(path.dirname(folder), {recursive:true, mode:0o700});
     // Keep a partial installation for diagnostics. Never remove the user's own profile.
     if (fs.existsSync(folder)) await fsp.rename(folder, folder + '.incomplete-' + Date.now());
     await fsp.mkdir(folder, {mode:0o700});
-    const env = { ...process.env, NO_COLOR:'1', UV_PYTHON_INSTALL_DIR:path.join(folder, 'python'),
+    const env = { ...process.env, UV_NO_PROGRESS:'1', NO_COLOR:'1', UV_PYTHON_INSTALL_DIR:path.join(folder, 'python'),
       UV_CACHE_DIR:path.join(folder,'cache'), npm_config_cache:path.join(folder,'cache') };
     const options = { cwd:folder, windowsHide:true, signal, env, maxBuffer: 8*1024*1024 };
     if (id === 'dsh') {

@@ -22,6 +22,9 @@ class SchaiFixture {
         panel.Children.Add(button);
         panel.Children.Add(choices);
         panel.Children.Add(output);
-        new Application().Run(new Window { Title="Schai test application", Width=380, Height=240, Content=panel });
+        var win=new Window { Title="Schai test application", Width=380, Height=240, Content=panel };
+        if (Array.IndexOf(Environment.GetCommandLineArgs(),"hang")>=0)
+            win.ContentRendered+=delegate { System.Threading.Thread.Sleep(40000); };
+        new Application().Run(win);
     }
 }

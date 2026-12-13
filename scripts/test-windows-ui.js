@@ -41,6 +41,7 @@ async function test() {
       app = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === child.pid);
     }
     assert(app, 'Missing fixture');
+    await assert.rejects(run('app_control',{action:'force_quit',app:app.name,windowId:app.windowId},ctx),/зависание/);
     let { windowId } = app;
     const snapshot = () => run('win_snapshot', { windowId }, ctx);
     const act = (ref, action, text) => run('win_action', { ref, action, text }, ctx);
@@ -100,6 +101,20 @@ async function test() {
     const again = (await run('win_apps', {}, ctx)).apps.find(w => w.pid === restarted.pid);
     assert(again, 'Missing restarted Notepad');
     await run('app_control', { action:'quit', app:again.name, windowId:again.windowId }, ctx);
+    const hung = spawn(path.resolve('build/SchaiFixture.exe'), ['hang'], {stdio:'ignore'});
+    try {
+      const stats=await require('../electron/agent/resources').monitor();
+      assert(stats.rows.some(r=>r.pid===hung.pid && r.mb>0));
+      let target;
+      for (let i=0;i<24 && !target?.hung;i++) {
+        await sleep(600);
+        target = (await run('win_apps',{},ctx)).apps.find(w=>w.pid===hung.pid);
+      }
+      assert(target?.hung,'Missing hung fixture');
+      const end=await run('app_control',{action:'force_quit',app:target.name,windowId:target.windowId},ctx);
+      assert(end.exited);
+      console.log('PASS process stats and confirmed termination of hung test window');
+    } finally {hung.kill();}
     console.log('PASS start and restart Notepad');
     console.log('PASS Windows UI Automation: window, consent, password exclusion, Unicode, button, menu, stale refs, quit');
   } finally { child.kill(); }

@@ -26,7 +26,7 @@ function request(params, signal) {
 }
 
 const labels = new Map([
-  ['start', 'Запустить'], ['quit', 'Закрыть окно'], ['restart', 'Перезапустить'],
+  ['force_quit','Принудительно завершить зависшее приложение'], ['start', 'Запустить'], ['quit', 'Закрыть окно'], ['restart', 'Перезапустить'],
   ['focus', 'Вывести на передний план'], ['press', 'Нажать'], ['show_menu', 'Раскрыть меню'],
   ['set_text', 'Заменить текст'],
 ]);
@@ -56,13 +56,13 @@ function windowsController(send, ask) {
       state.refs.clear();
       const { apps } = await call({ action: 'list' });
       state.windows = new Map(apps.map(w => [randomUUID(), w]));
-      return { apps: [...state.windows].map(([windowId, w]) => ({ windowId, name: w.name, pid: w.pid })) };
+      return { apps: [...state.windows].map(([windowId, w]) => ({ windowId, name: w.name, pid: w.pid, ...(w.hung?{hung:true}:{}) })) };
     }
 
     if (name === 'app_control') {
       const query = String(args.app || '').trim().replace(/\.exe$/i, '');
       const action = args.action || 'start';
-      if (!query || !['start', 'focus', 'quit', 'restart'].includes(action)) throw Error('Проверьте название и действие.');
+      if (!query || !['start', 'focus', 'quit', 'restart', 'force_quit'].includes(action)) throw Error('Проверьте название и действие.');
       state.refs.clear();
       const key = query.toLowerCase();
       const { apps } = await call({ action: 'list' });
@@ -71,10 +71,12 @@ function windowsController(send, ask) {
       if (args.windowId && (!selected || !matches.some(w => w.identity === selected.identity)))
         throw Error('Укажите имя процесса и актуальный windowId из win_apps.');
       if (!args.windowId && matches.length > 1) throw Error('Несколько окон. Выберите windowId из win_apps.');
+      if (action==='force_quit' && (!args.windowId || !selected?.hung || !apps.find(w=>w.identity===selected.identity)?.hung))
+        throw Error('Подтвердите зависание через win_apps и укажите windowId.');
       const op = action === 'start' && selected ? 'focus' : action;
       const appPath = selected?.path || (op === 'start' && (await call({ action: 'resolve', query })).path);
       if (!appPath) return { found: false, error: 'Приложение недоступно. Откройте его вручную и вызовите win_apps.' };
-      await confirm(labels.get(op) + ' в Windows', appPath + (selected ? '\nPID ' + selected.pid : ''));
+      await confirm(labels.get(op) + ' в Windows', appPath + (op==='force_quit'?'\nВсе окна процесса будут закрыты. Несохранённые данные будут потеряны.':'') + (selected ? '\nPID ' + selected.pid : ''));
       const result = await call({ action: op, identity: selected?.identity, query, path: appPath });
       if (op === 'focus' && !result.focused) throw Error('Windows не разрешила вывести окно на передний план.');
       return { found: true, appName: selected?.name || query, action: op, ...result };
@@ -112,4 +114,4 @@ function windowsController(send, ask) {
   };
 }
 
-module.exports = { runWindowsUi: windowsController(request, (...args) => require('./permissions').askPermission(...args)) };
+module.exports = { stats: signal=>request({action:'stats'},signal), runWindowsUi: windowsController(request, (...args) => require('./permissions').askPermission(...args)) };

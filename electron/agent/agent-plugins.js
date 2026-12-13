@@ -8,7 +8,7 @@ const PLUGINS = Object.freeze({
   'agent-team': { label: 'Команда субагентов', enabled: true },
   'mcp-discovery': { label: 'Поиск инструментов MCP', enabled: false },
 });
-const PLUGIN_TOOLS = new Set(['deep_analysis',teamDefinition.name, 'mcp_find_tools', 'mcp_use_tool']);
+const PLUGIN_TOOLS = new Set(['schedule_task','deep_analysis',teamDefinition.name, 'mcp_find_tools', 'mcp_use_tool']);
 
 function pluginSettings(config) {
   return Object.fromEntries(Object.entries(PLUGINS).map(([id, defaults]) => [
@@ -22,7 +22,8 @@ async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId, 
   const discovery = !ctx.planOnly && enabled['mcp-discovery'];
   const tools = new Map();
   const analysis = enabled.analysis && analyze && !ctx.planOnly && ctx.conversationId && !ctx.conversationId.startsWith('cloud:') && ctx.project?.type!=='ssh';
-  if (!analysis && !team && !discovery) return { tools, close: async () => {} };
+  const schedule=analyze && !ctx.planOnly && ctx.conversationId && !ctx.conversationId.startsWith('cloud:');
+  if (!schedule && !analysis && !team && !discovery) return { tools, close: async () => {} };
 
   const { Context } = await import('@deepseek-ai/cordis');
   const root = new Context();
@@ -38,6 +39,22 @@ async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId, 
     }, { inject: ['schaiTools'] }));
   }
   try {
+    if (schedule) await install(()=>({tools:[{
+      label:'Задание по расписанию',
+      definition:{name:'schedule_task',description:'Только по явной просьбе о регулярном текстовом отчёте. Без действий на ПК. Укажи время daily в формате ЧЧ:ММ или интервал minutes от 5 минут. Для отчёта о нагрузке выбери resources.',
+        parameters:{type:'object',properties:{prompt:{type:'string'},daily:{type:'string'},minutes:{type:'number'},resources:{type:'boolean'}},required:['prompt']}},
+      async execute(args){
+        const {plan,get}=require('./automation');
+        const job=plan(args);
+        const detail=[job.prompt,job.daily?'Каждый день в '+job.daily:'Каждые '+job.minutes+' мин.',
+          'Пока открыт Schai. Возможны расходы на запросы к модели.',
+          job.resources?'Модель получит имена процессов, PID и данные о нагрузке.':''].join('\n');
+        if (!(await confirmMcp({title:'Создать регулярное задание?',detail}))) throw Error('Создание отменено.');
+        ctx.signal?.throwIfAborted();
+        const state=await get(ctx.userDataPath).dispatch({...job,action:'create'});
+        return {result:{next:new Date(state.jobs[0].next).toISOString()},summary:'Создано. Ответы будут в разделе «Автоматизация».'};
+      },
+    }]}));
     if (analysis) {
       const used = new Set();
       await install(()=>({tools:[{

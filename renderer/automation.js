@@ -1,0 +1,150 @@
+'use strict';
+(()=>{
+  const $=id=>document.getElementById(id);
+  const modal=$('automation'),box=$('autoContent'),notice=$('autoNotice');
+  const api=input=>window.schaiSystem.automation(input);
+  let pane,revision=0,timer,sort='cpu';
+  function el(tag,text,parent=box){
+    const node=document.createElement(tag);
+    if(text!=null)node.textContent=text;
+    parent.append(node);
+    return node;
+  }
+  function button(title,parent,click) {
+    const b=el('button',title,parent);
+    b.type='button';
+    b.onclick=async()=>{
+      b.disabled=true;
+      try {await click();}catch(e){error(e);} finally {b.disabled=false;}
+    };
+    return b;
+  }
+  function field(parent,type,label) {
+    const input=el('input',null,parent);
+    input.type=type;
+    input.placeholder=label;
+    input.setAttribute('aria-label',label);
+    input.autocomplete='off';
+    return input;
+  }
+  function error(e){notice.textContent=String(e.message||e).split('Error: ').at(-1);}
+  const date=t=>new Date(t).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  async function change(input){
+    await api(input);
+    if(modal.open) await show(pane);
+  }
+  function check(parent,label,on){
+    const wrap=el('label',null,parent);
+    const input=field(wrap,'checkbox',label);
+    input.checked=!!on;
+    wrap.append(label);
+    return input;
+  }
+  function jobs(state) {
+    const panel=el('article');
+    el('strong','Новый отчёт',panel);
+    const prompt=el('textarea',null,panel);
+    prompt.maxLength=2000;
+    prompt.placeholder='Например, объясни, какие процессы сильнее всего нагружают компьютер';
+    const row=el('div',null,panel);
+    const repeat=el('select',null,row);
+    for(const [value,label] of [['day','Ежедневно в'],['interval','Интервал в минутах']])el('option',label,repeat).value=value;
+    const time=field(row,'time','Время запуска');
+    time.value='09:00';
+    const interval=field(row,'number','Минуты');
+    interval.hidden=true;interval.min=5;interval.max=43200;interval.value=60;
+    repeat.onchange=()=>{interval.hidden=repeat.value==='day';time.hidden=!interval.hidden;};
+    const resources=check(panel,'Передавать модели имена процессов, PID и нагрузку');
+    el('p','Задания используют выбранную модель, пока Schai открыт. Запросы могут быть платными. Результаты появятся здесь.',panel);
+    button('Создать задание',panel,()=>change({action:'create',prompt:prompt.value,resources:resources.checked,
+      ...interval.hidden?{daily:time.value}:{minutes:Number(interval.value)}})).className='primary';
+    const head=el('div');
+    el('strong','Мои задания · '+state.jobs.length,head);
+    button('Обновить',head,()=>show(pane));
+    for(const j of state.jobs){
+      const card=el('article');
+      el('strong',j.prompt,card);
+      el('p',(j.daily?'Ежедневно в '+j.daily:'Каждые '+j.minutes+' мин.')+' · '+
+        (j.running?'В работе':j.enabled?'Следующий запуск '+date(j.next):'На паузе'),card);
+      if(j.answer) {
+        const details=el('details',null,card);
+        el('summary','Последний ответ · '+date(j.last),details);
+        el('pre',j.answer,details);
+      }
+      const row=el('div',null,card);
+      button('Запустить',row,()=>change({action:'run',id:j.id})).disabled=j.running;
+      button(j.enabled?'Пауза':'Возобновить',row,()=>change({action:'toggle',id:j.id}));
+      button('Удалить',row,()=>{if(confirm('Удалить задание и ответ?'))return change({action:'delete',id:j.id});});
+    }
+  }
+  function skills(state) {
+    const panel=el('article');
+    const learn=check(panel,'Запоминать успешные последовательности действий',state.learning);
+    el('p','Schai учитывает частоту использования инструментов в похожих задачах того же проекта. Сохраняются категория и названия инструментов. Подтверждения действий остаются в силе.',panel);
+    learn.onchange=()=>change({action:'learn',enabled:learn.checked}).catch(error);
+    const names={code:'Разработка',system:'Система',browser:'Браузер',git:'Git',document:'Документы'};
+    for(const s of state.skills){
+      const row=el('article');
+      el('strong',names[s.topic]+' · '+s.count+' раз · '+date(s.last),row);
+      el('p',s.tools.join(' → '),row);
+      button('Забыть',row,()=>change({action:'forget',id:s.id}));
+    }
+    if(!state.skills.length) el('p','Здесь появятся последовательности из двух и более успешных действий.');
+  }
+  function bots(state){
+    el('p','Бот отвечает от вашего имени только указанному пользователю в личном чате, пока Schai открыт. Текст получает текущая модель. Доступ к компьютеру отключён.');
+    for (const kind of ['telegram','max']){
+      const panel=el('article');
+      el('strong',kind==='max'?'MAX':'Telegram',panel);
+      const link=state.links.find(l=>l.kind===kind);
+      if(link){
+        el('p','ID '+link.user+' · '+link.status,panel);
+        button('Отключить',panel,()=>change({action:'disconnect',kind}));
+        continue;
+      }
+      el('p',kind==='max'?'Направьте HTTPS-запросы с /schai/max на http://127.0.0.1:18473/schai/max. При подключении Schai зарегистрирует вебхук.':'Используйте отдельного бота без активного вебхука. Schai будет получать сообщения через Telegram API.',panel);
+      const token=field(panel,'password','Токен бота');
+      const user=field(panel,'text','Числовой ID пользователя');
+      const url=kind==='max'?field(panel,'url','https://домен/schai/max'):null;
+      button('Подключить',panel,()=>change({action:'connect',kind,token:token.value,user:user.value,url:url?.value}));
+    }
+  }
+  async function monitor(n) {
+    const stats=await api({action:'resources'});
+    if(n!==revision || !modal.open)return;
+    const pos=box.scrollTop;
+    box.replaceChildren();
+    const metrics=el('div');
+    for(const [name,value] of [['ЦП',stats.cpu+'%'],['Свободно ОЗУ',stats.freeGB+' / '+stats.memoryGB+' ГБ'],['Свободно на диске',stats.diskFreeGB+' ГБ']]) {
+      const card=el('article',null,metrics);el('small',name,card);el('strong',value,card);
+    }
+    const table=el('table');
+    const header=el('tr',null,table);
+    for(const [label,k] of [['Процесс','name'],['PID','pid'],['ЦП, %','cpu'],['ОЗУ, МБ','mb']]){
+      button(label+(sort===k?' ↓':''),el('th',null,header),()=>{sort=k;return show(pane);});
+    }
+    for(const p of stats.rows.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):b[sort]-a[sort]).slice(0,100)){
+      const row=el('tr',null,table);
+      for(const t of [p.name+(p.hung?' · не отвечает':''),p.pid,p.cpu,p.mb])el('td',t,row);
+    }
+    box.scrollTop=pos;
+    timer=setTimeout(()=>monitor(n).catch(error),3500);
+  }
+  async function show(next) {
+    pane=next;
+    const n=++revision;
+    clearTimeout(timer);
+    notice.textContent='';
+    box.replaceChildren();
+    for(const b of modal.querySelectorAll('[data-pane]'))b.setAttribute('aria-pressed',String(b.dataset.pane===next));
+    try {
+      if(pane==='monitor')return await monitor(n);
+      const state=await api({action:'state'});
+      if(revision===n)({jobs,skills,bots})[pane](state);
+    } catch(e){error(e);}
+  }
+  for(const b of modal.querySelectorAll('[data-pane]'))b.onclick=()=>show(b.dataset.pane);
+  for(const id of ['autoRail','automationOpen']) $(id).onclick=()=>{modal.showModal();void show('jobs');};
+  $('autoClose').onclick=()=>modal.close();
+  modal.onclose=()=>{clearTimeout(timer);++revision;box.replaceChildren();};
+})();

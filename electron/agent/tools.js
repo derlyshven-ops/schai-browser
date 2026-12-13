@@ -1175,7 +1175,7 @@ function toolDefs() {
     },
     {
       name: 'app_diagnostics',
-      description:
+      description: process.platform==='win32' ? 'Диагностика приложения по имени, CPU, память, зависание.' :
         'Разобраться, почему приложение на этом компьютере не работает — одним шагом, только чтение. ' +
         'Находит сам бандл приложения (даже если название написано с опечаткой), показывает: запущено ли ' +
         'оно и сколько процессов, последние отчёты о падениях с причиной краша, карантин Gatekeeper и ' +
@@ -1197,7 +1197,7 @@ function toolDefs() {
     },
     {
       name: 'process_diagnostics',
-      description:
+      description: process.platform==='win32' ? 'Поиск запущенных процессов Windows по имени или PID, загрузка и состояние окон.' :
         'Проверить локальный процесс, CLI-службу или Homebrew service, которые не являются .app: ' +
         'процессы, launchctl, brew services и путь исполняемого файла. Только чтение.',
       parameters: {
@@ -1269,7 +1269,7 @@ function toolDefs() {
     {
       name: 'app_control',
       description: process.platform === 'win32'
-        ? 'Запуск зарегистрированного приложения по имени, фокус, мягкое закрытие окна или перезапуск. Для открытого окна укажи имя из win_apps и windowId.'
+        ? 'Запуск зарегистрированного приложения по имени, фокус, мягкое закрытие окна или перезапуск. force_quit доступно только для зависшего окна (hung=true) по явному запросу пользователя. Для открытого окна укажи имя из win_apps и windowId.'
         :
         'Запустить, вывести на передний план, закрыть или перезапустить установленное приложение на этом Mac. ' +
         'Сам находит .app по названию и исправляет небольшие опечатки. Используй, когда пользователь ' +
@@ -1281,7 +1281,7 @@ function toolDefs() {
           ...(process.platform === 'win32' ? { windowId: { type: 'string' } } : {}),
           action: {
             type: 'string',
-            enum: ['start', 'focus', 'quit', 'restart'],
+            enum: ['start', 'focus', 'quit', 'restart', ...(process.platform==='win32'?['force_quit']:[])],
             description: 'start (по умолчанию), focus, quit или restart',
           },
         },
@@ -1337,7 +1337,7 @@ function toolDefs() {
     },
     {
       name: 'system_diagnostics',
-      description:
+      description: process.platform==='win32' ? 'Мониторинг CPU, ОЗУ, диска, зависаний и ресурсоёмких процессов Windows.' :
         'Одним шагом проверить ресурсы этого компьютера: свободное место, общую и свободную память, ' +
         'load average, uptime, батарею и процессы с наибольшими CPU/RAM. Только чтение. Используй для ' +
         '«что грузит Mac / сколько памяти или места / Mac тормозит», а не app_diagnostics.',
@@ -2732,6 +2732,7 @@ async function executeTool(name, args, ctx) {
       };
     }
     case 'app_diagnostics': {
+      if (process.platform==='win32') return require('./resources').report(args.app,ctx.signal);
       const query = String(args.app || '').trim();
       if (!query) throw new Error('Укажите название приложения');
       const cwd = safeCwd(workspace);
@@ -2821,6 +2822,7 @@ async function executeTool(name, args, ctx) {
       return report;
     }
     case 'process_diagnostics': {
+      if (process.platform==='win32') return require('./resources').report(args.query,ctx.signal);
       const query = String(args.query || '').trim();
       if (!query || !/^[a-z0-9а-яё._+\-\s]{2,80}$/i.test(query)) {
         throw new Error('Укажите безопасное имя процесса или службы');
@@ -3000,6 +3002,7 @@ async function executeTool(name, args, ctx) {
       };
     }
     case 'system_diagnostics': {
+      if (process.platform==='win32') return require('./resources').report('',ctx.signal);
       const read = async (cmd, cmdArgs, limit = 3000) => {
         try {
           const out = await execFileAsync(cmd, cmdArgs, {
@@ -3785,6 +3788,7 @@ function summarizeToolResult(name, result) {
     ];
     return lines.filter(Boolean).join('\n');
   }
+  if (result?.resourceReport) return result.resourceReport;
   if (name === 'system_diagnostics') {
     return [
       `Ресурсы компьютера (${result.os})`,

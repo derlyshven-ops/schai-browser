@@ -1,0 +1,123 @@
+'use strict';
+const http = require('node:http');
+const {randomBytes,timingSafeEqual} = require('node:crypto');
+const maxApi='https://platform-api2.max.ru';
+function incoming(kind,m,user) {
+  if (!m || m.sender?.is_bot || m.from?.is_bot) return '';
+  if (kind==='telegram') {
+    if (m.chat?.type!=='private' || String(m.from?.id)!==user || String(m.chat.id)!==user) return '';
+    return String(m.text||'').trim().slice(0,6000);
+  }
+  if (m.recipient?.chat_type!=='dialog' || String(m.sender?.user_id)!==user) return '';
+  return String(m.body?.text||'').trim().slice(0,6000);
+}
+function credentials(input) {
+  const user=String(input.user||'').trim(),token=String(input.token||'').trim();
+  if (!/^[1-9]\d{0,15}$/.test(user) || !Number.isSafeInteger(Number(user))) throw Error('Нужен числовой ID пользователя.');
+  if (!['telegram','max'].includes(input.kind) || !/^[\w:.-]{15,512}$/.test(token)) throw Error('Проверьте токен.');
+  const link={user,token,since:Date.now()};
+  if (input.kind==='max') {
+    const url=new URL(input.url);
+    if (url.protocol!=='https:' || url.username || url.password || url.search || url.hash || url.pathname!=='/schai/max')
+      throw Error('Нужен публичный адрес https://домен/schai/max');
+    Object.assign(link,{url:url.href,secret:randomBytes(32).toString('hex'),seen:[]});
+  }
+  return link;
+}
+function gateway({ask,save,fetcher=fetch}) {
+  const live=new Map();
+  async function api(kind,link,endpoint,method='GET',body,signal) {
+    const tg=kind==='telegram';
+    const res=await fetcher((tg?'https://api.telegram.org/bot'+link.token:maxApi)+endpoint,{
+      method,redirect:'error',headers:{'Content-Type':'application/json',...tg?{}:{Authorization:link.token}},
+      body:body&&JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(35000)]):AbortSignal.timeout(15000)});
+    if(!res.ok) throw Error('API '+res.status);
+    const data=await res.json();
+    if (data.ok===false || data.success===false) throw Error('API');
+    return data;
+  }
+  function stop(kind) {
+    const current=live.get(kind);
+    live.delete(kind);
+    current?.ac.abort();
+    current?.server?.close();
+    current?.server?.closeAllConnections();
+  }
+  async function start(kind,link,register=false) {
+    stop(kind);
+    const current={ac:new AbortController(),status:'Подключение',queue:Promise.resolve(),pending:0};
+    live.set(kind,current);
+    const signal=current.ac.signal;
+    function receive(message) {
+      const text=incoming(kind,message,link.user);
+      if (!text || current.pending>=8 || signal.aborted) return;
+      current.pending++;
+      current.queue=current.queue.then(async()=>{
+        signal.throwIfAborted();
+        const result=await ask([{role:'system',content:'Текстовый диалог Schai GPT. Нет доступа к компьютеру, файлам и управлению заданиями.'},
+          ...(current.history||[]),{role:'user',content:text}],AbortSignal.any([signal,AbortSignal.timeout(120000)]));
+        signal.throwIfAborted();
+        const reply=result.slice(0,3900);
+        const telegram=kind==='telegram';
+        await api(kind,link,telegram?'/sendMessage':'/messages?user_id='+link.user,'POST',
+          telegram?{chat_id:link.user,text:reply}:{text:reply},signal);
+        current.history=[...(current.history||[]),{role:'user',content:text},{role:'assistant',content:reply}].slice(-8);
+        current.status='Ответ отправлен';
+      }).catch(()=>{current.status='Ошибка ответа'}).finally(()=>current.pending--);
+    }
+    if(kind==='telegram') {
+      await api(kind,link,'/getMe','GET',undefined,signal);
+      current.status='Подключён';
+      void (async()=>{
+        while(!signal.aborted) {
+          try {
+            const {result}=await api(kind,link,'/getUpdates','POST',{offset:link.offset??-1,timeout:20,allowed_updates:['message']},signal);
+            for(const row of result) {
+              if (signal.aborted || row.update_id<(link.offset||0)) continue;
+              link.offset=row.update_id+1;
+              save();
+              if(row.message?.date*1000>=link.since) receive(row.message);
+            }
+            if(current.status==='Ошибка подключения') current.status='Подключён';
+          } catch {
+            current.status='Ошибка подключения';
+            await require('node:timers/promises').setTimeout(8000,null,{signal,ref:false}).catch(()=>{});
+          }
+        }
+      })();
+      return;
+    }
+    const server=current.server=http.createServer(async(req,res)=>{
+      const secret=Buffer.from(req.headers['x-max-bot-api-secret']||'');
+      const expected=Buffer.from(link.secret);
+      if (req.method!=='POST'||req.url!=='/schai/max'||secret.length!==expected.length||!timingSafeEqual(secret,expected))
+        return res.writeHead(403).end();
+      try {
+        let raw='';
+        req.setEncoding('utf8');
+        for await (const part of req) {
+          raw+=part;
+          if(raw.length>100000) return res.writeHead(413).end();
+        }
+        const event=JSON.parse(raw);
+        const mid=event.message?.body?.mid;
+        if (event.update_type==='message_created' && typeof mid==='string' && mid.length<200 &&
+            !link.seen.includes(mid) && event.timestamp>=link.since && incoming('max',event.message,link.user)) {
+          link.seen=[...link.seen,mid].slice(-256);
+          save();
+          receive(event.message);
+        }
+        res.writeHead(200).end();
+      } catch {res.writeHead(400).end();}
+    });
+    await new Promise((ok,fail)=>server.once('error',fail).listen(18473,'127.0.0.1',ok));
+    if(register) await api(kind,link,'/subscriptions','POST',{url:link.url,secret:link.secret,update_types:['message_created']},signal);
+    current.status='Webhook · 127.0.0.1:18473';
+  }
+  return {start,stop,status:kind=>live.get(kind)?.status||'Отключён',
+    async remove(kind,link) {
+      if(kind==='max') await api(kind,link,'/subscriptions?url='+encodeURIComponent(link.url),'DELETE');
+      stop(kind);
+    }};
+}
+module.exports={gateway,incoming,credentials};

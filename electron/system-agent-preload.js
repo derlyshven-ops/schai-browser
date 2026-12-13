@@ -11,6 +11,7 @@ try {
 
 contextBridge.exposeInMainWorld('schaiSystem', {
   platform: process.platform,
+  automation: input => ipcRenderer.invoke('schai:system-automation',input),
   cloud: (input) => ipcRenderer.invoke('schai:system-cloud', input),
   onCloudReset: cb => ipcRenderer.on('schai:cloud-reset', () => cb()),
   listTabs: () => ipcRenderer.invoke('schai:system-tabs'),
