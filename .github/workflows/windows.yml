@@ -16,7 +16,24 @@ on:
 permissions:
   contents: read
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: node scripts/prepare-win-dependencies.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-win
+          path: build/dsh-win.tar.gz
+          compression-level: 0
+          retention-days: 1
   build:
+    needs: dependencies
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -38,8 +55,15 @@ jobs:
           path: |
             build/engines.tar.gz
             build/engines.json
-          key: windows-x64-${{ hashFiles('scripts/build-engines.js', 'scripts/engine-sources.js', 'scripts/dsh-dependencies.json') }}
+          key: windows-x64-${{ hashFiles('scripts/build-engines.js', 'scripts/engine-sources.js', 'scripts/dsh-dependencies.json', 'scripts/prepare-win-dependencies.js') }}
+      - uses: actions/download-artifact@v4
+        if: steps.engines.outputs.cache-hit != 'true'
+        with:
+          name: dsh-win
+          path: build
       - run: node scripts/build-engines.js
+        env:
+          SCHAI_WIN_GRAPH: '1'
         if: steps.engines.outputs.cache-hit != 'true'
       - run: node scripts/test-embedded.js
       - uses: actions/cache/save@v4

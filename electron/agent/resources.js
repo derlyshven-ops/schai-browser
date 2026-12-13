@@ -12,9 +12,10 @@ async function monitor(signal) {
   if (process.platform==='win32') ({rows}=await require('./windows-ui').stats(signal));
   else {
     const {stdout}=await run('/bin/ps',['-Ao','pid,pcpu,rss,comm'],{signal,maxBuffer:4e6,env:{LC_ALL:'C'}});
+    const cores=Math.max(os.cpus().length,1);
     rows=stdout.split('\n').flatMap(line=>{
       const m=line.match(/^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(.+)$/);
-      return m?[{pid:+m[1],cpu:+(+m[2]/os.cpus().length).toFixed(1),mb:Math.round(+m[3]/1024),name:path.basename(m[4])}]:[];
+      return m?[{pid:+m[1],cpu:+(+m[2]/cores).toFixed(1),mb:Math.round(+m[3]/1024),name:path.basename(m[4])}]:[];
     });
     await require('node:timers/promises').setTimeout(400,null,{signal});
   }

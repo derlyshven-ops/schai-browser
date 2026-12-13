@@ -88,18 +88,19 @@ async function runtimeCommand(ctx, ask, locate, execute = invoke) {
     title: 'Разрешить дополнительный анализ в Schai GPT?',
     detail: [command.name, cwd,
       command.query ? command.name + ' может загрузить настройки проекта и передать контекст выбранной модели Schai. Разрешайте только для доверенного проекта.' : 'Результат попадёт в историю этого чата.',
-      command.query && command.query.slice(0, 800) + (command.query.length > 800 ? '…' : '')].filter(Boolean).join('\n'),
+      command.query && command.query].filter(Boolean).join('\n'),
     dangerous: true, remember: false,
   });
   ctx.signal?.throwIfAborted();
   if (!ok) return 'Запуск отменён.';
-  ctx.onEvent({ type: 'status', content: 'Ожидаю ответ ' + command.name + '…' });
+  ctx.onEvent({ type: 'status', content: 'Готовлю встроенные инструменты Schai GPT…' });
   const [file,...prefix] = locate ? await locate() : (await require('./bundled-engines').bundled(ctx.userDataPath))[id];
   command.args = [...prefix,...command.args];
   if (locate) return execute(file,command,cwd,ctx.signal);
   const hash = createHash('sha256').update(cwd+'\0'+ctx.conversationId).digest('hex').slice(0,20);
   const home = path.join(ctx.userDataPath,'agents',id,hash);
   await fs.mkdir(home,{recursive:true,mode:0o700});
+  ctx.signal?.throwIfAborted();
   const bridge = command.query && await require('./engine-bridge').connect(home,
     ctx.modelRequest || ((messages,signal)=>require('./orchestrator').modelRequest(ctx.userDataPath,messages,signal)),ctx.signal);
   try {

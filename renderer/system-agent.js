@@ -2343,8 +2343,14 @@ function autosizeComposer() {
 }
 els.input.addEventListener('input', autosizeComposer);
 
-window.schaiSystem.onSeedQuery((text) => {
-  if (cloudMode) { els.input.value = text; return; }
+window.schaiSystem.onSeedQuery(async (text) => {
+  await agentReady;
+  if (cloudMode || activeBot || busy || pendingAttachments.length || els.input.value.trim()) {
+    els.input.value = [els.input.value,text].filter(Boolean).join('\n');
+    autosizeComposer();
+    focusComposer();
+    return;
+  }
   void ask(text);
 });
 
@@ -2426,7 +2432,7 @@ async function init() {
   focusComposer();
 }
 
-void init();
+const agentReady = init().catch(e=>appendStatus(e.message));
 
 // Остаток токенов — сразу при открытии окна, не только из настроек.
 void refreshBillingTokens();

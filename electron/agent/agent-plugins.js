@@ -3,12 +3,13 @@
 const { teamDefinition, normalizeTasks, runTeamReview, boardSummary } = require('./team-review');
 const { createMcpDiscovery } = require('./mcp-discovery');
 
+const guides=['systematic-debugging','test-driven-development','requesting-code-review','simplify-code','spike'];
 const PLUGINS = Object.freeze({
   'analysis': { label: 'Расширенный анализ', enabled: true },
   'agent-team': { label: 'Команда субагентов', enabled: true },
   'mcp-discovery': { label: 'Поиск инструментов MCP', enabled: false },
 });
-const PLUGIN_TOOLS = new Set(['schedule_task','deep_analysis',teamDefinition.name, 'mcp_find_tools', 'mcp_use_tool']);
+const PLUGIN_TOOLS = new Set(['development_guide','schedule_task','deep_analysis',teamDefinition.name, 'mcp_find_tools', 'mcp_use_tool']);
 
 function pluginSettings(config) {
   return Object.fromEntries(Object.entries(PLUGINS).map(([id, defaults]) => [
@@ -21,8 +22,8 @@ async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId, 
   const team = !!runReview && !!ctx.conversationId && enabled['agent-team'];
   const discovery = !ctx.planOnly && enabled['mcp-discovery'];
   const tools = new Map();
-  const analysis = enabled.analysis && analyze && !ctx.planOnly && ctx.conversationId && !ctx.conversationId.startsWith('cloud:') && ctx.project?.type!=='ssh';
-  const schedule=analyze && !ctx.planOnly && ctx.conversationId && !ctx.conversationId.startsWith('cloud:');
+  const analysis = enabled.analysis && analyze && !ctx.planOnly && ctx.conversationId && ctx.project?.type!=='ssh';
+  const schedule=analyze && !ctx.planOnly && ctx.conversationId;
   if (!schedule && !analysis && !team && !discovery) return { tools, close: async () => {} };
 
   const { Context } = await import('@deepseek-ai/cordis');
@@ -56,6 +57,16 @@ async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId, 
       },
     }]}));
     if (analysis) {
+      await install(()=>({tools:[{
+        label:'Методика разработки',
+        definition:{name:'development_guide',description:'Загрузи встроенную методику для диагностики ошибки, TDD, ревью, упрощения кода или проверки гипотезы. Применяй подходящие шаги с разрешениями Schai.',
+          parameters:{type:'object',properties:{name:{type:'string',enum:guides}},required:['name']}},
+        async execute({name}) {
+          if (!guides.includes(name)) throw Error('Выберите встроенную методику.');
+          const body=await require('node:fs/promises').readFile(require('node:path').join(__dirname,'guides',name+'.md'),'utf8');
+          return {result:body,summary:'Загружено · '+name};
+        },
+      }]}));
       const used = new Set();
       await install(()=>({tools:[{
         label:'Расширенный анализ',

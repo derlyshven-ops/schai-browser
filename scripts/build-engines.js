@@ -30,8 +30,12 @@ async function build() {
   fs.cpSync(src,join(stage,'hermes'),{...opts,filter:p=>opts.filter(p) &&
     !(path.dirname(p)===src && ['apps','tests','contributors','website','.github','benchmarks'].includes(path.basename(p)))});
   fs.writeFileSync(join(dest,'schai-hermes.pth'),path.relative(dest,join(stage,'hermes'))+'\n');
-  fs.cpSync(join(d,'node_modules'),join(stage,'dsh/node_modules'),opts);
-  fs.copyFileSync(installed(dir,'dsh')[0],join(stage,win?'dsh/node.exe':'dsh/node'));
+  const nodeBinary=installed(dir,'dsh')[0];
+  if (win && !process.argv[2]) {
+    fs.mkdirSync(join(stage,'dsh'));
+    fs.renameSync(join(d,'node_modules'),join(stage,'dsh/node_modules'));
+  } else fs.cpSync(join(d,'node_modules'),join(stage,'dsh/node_modules'),opts);
+  fs.copyFileSync(nodeBinary,join(stage,win?'dsh/node.exe':'dsh/node'));
   fs.copyFileSync(join(d,nodeFolder,'LICENSE'),join(stage,'dsh/LICENSE.node'));
   const env = {...process.env,HERMES_HOME:join(dir,'test-profile'),DSH_HOME:join(dir,'dsh-profile'),PYTHONUTF8:'1'};
   for (const [id,bin,...args] of [

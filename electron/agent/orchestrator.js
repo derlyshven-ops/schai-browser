@@ -2863,6 +2863,8 @@ async function runApiAgent(ctx, selection) {
   }
   const extraBlocks = [
     learned,
+    ctx.toolProfile==='system' && !ctx.planOnly && pluginSettings(config).analysis && ctx.project?.type!=='ssh'
+      ? 'Для сложной отладки, TDD, ревью и рефакторинга используй development_guide. При спорном плане или сложной ошибке проверь выводы через deep_analysis. Не копируй секреты в запрос. Ты сам отвечаешь за действия и их проверку.' : '',
     ctx.reviewOnly ? 'Ты независимый субагент по проверке локального проекта. Читай файлы в пределах проекта и верни конкретные замечания с путями. Если существенных проблем нет, скажи, что удалось проверить.' : '',
     ctx.teamOnly ? 'Пользователь запустил команду субагентов. Вызови team_review с двумя–четырьмя самостоятельными подзадачами. Укажи зависимости только там, где действительно нужны выводы другой проверки. После выполнения объедини фактические результаты и отметь непроверенное.' : '',
     ctx.planOnly && !ctx.reviewOnly && !ctx.teamOnly ? 'Режим планирования для этого задания. Изучи проект через доступные инструменты чтения. Верни план с файлами, шагами и проверками. Заверши ответ предложением приступить после отдельной команды пользователя.' : '',
@@ -2947,7 +2949,7 @@ async function runApiAgent(ctx, selection) {
   const plugins = ctx.toolProfile === 'system' && !ctx.reviewOnly
     ? await openAgentPlugins(ctx, config, {
       analyze: (mode,question) => require('./local-runtimes').runtimeCommand({
-        ...ctx, attachments:[], text:'/'+mode+' run '+question,
+        ...ctx, conversationId:'analysis:'+ctx.conversationId, attachments:[], text:'/'+mode+' run '+question,
       },askPermission),
       runReview: ctx.allowTeam ? executeReview : undefined,
       engineId,
@@ -3270,7 +3272,9 @@ async function modelRequest(dir,messages,signal) {
   } else {
     const tokens = await ensureFreshTokens(dir);
     if (!tokens?.access_token && !tokens?.api_key) throw Error('Войдите в Schai GPT.');
-    response = await askModel({...opts,model:getModel(model).id,classic:isClassicModel(model),tokens});
+    const classic=isClassicModel(model);
+    if(classic) opts.messages=messages.map(m=>m.role==='system'?{role:'user',content:'[Инструкция] '+m.content}:m);
+    response = await askModel({...opts,model:getModel(model).id,classic,tokens});
   }
   if (!response?.content?.trim()) throw Error('Модель не вернула текст.');
   return response.content.trim();

@@ -65,10 +65,12 @@ async function connect(home,ask,signal) {
   try {
     await new Promise((ok,fail)=>server.once('error',fail).listen(prev?.port||0,'127.0.0.1',ok));
     const port=server.address().port;
-    ports.set(home,{token,port});
+    const entry={token,port};
+    ports.set(home,entry);
+    setTimeout(()=>{if(ports.get(home)===entry && !active.has(home)) ports.delete(home);},900000).unref();
     const url='http://127.0.0.1:'+port;
     const env = {DEEPSEEK_BASE_URL:url, DEEPSEEK_API_KEY:token, OPENAI_BASE_URL:url+'/v1',OPENAI_API_KEY:token};
-    await fs.writeFile(path.join(home,'config.yaml'),'model:\n  default: schai\n  provider: custom\n  base_url: '+url+'/v1\n  api_key: '+token+'\n',{mode:0o600});
+    await fs.writeFile(path.join(home,'config.yaml'),'gateway:\n  unmanaged_idle_exit_seconds: 5\nmodel:\n  default: schai\n  provider: custom\n  base_url: '+url+'/v1\n  api_key: '+token+'\n',{mode:0o600});
     return {env,close};
   } catch(e) {close();throw e;}
 }

@@ -3609,6 +3609,7 @@ function bind() {
   document.getElementById('backBtn').addEventListener('click', () => window.schai.goBack());
   document.getElementById('forwardBtn').addEventListener('click', () => window.schai.goForward());
   document.getElementById('reloadBtn').addEventListener('click', () => window.schai.reload());
+  document.getElementById('schaiChat').addEventListener('click', () => window.schai.openSystemAgent());
   document.getElementById('agentToggle').addEventListener('click', () => window.schai.toggleAgent());
 
   document.getElementById('zoomInBtn')?.addEventListener('click', async () => {

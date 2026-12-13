@@ -81,6 +81,10 @@ async function install(dir, id, signal = AbortSignal.timeout(1200000)) {
     if (id === 'dsh') {
       progress('Загрузка Node.js');
       await unpack(folder, 'node', options);
+      if (win && process.env.SCHAI_WIN_GRAPH==='1') {
+        progress('Extracting Windows npm dependencies');
+        await run(path.join(process.env.SystemRoot,'System32/tar.exe'),['-xf',path.resolve('build/dsh-win.tar.gz')],options);
+      } else {
       const lock = require('./dsh-dependencies.json');
       await fsp.writeFile(path.join(folder,'package.json'), JSON.stringify({...lock.packages[''], private:true}));
       await fsp.writeFile(path.join(folder,'package-lock.json'), JSON.stringify(lock));
@@ -88,6 +92,7 @@ async function install(dir, id, signal = AbortSignal.timeout(1200000)) {
       const npm = path.join(folder,nodeFolder,win ? 'node_modules' : 'lib/node_modules','npm/bin/npm-cli.js');
       progress('Установка DeepSeek Harness');
       await run(nodeExe,[npm,'ci','--ignore-scripts','--no-audit','--no-fund'],options);
+      }
     } else {
       progress('Загрузка uv');
       await unpack(folder,'uv',options);

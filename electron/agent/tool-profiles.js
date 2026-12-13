@@ -60,6 +60,7 @@ const CORE_TOOLS = new Set([
   'rules_read',
   'mcp_list_tools',
   'mcp_call',
+  'development_guide',
   'deep_analysis',
   'schedule_task',
   'team_review',

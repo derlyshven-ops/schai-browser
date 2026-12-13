@@ -35,3 +35,4 @@ scripts/nightly/backup-*/
 dist-win/
 
 /build/engines.*
+/build/dsh-win.tar.gz

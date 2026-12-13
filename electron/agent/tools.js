@@ -83,6 +83,7 @@ function startBackgroundProcess(shellLine, cwd, workspace, args = {}) {
     env: { ...process.env, FORCE_COLOR: '0', CI: '1' },
   });
   fsSync.closeSync(fd);
+  child.once('error',()=>backgroundProcesses.delete(child.pid));
   child.unref();
   const pid = child.pid;
   backgroundProcesses.set(pid, { command: shellLine, cwd, logPath, startedAt: Date.now() });
@@ -2444,7 +2445,9 @@ async function executeTool(name, args, ctx) {
         const known = backgroundProcesses.get(pid);
         if (!known) throw new Error(`Процесс ${pid} не запускался этим агентом`);
         try {
-          process.kill(-pid, 'SIGTERM');
+          if (process.platform==='win32') {
+            await execFileAsync(path.join(process.env.SystemRoot,'System32/taskkill.exe'),['/pid',String(pid),'/t','/f'],{windowsHide:true});
+          } else process.kill(-pid, 'SIGTERM');
         } catch (_) {
           try {
             process.kill(pid, 'SIGTERM');
@@ -2515,7 +2518,7 @@ async function executeTool(name, args, ctx) {
         const run = process.platform === 'win32' ? require('./pty').shell(shellLine) : sandboxed('/bin/sh', ['-c', shellLine], args);
         try {
           const { stdout, stderr } = await execFileAsync(run.file, run.args, {
-            timeout: shellTimeout,
+            windowsHide:true, timeout: shellTimeout,
             maxBuffer: 4 * 1024 * 1024,
             cwd: shellCwd,
             shell: false,

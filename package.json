@@ -7,6 +7,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-tool-todo": "0.2.2-rc.5",
     "@xenova/transformers": "^2.17.2",
     "@xterm/addon-fit": "0.10.0",
     "@xterm/xterm": "5.5.0",

@@ -7,7 +7,7 @@
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob: data:; img-src 'self' data: blob: file:; media-src 'self' blob: file:; frame-src 'self' file: blob:; font-src 'self' data:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Schai Agent</title>
+    <title>Schai GPT</title>
     <link rel="stylesheet" href="system-agent.css" />
     <link
       rel="stylesheet"
@@ -19,12 +19,12 @@
     <header class="topbar" aria-label="Верхняя панель">
       <div class="topbar-left">
         <span class="topbar-logo" data-open-schai title="Открыть schai.ru" role="link" tabindex="0"><span class="dot"></span></span>
-        <span class="topbar-app">Schai Agent</span>
+        <span class="topbar-app">Schai GPT</span>
         <span class="topbar-sep" aria-hidden="true">/</span>
         <button type="button" class="chip" id="topProjectBtn" title="Проект"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span id="topProjectName">Проект</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       </div>
       <div class="topbar-right">
-        <button type="button" class="chip" id="openWebGptBtn" title="Открыть веб-версию Schai GPT с облачными чатами и настройками">Schai GPT</button>
+        <button type="button" class="chip" id="openWebGptBtn" title="Открыть веб-версию Schai GPT с облачными чатами и настройками">Веб-версия</button>
         <span class="pill pill-ok billing-tokens" id="billingTokens" title="Остаток токенов на schai.ru" aria-live="polite"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span id="billingTokensText">токены: —</span></span>
         <button type="button" class="btn-primary btn-compact" id="openTariffsBtn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Токены</button>
         <button type="button" class="chip chip-profile" id="profileChip" title="Профиль на schai.ru"><span class="avatar" id="profileAvatar">S</span><span id="profileName">schai.ru</span><span id="billingStatus" hidden>Агент работает через аккаунт schai.ru</span></button>

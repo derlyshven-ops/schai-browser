@@ -13,8 +13,10 @@ function interactive(cwd, command) {
     ? { file:powershell, args:['-NoLogo','-NoProfile','-NoExit','-Command',utf8] }
     : { file:'/bin/zsh', args:['-l'] };
   const pty = require('node-pty');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    !/^SCHAI_.*(?:TOKEN|KEY|PASSWORD|SECRET|AUTO_ALLOW|E2E)|^ELECTRON_RUN_AS_NODE$/i.test(key)));
   const term = pty.spawn(spec.file, spec.args, {
-    cwd, cols:100, rows:26, name:'xterm-256color', env:{...process.env, TERM:'xterm-256color'},
+    cwd, cols:100, rows:26, name:'xterm-256color', env:{...env, TERM:'xterm-256color'},
   });
   return term;
 }

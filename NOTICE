@@ -8,3 +8,9 @@ electron/THIRD_PARTY_NOTICES.md and electron/licenses/.
 This product includes code adapted from DeepSeek Harness,
 Copyright 2026 DeepSeek, licensed under MIT. See electron/THIRD_PARTY_NOTICES.md
 and electron/licenses/deepseek-harness-LICENSE.txt.
+
+Includes Hermes Agent and selected development skills from Nous Research
+(v1.0.3, commit 0d1146454c1f98757ec420f14ab480c29dc8367e), licensed under
+MIT. See electron/licenses/hermes-LICENSE.txt and per-skill front matter.
+The embedded archive includes upstream licenses for Hermes Agent, Python,
+DeepSeek Harness, Node.js and their installed dependencies.

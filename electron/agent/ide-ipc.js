@@ -200,7 +200,7 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
   ipcMain.handle('schai:ide-term-write',(e,p)=>terminals.writeSession(owned(e,p.id),p.data));
   ipcMain.handle('schai:ide-term-run',(e,p)=>terminals.runCommand(owned(e,p.id),p.command));
   ipcMain.handle('schai:ide-term-kill',(e,id)=>terminals.killSession(owned(e,id)));
-  ipcMain.handle('schai:ide-term-list', async () => terminals.listSessions());
+  ipcMain.handle('schai:ide-term-list', e=>terminals.listSessions().filter(s=>terminals.getSession(s.id)?.owner===e.sender));
 
   ipcMain.handle('schai:ide-checkpoints', async () => checkpoints.listCheckpoints(userData()));
   ipcMain.handle('schai:ide-checkpoint-restore', async (_e, id) =>

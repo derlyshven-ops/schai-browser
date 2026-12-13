@@ -158,7 +158,7 @@ async function ask(text) {
   input.value = q;
   input.disabled = true;
   try {
-    await window.schaiNtp.ask(q);
+    await window.schaiNtp.openSystemAgent(q);
   } finally {
     input.disabled = false;
     input.focus();

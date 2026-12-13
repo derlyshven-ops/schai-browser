@@ -331,7 +331,7 @@
   window.SchaiPanels = {
     init() {
       bind();
-      setTab('terminal');
+      if ($('termOutput')?.getClientRects().length) setTab('terminal');
     },
     setTab,
     getMentions: () => state.mentions.slice(),

@@ -640,14 +640,31 @@ function normalizeTodos(list) {
     .slice(0, 30);
 }
 
-function todoWrite(args, h) {
+// Use the published DSH tool and event projection. Each invocation receives its own
+// Schai session adapter, so simultaneous conversations never share mutable todo state.
+let todoPlugin;
+async function loadTodoPlugin() {
+  const plugin=await import('@deepseek-ai/dsh-tool-todo');
+  let tool,projection;
+  await plugin.apply({
+    tools:{register(t){tool=t;}},
+    sessionProjections:{register(p){projection=p;}},
+  },{allowParallelInProgress:true});
+  return {tool,projection};
+}
+async function todoWrite(args, h) {
   const list =
     args.todos ?? args.items ?? args.tasks ?? args.steps ?? args.plan ?? args.list ?? (Array.isArray(args) ? args : null);
   const todos = normalizeTodos(list);
   if (!todos.length) throw new Error('Список todos пуст');
-  if (typeof h.onEvent === 'function') h.onEvent({ type: 'todo', todos });
-  const done = todos.filter((t) => t.status === 'completed').length;
-  return { ok: true, total: todos.length, completed: done, todos };
+  todoPlugin ??= loadTodoPlugin();
+  const {tool,projection}=await todoPlugin;
+  const session={append(type,data){
+    const items=projection.apply(projection.init(),{type,data});
+    if (items) h.onEvent?.({type:'todo',todos:items});
+  }};
+  const result=await tool.execute({todos},{agent:{session}});
+  return {ok:true,total:todos.length,completed:result.counts.completed,todos:result.todos};
 }
 
 function askUser(args) {
