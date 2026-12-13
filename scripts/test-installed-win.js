@@ -122,6 +122,11 @@ async function test() {
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));
     assert(await agent('document.querySelector("#providerPreset").options.length >= 10'));
     assert(await agent('!!document.getElementById("cloudChats")'));
+    for (const [theme, expected] of [['dark','rgb(34, 38, 46)'], ['light','rgb(246, 247, 251)']]) {
+      const color = await agent("applyTheme('" + theme + "'); getComputedStyle(document.querySelector('.rail')).backgroundColor");
+      assert.equal(color, expected, theme + ' chat history');
+    }
+    console.log('PASS chat history panel in dark and light themes');
     assert(await agent('document.getElementById("desktopExample").dataset.query.includes("win_apps")'));
     assert(await agent("!!document.getElementById('automationOpen')"));
     assert(await agent('!!window.Terminal && !!window.FitAddon'));

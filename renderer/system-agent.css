@@ -708,7 +708,7 @@ button:disabled { opacity: 0.55; cursor: wait; }
   gap: 12px;
   padding: 16px 12px;
   border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--rail) 92%, black);
+  background: var(--rail);
   min-width: 0;
   min-height: 0;
   overflow: visible;
@@ -1821,7 +1821,17 @@ body > .app { flex: 1 1 auto; min-height: 0; height: calc(100% - var(--topbar-h)
 .act-spacer { flex: 1; }
 
 /* --- панель проектов и чатов --- */
-.rail { background: var(--bg); border-right: 1px solid var(--line); }
+:root:not([data-theme="light"]) .rail {
+  --rail: #22262e;
+  --line: #373d48;
+  --line-strong: #48515f;
+  --muted: #adb6c7;
+  --muted-2: #a1aabd;
+}
+:root:not([data-theme="light"]) .rail .chat-item.active {
+  background: #363e4b;
+  border-color: var(--line-strong);
+}
 .rail .brand { display: none; }
 .rail .project-new-wrap .btn-primary { width: 100%; justify-content: space-between; background: var(--panel-2); border: 1px solid var(--line-strong); color: var(--text); }
 .rail .project-new-wrap .btn-primary:hover { border-color: var(--muted-2); }
