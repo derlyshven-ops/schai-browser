@@ -21,12 +21,19 @@ files:
   - '!**/node_modules/onnxruntime-web/**'
   - '!**/node_modules/onnxruntime-node/bin/napi-v3/{darwin,linux}/**'
   - '!**/node_modules/onnxruntime-node/bin/napi-v3/win32/arm64/**'
+  - '!**/node_modules/node-pty/prebuilds/{linux*,darwin*}/**'
+  - '!**/node_modules/node-pty/**/*.pdb'
 extraResources:
+  - from: build/engines.tar.gz
+    to: engines.tar.gz
+  - from: build/engines.json
+    to: engines.json
   - from: build/schai-windows-ui.exe
     to: schai-windows-ui.exe
   - from: build/update-public-key.pem
     to: update-public-key.pem
 asarUnpack:
+  - '**/node_modules/node-pty/**/*'
   - '**/node_modules/ssh2/**/*'
   - '**/node_modules/@xenova/transformers/**/*'
   - '**/node_modules/onnxruntime-node/**/*'

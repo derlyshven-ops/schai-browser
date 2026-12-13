@@ -36,13 +36,20 @@ files:
   - '!**/node_modules/@xenova/transformers/.cache/**'
   - '!**/node_modules/onnxruntime-web/**'
 
+  - '!**/node_modules/node-pty/prebuilds/{linux*,win*}/**'
+  - '!**/node_modules/node-pty/**/*.pdb'
 extraResources:
+  - from: build/engines.tar.gz
+    to: engines.tar.gz
+  - from: build/engines.json
+    to: engines.json
   - from: build/schai-macos-ui
     to: schai-macos-ui
   - from: build/update-public-key.pem
     to: update-public-key.pem
 
 asarUnpack:
+  - '**/node_modules/node-pty/**/*'
   - '**/node_modules/ssh2/**/*'
   - '**/node_modules/@xenova/transformers/**/*'
   - '**/node_modules/onnxruntime-node/**/*'
@@ -55,6 +62,7 @@ extraMetadata:
 # No Apple Developer certificate — the app is ad-hoc signed by build-mac.sh
 # instead. Leaving this true would abort the build outright.
 forceCodeSigning: false
+npmRebuild: false
 
 protocols:
   - name: Schai

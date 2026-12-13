@@ -33,3 +33,5 @@ scripts/nightly/backup-*/
 # Windows build outputs
 .win-build/
 dist-win/
+
+/build/engines.*

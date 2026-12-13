@@ -105,6 +105,9 @@ rsync -a --delete \
 info "Скопировано: $(du -sh "$WORK_DIR" | cut -f1)"
 
 cd "$WORK_DIR"
+if [[ ! -f build/engines.json || ! -f build/engines.tar.gz ]]; then
+  node scripts/build-engines.js
+fi
 
 # ------------------------------------------------------------- install ----
 if [ "$SKIP_INSTALL" = "yes" ] && [ -d node_modules ]; then
@@ -112,7 +115,7 @@ if [ "$SKIP_INSTALL" = "yes" ] && [ -d node_modules ]; then
 else
   step "Устанавливаю зависимости под macOS"
   info "Первый запуск занимает несколько минут — качается Electron и mac-бинарники."
-  npm ci --no-audit --no-fund --loglevel=warn
+  npm ci --ignore-scripts --no-audit --no-fund --loglevel=warn
 fi
 
 # --------------------------------------------------------------- build ----
@@ -140,6 +143,7 @@ esac
 export CSC_IDENTITY_AUTO_DISCOVERY=false   # не искать сертификаты в связке ключей
 export ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES=true
 
+chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
 npx --no-install electron-builder "${BUILD_FLAGS[@]}"
 
 case "$ARCH" in
