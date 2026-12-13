@@ -13,9 +13,10 @@ const BROWSER_TOOLS = new Set([
   'browser_type',
   'browser_fill',
   'browser_wait',
+  'browser_control',
 ]);
 
-const PAGE_ACTION_TOOLS = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_fill']);
+const PAGE_ACTION_TOOLS = new Set(['browser_navigate', 'browser_click', 'browser_type', 'browser_fill', 'browser_control']);
 
 function isSidebarToolAllowed(tool, controlEnabled) {
   return BROWSER_TOOLS.has(tool) && (controlEnabled || !PAGE_ACTION_TOOLS.has(tool));

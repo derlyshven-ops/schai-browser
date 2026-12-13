@@ -47,7 +47,11 @@ async function test() {
       completed = true;
     },
   ];
+  const action=require('./page-actions-fixture').createScenario();
+  let testingActions=false;
   const server = createServer(async (req, res) => {
+    if(req.url==='/form')return res.end(action.html);
+    if(req.url==='/popup')return res.end(action.popup);
     if (req.url === '/console') return res.end(require('./browser-flow-fixture').html);
     if (req.method === 'GET') return res.end('<title>Schai local test</title><h1>Device 42</h1>');
     try {
@@ -56,7 +60,7 @@ async function test() {
       for await (const data of req) body += data;
       const { tools, messages, model } = JSON.parse(body);
       if (model==='page-test') {
-        const content=require('./browser-flow-fixture').respond(messages);
+        const content=testingActions?action.reply(messages):require('./browser-flow-fixture').respond(messages);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({choices:[{message:{role:'assistant',content},finish_reason:'stop'}]}));
       }
@@ -159,6 +163,8 @@ async function test() {
     assert(completed, 'Installed agent stopped at step ' + step + ' ' + await agent('document.getElementById("transcript").innerText.slice(-300)'));
     console.log('PASS installed agent controlled Windows fixture with native tool calls');
     await require('./browser-flow-fixture').exercise({agent,shell,page,address,sleep});
+    testingActions=true;
+    await action.exercise({agent,shell,page,address,sleep});
     if(failure) throw failure;
     console.log('PASS installed Schai', version, 'Windows x64, browser page, tab selection, agent, cloud and providers');
   } finally {

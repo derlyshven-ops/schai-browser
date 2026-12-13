@@ -563,7 +563,7 @@ const OBSERVE_TOOLS = new Set([
 ]);
 /** Tools that change state and usually depend on what was just observed. */
 const ACT_TOOLS = new Set([
-  'browser_click', 'browser_fill', 'browser_type', 'write_file', 'edit_file', 'apply_patch', 'write_document', 'office_edit', 'sheet_write', 'sheet_tabs', 'sheet_format', 'sheet_structure', 'sheet_undo', 'doc_edit', 'doc_export', 'doc_undo', 'apply_composer',
+  'browser_click', 'browser_control', 'browser_fill', 'browser_type', 'write_file', 'edit_file', 'apply_patch', 'write_document', 'office_edit', 'sheet_write', 'sheet_tabs', 'sheet_format', 'sheet_structure', 'sheet_undo', 'doc_edit', 'doc_export', 'doc_undo', 'apply_composer',
   'move_path', 'copy_path', 'delete_path', 'run_terminal', 'exec_command', 'write_stdin', 'ssh_exec', 'sftp_write', 'upload_file', 'git_commit', 'git_pr',
   'google_sheets', 'google_docs', 'metrika_manage', 'macos_setting', 'app_control', 'win_action', 'mac_action', 'clipboard_write', 'mcp_call', 'serve_folder',
 ]);
@@ -579,7 +579,7 @@ function splitDependentBatch(calls) {
   for (let i = 0; i < calls.length; i += 1) {
     const name = calls[i].name;
     if (observed && ACT_TOOLS.has(name)) return { run: calls.slice(0, i), deferred: calls.slice(i) };
-    if (OBSERVE_TOOLS.has(name) || name === 'browser_click') observed = true;
+    if (OBSERVE_TOOLS.has(name) || name === 'browser_click' || name === 'browser_control') observed = true;
   }
   if (calls.length > 8) return { run: calls.slice(0, 8), deferred: calls.slice(8) };
   return { run: calls, deferred: [] };
@@ -1123,7 +1123,7 @@ async function runAgentLoop(ctx, opts, deps) {
           for (const k of [...doneOk.keys()]) if (CACHEABLE_TOOLS.test(k.split(':')[0])) doneOk.delete(k);
         }
         // Observations of the previous page/window cannot satisfy the next review.
-        if (/^(browser_switch|browser_navigate|browser_fill|browser_type|browser_click|mac_action|win_action|app_control)$/.test(call.name)) {
+        if (/^(browser_switch|browser_control|browser_navigate|browser_fill|browser_type|browser_click|mac_action|win_action|app_control)$/.test(call.name)) {
           for (const k of doneOk.keys()) if (/^(browser_snapshot|browser_page_text|mac_snapshot|win_snapshot|win_apps):/.test(k)) doneOk.delete(k);
         }
         doneOk.set(key, payload);
@@ -1191,7 +1191,7 @@ async function runAgentLoop(ctx, opts, deps) {
           'Результат уже известен — смени подход или дай итог пользователю.]';
       }
       if (ctx.pagePlan && !out.error && !payload?.error && call===calls.at(-1) &&
-          /^(browser_switch|browser_navigate|browser_click)$/.test(call.name) && ctx.helpers?.getActiveTab?.()) {
+          /^(browser_switch|browser_navigate|browser_click|browser_control|browser_fill|browser_type)$/.test(call.name) && ctx.helpers?.getActiveTab?.()) {
         toolFeedback += '\n' + await observe('browser_snapshot');
         if (aborted()) return;
       }

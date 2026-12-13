@@ -30,6 +30,7 @@ const sandbox = require('./sandbox');
 const {
   browserSnapshot,
   browserClick,
+  browserControl,
   browserType,
   browserPageText,
   browserFill,
@@ -1564,6 +1565,16 @@ function toolDefs() {
       },
       risk: 'medium',
       needsPermission: true,
+    },
+    {
+      name: 'browser_control',
+      description: 'Действие action: back, forward, reload, scroll (dy в пикселях), hover (ref), key (Enter, Tab, Escape, ArrowUp/Down/Left/Right, Home, End, PageUp/Down).',
+      parameters: { type:'object', properties:{
+        action:{type:'string',enum:['back','forward','reload','scroll','hover','key']},
+        ref:{type:'string'}, dy:{type:'number'}, key:{type:'string'}
+      }, required:['action'] },
+      risk:'medium',
+      needsPermission:true,
     },
     {
       name: 'browser_wait',
@@ -3164,6 +3175,11 @@ async function executeTool(name, args, ctx) {
       if (!wc) throw new Error('Нет активной вкладки');
       return browserScreenshot(wc);
     }
+    case 'browser_control': {
+      const wc=helpers.getActiveWebContents?.();
+      if(!wc) throw new Error('Нет активной вкладки');
+      return browserControl(wc,args,ctx.signal);
+    }
     case 'browser_wait': {
       const wc = helpers.getActiveWebContents?.();
       if (!wc) throw new Error('Нет активной вкладки');
@@ -3226,6 +3242,7 @@ async function executeTool(name, args, ctx) {
             .slice(0, 10),
         };
       }
+      const beforeTabs=new Set((helpers.listTabs?.()||[]).map(t=>t.id));
       const result = await browserClick(wc, ref);
       if (!result.ok) throw new Error(result.error || 'click failed');
       const state = noteClickAttempt(helpers, ref, result);
@@ -3233,6 +3250,7 @@ async function executeTool(name, args, ctx) {
       const fp = await pageFingerprint(wc);
       return {
         ...result,
+        openedTabs: (helpers.listTabs?.()||[]).filter(t=>!beforeTabs.has(t.id)).map(t=>({id:t.id,title:t.title,host:new URL(t.url).hostname})),
         clickCount: state.count,
         unchangedStreak: state.unchangedStreak,
         fingerprint: fp?.sig || result.afterFingerprint || null,
@@ -3247,7 +3265,9 @@ async function executeTool(name, args, ctx) {
       const wc = helpers.getActiveWebContents?.();
       if (!wc) throw new Error('Нет активной вкладки');
       const fields = Array.isArray(args.fields) ? args.fields : [];
-      if (!fields.length) throw new Error('Нужен fields: [{ref, value}]');
+      if (!fields.length || fields.some(f=>!f?.ref || !['string','boolean','number'].includes(typeof f.value))) {
+        throw new Error('Укажите ref и value для каждого поля. Значения не изменены.');
+      }
       if (!args.allowPassword) {
         for (const f of fields) {
           // eslint-disable-next-line no-await-in-loop
@@ -3260,8 +3280,8 @@ async function executeTool(name, args, ctx) {
         }
       }
       const result = await browserFill(wc, fields);
-      if (!result.ok && !(result.results || []).some((r) => r.ok)) {
-        throw new Error(result.error || (result.results || []).map((r) => `${r.ref}: ${r.error}`).join('; ') || 'fill failed');
+      if (!result.ok) {
+        throw new Error(result.error || (result.results || []).filter(r=>!r.ok).map((r) => `${r.ref}: ${r.error}`).join('; ') || 'fill failed');
       }
       resetClickLoop(helpers);
       return result;
@@ -3275,6 +3295,7 @@ async function executeTool(name, args, ctx) {
           'Ввод в поле пароля запрещён без явного allowPassword=true (защита от кражи паролей агентом)'
         );
       }
+      if (typeof args.text !== 'string') throw new Error('Укажите text для ввода.');
       const result = await browserType(wc, args.ref, args.text, !!args.submit);
       if (!result.ok) throw new Error(result.error || 'type failed');
       resetClickLoop(helpers);
@@ -3934,6 +3955,7 @@ function summarizeToolResult(name, result) {
       result?.contentEditable ? ' · contenteditable' : ''
     }`;
   }
+  if (name === 'browser_control') return 'Действие на странице · '+result.action;
   if (name === 'browser_wait') {
     return `Пауза ${result?.waited || 0} мс`;
   }

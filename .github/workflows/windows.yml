@@ -8,6 +8,7 @@ on:
       - 'electron-builder.win.yml'
       - 'scripts/test-installed-win.js'
       - 'scripts/browser-flow-fixture.js'
+      - 'scripts/page-actions-fixture.js'
       - 'electron/browser/**'
       - 'electron/main.js'
       - 'electron/system-agent-preload.js'

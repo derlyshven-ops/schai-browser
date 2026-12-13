@@ -232,6 +232,7 @@ const SNAPSHOT_SCRIPT = `(() => {
   return {
     url: location.href,
     title: document.title,
+    scrollY: Math.round(window.scrollY),
     text: String(document.body?.innerText || '').trim().slice(0, 2400),
     selection: selection.slice(0, 2000),
     composers: composers.slice(0, 12).map((i) => ({
@@ -931,7 +932,7 @@ async function invalidatePageAgentRefs(webContents) {
   }
 }
 
-async function resolveClickTarget(webContents, ref) {
+async function resolveClickTarget(webContents, ref, focus = true) {
   const safeRef = JSON.stringify(String(ref ?? ''));
   return webContents.executeJavaScript(
     `(() => {
@@ -944,7 +945,7 @@ async function resolveClickTarget(webContents, ref) {
       const box = schaiRefBox(found);
       const x = box.x;
       const y = box.y;
-      try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (_) {} }
+      if (${!!focus}) try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (_) {} }
       return {
         ref,
         tag: el.tagName.toLowerCase(),
@@ -1484,6 +1485,9 @@ async function browserFill(webContents, fields) {
         const hit = findSchaiRef(f.ref);
         const el = hit && hit.el;
         if (!el) { out.push({ ref: f.ref, ok: false, error: 'Элемент не найден — сделай новый browser_snapshot' }); continue; }
+        if (el.disabled || el.readOnly || el.matches(':disabled,[aria-disabled="true"]')) {
+          out.push({ref:f.ref,ok:false,error:'Поле недоступно для изменения'});continue;
+        }
         try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) {}
         const tag = el.tagName.toLowerCase();
         const type = String(el.getAttribute('type') || '').toLowerCase();
@@ -1498,22 +1502,25 @@ async function browserFill(webContents, fields) {
             if (!opt) { out.push({ ref: f.ref, ok: false, error: 'Нет такого варианта. Доступно: ' + opts.map((o) => o.text.trim()).slice(0, 20).join(' | ') }); continue; }
             setNative(el, opt.value);
             fire(el, ['input', 'change']);
-            out.push({ ref: f.ref, ok: true, kind: 'select', selected: opt.text.trim() });
+            out.push({ ref:f.ref,ok:el.value===opt.value,kind:'select',selected:el.selectedOptions[0]?.text?.trim(),...(el.value===opt.value?{}:{error:'Вариант не выбран'}) });
             continue;
           }
           if (type === 'checkbox' || role === 'checkbox' || role === 'switch') {
             const current = typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked') === 'true';
-            const target = falsy(f.value) ? false : truthy(f.value) ? true : !current;
+            if (!truthy(f.value) && !falsy(f.value)) { out.push({ref:f.ref,ok:false,error:'Укажите true или false'});continue; }
+            const target = truthy(f.value);
             if (current !== target) { el.focus(); el.click(); }
             const now = typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked') === 'true';
             if (now !== target && typeof el.checked === 'boolean') { el.checked = target; fire(el, ['input', 'change']); }
-            out.push({ ref: f.ref, ok: true, kind: 'checkbox', checked: typeof el.checked === 'boolean' ? el.checked : target });
+            const checked=typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')==='true';
+            out.push({ref:f.ref,ok:checked===target,kind:'checkbox',checked,...(checked===target?{}:{error:'Флажок не изменился'})});
             continue;
           }
           if (type === 'radio' || role === 'radio') {
             if (!el.checked) { el.focus(); el.click(); }
             if (!el.checked && typeof el.checked === 'boolean') { el.checked = true; fire(el, ['input', 'change']); }
-            out.push({ ref: f.ref, ok: true, kind: 'radio', checked: true });
+            const checked=typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')==='true';
+            out.push({ref:f.ref,ok:checked,kind:'radio',checked,...(checked?{}:{error:'Вариант не выбран'})});
             continue;
           }
           if (el.isContentEditable || el.getAttribute('contenteditable') !== null) {
@@ -1529,7 +1536,9 @@ async function browserFill(webContents, fields) {
             setNative(el, String(f.value ?? ''));
             fire(el, ['input', 'change']);
             el.blur();
-            out.push({ ref: f.ref, ok: true, kind: tag, value: type === 'password' ? '[скрыто]' : String(el.value).slice(0, 80) });
+            const ok=String(el.value)===String(f.value);
+            const sensitive=type==='password'||el.autocomplete==='one-time-code';
+            out.push({ ref:f.ref,ok,kind:tag,value:sensitive?'[скрыто]':String(el.value).slice(0,80),...(ok?{}:{error:'Проверьте значение, сайт изменил или отклонил ввод'}) });
             continue;
           }
           out.push({ ref: f.ref, ok: false, error: 'Элемент <' + tag + '> не является полем формы — для кнопок используй browser_click' });
@@ -1586,11 +1595,58 @@ async function browserScreenshot(webContents, { maxWidth = 1280, quality = 72 } 
   };
 }
 
+// Page-local input only: no system shortcuts or shell commands. Validate all
+// action names in the main process before dispatching to a live target.
+async function browserControl(wc, args, signal) {
+  const action=String(args.action||'');
+  const epoch=pageActionEpoch;
+  const check=()=>{
+    signal?.throwIfAborted();
+    if (isPageActionAborted(epoch) || wc.isDestroyed()) throw new Error('Действие отменено');
+  };
+  check();
+  if (['back','forward','reload'].includes(action)) {
+    const history=wc.navigationHistory;
+    if (action==='reload') wc.reload();
+    else {
+      const back=action==='back';
+      if(!(back ? history.canGoBack() : history.canGoForward())) throw new Error('Нет страницы в этом направлении');
+      if(back) history.goBack(); else history.goForward();
+    }
+    await sleep(120);
+    await waitForLoad(wc,4500);
+  } else if (action==='scroll') {
+    const dy=Number(args.dy ?? 640);
+    if(!Number.isFinite(dy) || dy===0) throw new Error('Укажите вертикальное смещение dy');
+    await wc.executeJavaScript('window.scrollBy({top:'+Math.max(-3000,Math.min(3000,dy))+',behavior:"instant"})',true);
+  } else if(action==='hover') {
+    const ref=String(args.ref||'');
+    if(!ref) throw new Error('Нужен ref из снимка');
+    const target=await resolveClickTarget(wc,ref,false) || await resolvePierceRef(wc,ref);
+    check();
+    if(!target) throw new Error('Не удалось найти элемент. Обновите снимок.');
+    if(!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    await wc.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:target.x,y:target.y,button:'none',buttons:0});
+  } else if (action==='key') {
+    const key=String(args.key||'');
+    const codes={Enter:13,Tab:9,Escape:27,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Home:36,End:35,PageUp:33,PageDown:34};
+    if(!Object.hasOwn(codes,key)) throw new Error('Укажите клавишу из списка');
+    if(!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    const params={key,code:key,windowsVirtualKeyCode:codes[key]};
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent',{...params,type:'keyDown',...(key==='Enter'?{text:'\r'}:{})});
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent',{...params,type:'keyUp'});
+  } else throw new Error('Неизвестное действие со страницей');
+  await sleep(180);
+  check();
+  return {ok:true,action};
+}
+
 module.exports = {
   _SNAPSHOT_SCRIPT: SNAPSHOT_SCRIPT,
   browserSnapshot,
   invalidatePageAgentRefs,
   browserClick,
+  browserControl,
   browserType,
   browserSelection,
   browserPageText,

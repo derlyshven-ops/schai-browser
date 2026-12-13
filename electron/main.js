@@ -9159,7 +9159,7 @@ async function runChatMessage(
       }
       if (event.type === 'tool_result') {
         const { result: _result, args: _args, ...chatEvent } = event;
-        if (isSystem && event.ok && /^browser_(snapshot|switch|click|type|fill|navigate|page_text)$/.test(event.tool)) {
+        if (isSystem && event.ok && /^browser_(snapshot|switch|click|type|fill|navigate|page_text|control)$/.test(event.tool)) {
           const page = helpers.getActiveTab?.();
           if (page) chatEvent.page = { id: page.id, host: new URL(page.url).hostname };
         }

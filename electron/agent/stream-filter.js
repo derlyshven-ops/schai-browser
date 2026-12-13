@@ -412,6 +412,14 @@ function normalizeAgentToolCall(call, userText = '') {
       args.fields = Object.entries(args.fields).map(([ref, value]) => ({ ref, value }));
     }
   }
+  if (mapped === 'browser_fill' && Array.isArray(args.fields)) {
+    // Cursor models may use text/checked/option even for a batch. Never turn a
+    // missing value into an implicit request to clear an input.
+    args.fields = args.fields.map(f => ({
+      ref: f?.ref,
+      value: f?.value ?? f?.text ?? f?.option ?? f?.checked ?? f?.checkbox,
+    }));
+  }
   if (mapped === 'browser_type' && !args.text && (args.value != null || args.content != null)) {
     args.text = String(args.value ?? args.content);
   }

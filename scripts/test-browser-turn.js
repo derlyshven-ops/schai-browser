@@ -76,3 +76,17 @@ test('false denial on login resume triggers a fresh read, then one click only',a
   assert.deepEqual(seen,['browser_snapshot','browser_snapshot','browser_click','browser_snapshot']);
   assert.match(events.find(e=>e.type==='assistant').content,/Подтвердите/);
 });
+
+test('Composer field aliases preserve false and empty strings, malformed batch cannot clear a field',async()=>{
+  const {normalizeAgentToolCall}=require('../electron/agent/stream-filter');
+  const {executeTool}=require('../electron/agent/tools');
+  const {args}=normalizeAgentToolCall({tool:'browser_fill',args:{fields:[
+    {ref:'e0',text:'Анна'},{ref:'e1',checkbox:true},{ref:'e2',checked:false},{ref:'e3',text:''},{ref:'e4',option:'Москва'}
+  ]}});
+  assert.deepEqual(args.fields.map(f=>f.value),['Анна',true,false,'','Москва']);
+  await assert.rejects(executeTool('browser_fill',{fields:[{ref:'e1'}]},
+    {toolProfile:'system',helpers:{getActiveWebContents:()=>({isDestroyed:()=>true})}}),/Значения не изменены/);
+});
+test('disabled page control blocks the new keyboard and navigation tool',()=>{
+  assert.equal(require('../electron/agent/tool-profiles').isSidebarToolAllowed('browser_control',false),false);
+});

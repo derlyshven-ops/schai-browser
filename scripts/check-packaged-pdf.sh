@@ -3,7 +3,8 @@
 #   bash scripts/check-packaged-pdf.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$HOME/SchaiMacBuild/out-build-mac/mac-arm64/Schai.app"
+WORKTREE_ID="$(printf '%s' "$ROOT" | shasum -a 256 | cut -c1-16)"
+APP="${1:-$HOME/Library/Caches/SchaiBrowserBuild/$WORKTREE_ID/out-build-mac/mac-arm64/Schai.app}"
 BIN="$APP/Contents/MacOS/Schai"
 RES="$APP/Contents/Resources"
 [ -x "$BIN" ] || { echo "нет сборки: $APP"; exit 1; }
