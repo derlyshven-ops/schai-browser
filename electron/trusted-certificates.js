@@ -11,7 +11,7 @@ const RUSSIAN_ROOT_SHA256 =
 const CERT_AUTHORITY_INVALID = -202;
 const USE_CHROMIUM_RESULT = -3;
 
-/** @type {null | { root: X509Certificate, intermediate: X509Certificate }} */
+/** @type {null | { root: X509Certificate, intermediate: X509Certificate, intermediates: X509Certificate[] }} */
 let cachedRussianCa = null;
 let cachedRussianCaError = '';
 
@@ -66,7 +66,15 @@ function loadRussianCaBundle() {
     if (root.fingerprint256 !== RUSSIAN_ROOT_SHA256) {
       throw new Error('Russian Trusted Root CA fingerprint mismatch');
     }
-    cachedRussianCa = { root, intermediate };
+    // Both issuers have the same subject but different signing keys. Some
+    // sites only send their leaf. Source: nuc-cdp.digital.gov.ru/cdp/subca_ssl_rsa2024.crt
+    const current = loadCertificate('russian_trusted_sub_ca_2024.cer');
+    if (current.fingerprint256 !==
+        '21:55:78:50:36:C9:00:DB:B5:F1:BB:2A:15:69:C8:0C:55:59:5B:D6:BF:94:86:7A:29:BB:DD:BC:7D:88:A3:F2' ||
+        !isSignedBy(current, root)) {
+      throw new Error('Russian Trusted Sub CA 2024 verification failed');
+    }
+    cachedRussianCa = { root, intermediate, intermediates: [current, intermediate] };
     return cachedRussianCa;
   } catch (err) {
     cachedRussianCaError = err.message || String(err);
@@ -126,7 +134,8 @@ function chainsToPinnedRoot(leaf, presentedIssuers, trustedIntermediate, trusted
   if (!leaf || trustedRoot.fingerprint256 !== RUSSIAN_ROOT_SHA256) return false;
   if (!trustedRoot.ca || !trustedRoot.verify(trustedRoot.publicKey)) return false;
 
-  const candidates = [...presentedIssuers, trustedIntermediate, trustedRoot];
+  const bundled = Array.isArray(trustedIntermediate) ? trustedIntermediate : [trustedIntermediate];
+  const candidates = [...bundled, ...presentedIssuers, trustedRoot].filter(Boolean);
   const visited = new Set();
   let current = leaf;
 
@@ -136,7 +145,7 @@ function chainsToPinnedRoot(leaf, presentedIssuers, trustedIntermediate, trusted
 
     const issuer = candidates.find((candidate) => {
       const key = certificateKey(candidate);
-      return !visited.has(key) && isSignedBy(current, candidate);
+      return !visited.has(key) && isCurrentlyValid(candidate) && isSignedBy(current, candidate);
     });
     if (!issuer) return false;
     visited.add(certificateKey(issuer));
@@ -166,7 +175,7 @@ function installRussianTrustedCa(ses, { onSecurityEvent } = {}) {
   }
 
   const trustedRoot = bundle.root;
-  const trustedIntermediate = bundle.intermediate;
+  const trustedIntermediates = bundle.intermediates;
 
   try {
     ses.setCertificateVerifyProc((request, callback) => {
@@ -190,11 +199,12 @@ function installRussianTrustedCa(ses, { onSecurityEvent } = {}) {
         }
       })();
       const trusted =
-        hostMatches &&
+        hostMatches && !leaf.ca &&
+        (!leaf.keyUsage || leaf.keyUsage.includes('1.3.6.1.5.5.7.3.1')) &&
         chainsToPinnedRoot(
           leaf,
           issuerCandidates(request.certificate),
-          trustedIntermediate,
+          trustedIntermediates,
           trustedRoot
         );
 

@@ -20,6 +20,10 @@ async function test() {
   for (const name of ['main.js', 'agent/cloud-chats.js', 'browser/agent-tabs.js', 'agent/external-provider.js']) {
     assert(extractFile(archive, path.join('electron', name)).length > 0);
   }
+  require('node:child_process').execFileSync(exe, [
+    path.resolve('scripts/test-trusted-certificates.js'),
+    path.join(archive, 'electron', 'trusted-certificates.js'),
+  ], {env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},stdio:'inherit',timeout:30000});
   const pdf = path.resolve('scripts/nightly/fixtures/cyrillic.pdf');
   const pdfProbe = [
     "const reader=require(process.argv[1]);",
