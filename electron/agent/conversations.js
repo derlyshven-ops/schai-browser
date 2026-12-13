@@ -124,6 +124,7 @@ function ensureActiveConversation(userDataPath, { projectId } = {}) {
 
 function createConversation(userDataPath, title = 'Новый чат', opts = {}) {
   const store = loadStore(userDataPath);
+  if (opts.background && store.conversations.length >= MAX_CONVERSATIONS) throw Error('Освободите место для нового чата.');
   const projectId = opts.projectId || null;
   const conv = {
     id: newId('chat'),
@@ -134,7 +135,7 @@ function createConversation(userDataPath, title = 'Новый чат', opts = {}
     messages: [],
   };
   store.conversations.unshift(conv);
-  store.activeId = conv.id;
+  if (!opts.background) store.activeId = conv.id;
   saveStore(userDataPath, store);
   return publicConversation(conv, { withMessages: true });
 }
@@ -172,7 +173,7 @@ function deleteConversation(userDataPath, id) {
   return listConversations(userDataPath);
 }
 
-function appendMessage(userDataPath, conversationId, message) {
+function appendMessage(userDataPath, conversationId, message, opts = {}) {
   const store = loadStore(userDataPath);
   const conv = store.conversations.find((c) => c.id === conversationId);
   if (!conv) throw new Error('Чат не найден');
@@ -195,7 +196,7 @@ function appendMessage(userDataPath, conversationId, message) {
     conv.title = titleFromText(entry.content);
   }
   conv.updatedAt = now();
-  store.activeId = conv.id;
+  if (!opts.background) store.activeId = conv.id;
   saveStore(userDataPath, store);
   return entry;
 }

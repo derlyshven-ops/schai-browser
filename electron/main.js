@@ -10297,7 +10297,44 @@ function registerIpc() {
   });
   ipcMain.handle('schai:system-automation', async (event,input={})=>{
     if (!senderTab(event)?.isSystemAgent || event.senderFrame !== event.sender.mainFrame) throw Error('Откройте локального агента.');
-    return require('./agent/automation').get(userData()).dispatch(input);
+    const service = require('./agent/automation').get(userData());
+    if (input.action !== 'phoneOn') return service.dispatch(input);
+    const {kind,user,tabId} = input;
+    if (!['telegram','max'].includes(kind)) throw Error('Выберите мессенджер.');
+    const permissions = {
+      documents: app.getPath('documents'),
+      changed: id => {
+        for (const tab of tabs.values()) {
+          if (tab.isSystemAgent) liveWebContents(tab)?.send('schai:phone-chat', id);
+        }
+      },
+    };
+    if (tabId) {
+      const selected = agentHelpers().listTabs().find(row => row.id === tabId);
+      const wc = selected && liveWebContents(tabs.get(tabId));
+      if (!wc || wc.getURL() !== input.url || selected.url !== input.url) throw Error('Страница изменилась. Выберите вкладку заново.');
+      // Capture once at the local user's request. The phone never receives live tab access.
+      const text = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+        code: "document.querySelector('input[type=password]') ? '' : (document.body?.innerText || '').slice(0, 16000)",
+      }]);
+      if (!text || wc.isDestroyed() || wc.getURL() !== input.url) throw Error('Страница недоступна, изменилась или содержит форму входа.');
+      permissions.page = {title:selected.title.slice(0,100) || new URL(input.url).hostname, text};
+    }
+    if (input.pickFile === true) {
+      const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+        title:'Выберите материал для работы с телефона', properties:['openFile'],
+        filters:[{name:'Текст UTF-8',extensions:['txt','md','csv']}],
+      });
+      if (canceled || !filePaths.length) return;
+      const file = filePaths[0];
+      const stat = await fs.promises.lstat(file);
+      if (!stat.isFile() || !/\.(txt|md|csv)$/i.test(file) || stat.size > 64000)
+        throw Error('Выберите текстовый файл TXT, MD или CSV до 64 КБ.');
+      const text = await fs.promises.readFile(file, 'utf8');
+      if (!text.trim() || text.includes('\0') || text.length > 16000) throw Error('Нужен текст UTF-8 до 16 000 символов.');
+      permissions.file = {title:path.basename(file),text};
+    }
+    return service.enablePhone(kind,user,permissions);
   });
   ipcMain.handle('schai:system-cloud', async (event, input = {}) => {
     if (!senderTab(event)?.isSystemAgent) throw new Error('Откройте локального агента.');

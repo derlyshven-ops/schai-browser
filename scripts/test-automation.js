@@ -173,3 +173,78 @@ test('Schai profile recovery retries once and respects other navigation',()=>{
   pending.shift()();
   assert.deepEqual(loads,[profile]);
 });
+
+test('Phone session isolates the local chat, reads chosen copies and writes only fresh TXT files',async t=>{
+  const {phoneSession}=require('../electron/agent/phone-session');
+  const chats=require('../electron/agent/conversations');
+  const d=dir(t), old=chats.createConversation(d,'local');
+  chats.appendMessage(d,old.id,{role:'user',content:'private history'});
+  let changed,model='schai-gpt';
+  const phone=phoneSession({dir:d,documents:d,kind:'telegram',user:'99',model:()=>model,
+    page:{text:'test page',title:'page'},file:{text:'test file',title:'fixture.txt'},
+    changed:id=>changed=id,ask:async messages=>{
+      assert(!JSON.stringify(messages).includes('private history'));
+      return 'answer '+messages.at(-1).content;
+    }});
+  const call=text=>phone.run(text,new AbortController().signal);
+  assert.match(await call('/page summarize'),/test page/);
+  assert.match(await call('/file summarize'),/test file/);
+  assert.match(await call('/status'),/ГБ/);
+  assert.match(await call('/save ../../something'),/\.txt/);
+  assert.match(await call('/save'),/\.txt/);
+  const files=fs.readdirSync(d).filter(f=>f.endsWith('.txt'));
+  assert.equal(files.length,2);
+  assert(files.every(f=>/^Schai-Telegram-[a-f0-9-]+\.txt$/.test(f)));
+  assert.match(fs.readFileSync(path.join(d,files[0]),'utf8'),/test file/);
+  assert.equal(chats.listConversations(d).activeId,old.id);
+  assert.equal(chats.getConversation(d,changed).messages.length,10);
+  assert.match(await call('/new'),/новый чат/);
+  assert.match(await call('/save'),/Сначала/);
+  model='other';
+  assert.match(await call('hello'),/изменилась/);
+  phone.close();
+  await assert.rejects(call('/status'),/aborted/);
+});
+
+for (const kind of ['telegram','max']) test(kind+' desktop mode needs an explicit local grant and rejects stale messages', async t=>{
+  const d=dir(t), sent=[];
+  let pending;
+  const service=create(d,{model:()=>1, ask:async messages=>'reply '+messages.at(-1).content,
+    fetcher:async (url,opts)=>{
+      if(url.endsWith('/getUpdates'))return new Promise((resolve,reject)=>{
+        pending=rows=>resolve(Response.json({ok:true,result:rows}));
+        opts.signal.addEventListener('abort',()=>reject(Error('stopped')),{once:true});
+      });
+      if(url.endsWith('/sendMessage')||url.includes('/messages?'))sent.push(JSON.parse(opts.body).text);
+      return Response.json({ok:true,success:true});
+    }});
+  t.after(()=>service.stop());
+  const state=await service.dispatch({action:'connect',kind,user:'99',token:'mock-only-token-1234',url:'https://example.org/schai/max'});
+  assert(!state.links[0].phone);
+  await assert.rejects(service.dispatch({action:'phoneOn',kind}));
+  assert.throws(()=>service.enablePhone(kind,'11',{documents:d}));
+  const info=service.enablePhone(kind,'99',{documents:d});
+  assert.equal(info.links[0].phone.user,'99');
+  const link=JSON.parse(require('../electron/secret-store').decryptString(d,fs.readFileSync(path.join(d,'automation.bin')))).links[kind];
+  assert(!link.phone);
+  let seq=0;
+  async function send(text,id=99,ts=Date.now()+2000){
+    seq++;
+    if(kind==='telegram')pending([{update_id:seq,message:{date:Math.floor(ts/1000),from:{id},chat:{type:'private',id},text}}]);
+    else await fetch('http://127.0.0.1:18473/schai/max',{method:'POST',headers:{'x-max-bot-api-secret':link.secret},
+      body:JSON.stringify({update_type:'message_created',timestamp:ts,message:{sender:{user_id:id},recipient:{chat_type:'dialog'},body:{mid:String(seq),text}}})});
+    await new Promise(r=>setImmediate(r));
+  }
+  await send('/status',33);
+  await send('/status',99,1000);
+  assert.equal(sent.length,0);
+  await send('/status');
+  await send('create draft');
+  await send('/save');
+  assert.match(sent[0],/ГБ/);
+  assert.equal(sent[1],'reply create draft');
+  assert.match(sent[2],/\.txt/);
+  await service.dispatch({action:'phoneOff',kind});
+  await send('/status');
+  assert.equal(sent[3],'reply /status');
+});

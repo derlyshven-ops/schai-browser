@@ -137,6 +137,11 @@ contextBridge.exposeInMainWorld('schaiSystem', {
     ipcRenderer.on('schai:system-chat-event', listener);
     return () => ipcRenderer.removeListener('schai:system-chat-event', listener);
   },
+  onPhoneChat: (cb) => {
+    const listener = (_event, id) => cb(id);
+    ipcRenderer.on('schai:phone-chat', listener);
+    return () => ipcRenderer.removeListener('schai:phone-chat', listener);
+  },
   onSettingsPane: (cb) => {
     const listener = (_event, pane) => cb(pane);
     ipcRenderer.on('schai:system-settings-pane', listener);

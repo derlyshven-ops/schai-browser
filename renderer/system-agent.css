@@ -2288,6 +2288,7 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 #autoContent{overflow-y:auto;padding-right:4px;overflow-wrap:anywhere}
 #automation article{border:1px solid var(--line-strong);padding:16px;border-radius:14px;flex:1;gap:9px;min-width:0}
 #automation textarea{width:100%;min-height:74px;resize:vertical}
+#automation select{max-width:100%;min-width:0}
 #automation [hidden]{display:none}
 #automation pre{white-space:pre-wrap;font:inherit}
 #automation summary{cursor:pointer}

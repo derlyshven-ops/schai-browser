@@ -24,7 +24,7 @@ function credentials(input) {
   }
   return link;
 }
-function gateway({ask,save,fetcher=fetch}) {
+function gateway({ask,save,fetcher=fetch,phone=()=>null}) {
   const live=new Map();
   async function api(kind,link,endpoint,method='GET',body,signal) {
     const tg=kind==='telegram';
@@ -81,22 +81,38 @@ function gateway({ask,save,fetcher=fetch}) {
     const current={ac:new AbortController(),status:'Подключение',queue:Promise.resolve(),pending:0};
     live.set(kind,current);
     const signal=current.ac.signal;
-    function receive(message) {
+    let batch=new AbortController();
+    function receive(message,timestamp) {
       const text=incoming(kind,message,link.user);
-      if (!text || current.pending>=8 || signal.aborted) return;
+      if (!text || signal.aborted) return;
+      const session=phone(kind);
+      if(session && (session.info().user!==link.user || !(timestamp>=session.enabledAt)))return;
+      const stop=session && text==='/stop';
+      if(current.pending >= (stop ? 9 : 8))return;
+      if(stop){batch.abort();batch=new AbortController();}
+      const task=AbortSignal.any([signal,batch.signal,...(session ? [session.signal] : [])]);
       current.pending++;
       current.queue=current.queue.then(async()=>{
-        signal.throwIfAborted();
-        const result=await ask([{role:'system',content:'Текстовый диалог Schai GPT. Нет доступа к компьютеру, файлам и управлению заданиями.'},
-          ...(current.history||[]),{role:'user',content:text}],AbortSignal.any([signal,AbortSignal.timeout(120000)]));
-        signal.throwIfAborted();
+        if(task.aborted || session!==phone(kind))return;
+        const runSignal=AbortSignal.any([task,AbortSignal.timeout(120000)]);
+        let result;
+        try {
+          if(stop) result='Задачи из этого чата остановлены.';
+          else if(session) result=await session.run(text,runSignal);
+          else result=await ask([{role:'system',content:'Текстовый диалог Schai GPT. Нет доступа к компьютеру, файлам и управлению заданиями.'},
+            ...(current.history||[]),{role:'user',content:text}],runSignal);
+        }catch{
+          if(task.aborted)return;
+          result='Не удалось выполнить задачу. Проверьте модель, подключение и настройки Schai на ПК.';
+        }
+        if(task.aborted || session!==phone(kind))return;
         const reply=result.slice(0,3900);
         const telegram=kind==='telegram';
         await api(kind,link,telegram?'/sendMessage':'/messages?user_id='+link.user,'POST',
-          telegram?{chat_id:link.user,text:reply}:{text:reply},signal);
-        current.history=[...(current.history||[]),{role:'user',content:text},{role:'assistant',content:reply}].slice(-8);
+          telegram?{chat_id:link.user,text:reply}:{text:reply},task);
+        if(!session)current.history=[...(current.history||[]),{role:'user',content:text},{role:'assistant',content:reply}].slice(-8);
         current.status='Ответ отправлен';
-      }).catch(()=>{current.status='Ошибка ответа'}).finally(()=>current.pending--);
+      }).catch(()=>{if(!task.aborted)current.status='Ошибка ответа'}).finally(()=>current.pending--);
     }
     if(kind==='telegram') {
       await api(kind,link,'/getMe','GET',undefined,signal);
@@ -109,7 +125,7 @@ function gateway({ask,save,fetcher=fetch}) {
               if (signal.aborted || row.update_id<(link.offset||0)) continue;
               link.offset=row.update_id+1;
               save();
-              if(row.message?.date*1000>=link.since) receive(row.message);
+              if(row.message?.date*1000>=link.since) receive(row.message,row.message.date*1000);
             }
             if(current.status==='Ошибка подключения') current.status='Подключён';
           } catch {
@@ -138,7 +154,7 @@ function gateway({ask,save,fetcher=fetch}) {
             !link.seen.includes(mid) && event.timestamp>=link.since && incoming('max',event.message,link.user)) {
           link.seen=[...link.seen,mid].slice(-256);
           save();
-          receive(event.message);
+          receive(event.message,event.timestamp);
         }
         res.writeHead(200).end();
       } catch {res.writeHead(400).end();}

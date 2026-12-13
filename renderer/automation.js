@@ -92,14 +92,39 @@
     if(!state.skills.length) el('p','Здесь появятся последовательности из двух и более успешных действий.');
   }
   function bots(state){
-    el('p','Бот отвечает только указанному пользователю в личном чате, пока Schai открыт. Текст получает текущая модель. Доступ к компьютеру отключён.');
+    el('p','Бот отвечает только указанному пользователю в личном чате, пока Schai открыт. По умолчанию доступен только текстовый диалог.');
+    button('Инструкция · Делегат, боты и расписание',box,()=>window.schaiSystem.openInBrowser({url:'https://browser.schai.ru/delegat.html'}));
     for (const kind of ['telegram','max']){
       const panel=el('article');
       el('strong',kind==='max'?'MAX':'Telegram',panel);
       const link=state.links.find(l=>l.kind===kind);
       if(link){
         el('p','ID '+link.user+' · '+link.status,panel);
-        button('Отключить',panel,()=>change({action:'disconnect',kind}));
+        if(link.phone){
+          el('strong','Работа с телефона включена до выхода из Schai',panel);
+          el('p','Чат «'+link.phone.title+'» · /help — команды · /status — память ПК · /save — записать ответ в новый TXT в «Документы» · /stop — отменить задачу.',panel);
+          if(link.phone.page)el('p','/page — снимок вкладки «'+link.phone.page+'»',panel);
+          if(link.phone.file)el('p','/file — копия файла «'+link.phone.file+'»',panel);
+          button('Выключить работу с телефона',panel,()=>change({action:'phoneOff',kind}));
+        }else{
+          el('strong','Работа с телефона',panel);
+          el('p','До выхода из Schai этот ID сможет без запросов на ПК создавать отдельные чаты, проверять память и сохранять новые TXT в «Документы». Терминал и управление приложениями недоступны.',panel);
+          const select=el('select',null,panel);
+          select.setAttribute('aria-label','Снимок текста вкладки');
+          el('option','Без страницы',select).value='';
+          window.schaiSystem.listTabs().then(rows=>{
+            for(const tab of rows){
+              const option=el('option',tab.title+' · '+new URL(tab.url).hostname,select);
+              option.value=tab.id;
+              option.dataset.url=tab.url;
+            }
+          }).catch(()=>{});
+          const file=check(panel,'Добавить TXT, MD или CSV с компьютера',false);
+          el('p','По желанию выберите материалы без личных данных. Schai запомнит копию при включении. По команде /page или /file текст получит выбранная модель, ответ увидит владелец ID. До 16 000 символов.',panel);
+          button('Включить для ID '+link.user,panel,()=>change({action:'phoneOn',kind,user:link.user,
+            tabId:select.value,url:select.selectedOptions[0]?.dataset.url,pickFile:file.checked})).className='primary';
+        }
+        button('Отключить бота',panel,()=>change({action:'disconnect',kind}));
         continue;
       }
       const max=kind==='max';

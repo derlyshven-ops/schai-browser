@@ -52,11 +52,22 @@ function create(dir,options={}) {
     fs.writeFileSync(file+'.new',bytes,{mode:0o600});
     fs.renameSync(file+'.new',file);
   }
-  const bots=gateway({ask,save,fetcher:options.fetcher});
+  const phones=new Map();
+  function endPhone(kind) {
+    phones.get(kind)?.close();
+    phones.delete(kind);
+  }
+  function enablePhone(kind,user,permissions) {
+    if(!data.links[kind] || data.links[kind].user!==user) throw Error('Сначала подключите личного бота.');
+    endPhone(kind);
+    phones.set(kind,require('./phone-session').phoneSession({...permissions,dir,model,kind,user,ask}));
+    return state();
+  }
+  const bots=gateway({ask,save,fetcher:options.fetcher,phone:kind=>phones.get(kind)});
   function state() {
     return {learning:data.learning,skills:data.skills,
       jobs:data.jobs.map(j=>({...j,running:running.has(j.id)})),
-      links:Object.entries(data.links).map(([kind,l])=>({kind,user:l.user,status:bots.status(kind)}))};
+      links:Object.entries(data.links).map(([kind,l])=>({kind,user:l.user,status:bots.status(kind),phone:phones.get(kind)?.info()}))};
   }
   async function run(job) {
     if (running.has(job.id)) return;
@@ -121,7 +132,9 @@ function create(dir,options={}) {
         catch {bots.stop(p.kind);throw Error('Проверьте токен, подключение и адрес вебхука.');}
         data.links[p.kind]=link;break;
       }
+      case 'phoneOff':endPhone(p.kind);return state();
       case 'disconnect':
+        endPhone(p.kind);
         if(!Object.hasOwn(data.links,p.kind)) break;
         try {await bots.remove(p.kind,data.links[p.kind]);}
         catch {bots.stop(p.kind);delete data.links[p.kind];save();throw Error('Локально отключён. Удалите подписку у MAX.');}
@@ -141,9 +154,9 @@ function create(dir,options={}) {
   function stop(){
     clearInterval(timer);timer=null;
     for(const ac of running.values())ac.abort();
-    for(const kind of ['telegram','max'])bots.stop(kind);
+    for(const kind of ['telegram','max']){endPhone(kind);bots.stop(kind);}
   }
-  return {dispatch,learn,hint,start,stop,tick};
+  return {dispatch,enablePhone,learn,hint,start,stop,tick};
 }
 const instances=new Map();
 function get(dir){

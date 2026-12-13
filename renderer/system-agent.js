@@ -2361,6 +2361,20 @@ function autosizeComposer() {
 }
 els.input.addEventListener('input', autosizeComposer);
 
+window.schaiSystem.onPhoneChat(async id => {
+  await agentReady;
+  if (cloudMode || activeBot || busy || runInFlight) return;
+  if (activeId === id) {
+    const conv = await window.schaiSystem.getConversation(id);
+    if (conv && activeId === id && !activeBot && !cloudMode && !busy && !runInFlight) {
+      clearTranscript();
+      setEmptyVisible(false);
+      for (const message of conv.messages) renderMessage(message);
+    }
+  }
+  await refreshChatList();
+});
+
 window.schaiSystem.onSettingsPane(async (pane) => {
   await agentReady;
   if (pane === 'bots') return document.getElementById('setupBots').click();
