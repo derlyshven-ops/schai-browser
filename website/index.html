@@ -18,8 +18,8 @@
   <meta name="twitter:image" content="https://browser.schai.ru/logo.png">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Schai Browser","description":"Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.","url":"https://browser.schai.ru/","applicationCategory":"BrowserApplication","operatingSystem":"macOS, Windows","inLanguage":"ru","image":"https://browser.schai.ru/logo.png","softwareVersion":"0.45.229","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"},"publisher":{"@type":"Organization","name":"Schai","url":"https://schai.ru/"}}</script>
   <link rel="icon" href="/logo.png" type="image/png">
-  <link rel="stylesheet" href="/style.css?v=229-icons">
-  <script src="/release.js?v=221w" defer></script>
+  <link rel="stylesheet" href="/style.css?v=229-guides">
+  <script src="/release.js?v=229-guides" defer></script>
   <title>Schai Browser — браузер с ИИ для Mac и Windows</title>
 </head>
 <body>
@@ -128,7 +128,7 @@
           </svg>
           <h3>Работа во вкладках</h3>
           <p>Попросите агента найти данные в одной вкладке и заполнить форму в другой. Если сайт попросит войти, авторизуйтесь и напишите «готово».</p>
-          <a href="https://schai.ru/help#tabs">Как выбрать вкладку</a>
+          <a data-guide="guide-tabs" href="https://schai.ru/help#tabs">Как выбрать вкладку</a>
         </article>
         <article class="task-pdf">
           <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
@@ -139,7 +139,7 @@
           </svg>
           <h3>Документы и PDF</h3>
           <p>Прикрепите договор в PDF и спросите, когда ждать поставку, сколько платить и какие условия действуют при возврате.</p>
-          <a href="https://schai.ru/help#pdf">Как задать вопрос по PDF</a>
+          <a data-guide="guide-pdf" href="https://schai.ru/help#pdf">Как задать вопрос по PDF</a>
         </article>
         <article class="task-code">
           <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
@@ -151,7 +151,7 @@
           </svg>
           <h3>Код и терминал</h3>
           <p>Поручите агенту исправить код и запустить тесты. Встроены Hermes Agent, DeepSeek Harness и терминал с PowerShell на Windows или zsh на Mac.</p>
-          <a href="https://schai.ru/help#code">Как начать работу с кодом</a>
+          <a data-guide="guide-code" href="https://schai.ru/help#code">Как начать работу с кодом</a>
         </article>
         <article class="task-apps">
           <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
@@ -162,7 +162,7 @@
           </svg>
           <h3>Приложения на компьютере</h3>
           <p>С вашего разрешения агент читает элементы окна, вводит текст и нажимает кнопки. На Mac включите для Schai «Универсальный доступ».</p>
-          <a href="https://schai.ru/help#apps">Как дать разрешение</a>
+          <a data-guide="guide-apps" href="https://schai.ru/help#apps">Как дать разрешение</a>
         </article>
         <article class="task-schedule">
           <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
@@ -173,7 +173,7 @@
           </svg>
           <h3>Отчёты по расписанию</h3>
           <p>Настройте ежечасную сводку о загрузке процессора и памяти. Пока браузер открыт, новые отчёты появляются в карточке задания.</p>
-          <a href="https://schai.ru/help#schedule">Как настроить расписание</a>
+          <a data-guide="guide-schedule" href="https://schai.ru/help#schedule">Как настроить расписание</a>
         </article>
         <article class="task-chat">
           <svg class="task-icon" aria-hidden="true" viewBox="0 0 54 54" width="54" height="54">
@@ -187,6 +187,56 @@
           <a href="/delegat.html">Как подключить бота и «Делегата»</a>
         </article>
       </div>
+      <dialog class="guide task-tabs" id="guide-tabs" aria-labelledby="guide-tabs-title" closedby="any">
+        <form method="dialog"><button aria-label="Закрыть" autofocus>×</button></form>
+        <p class="eyebrow">Schai GPT</p>
+        <h3 id="guide-tabs-title">Как выбрать вкладку</h3>
+        <ol>
+          <li>Откройте сайт в обычной вкладке. Перейдите в Schai GPT и раскройте список «Вкладка».</li>
+          <li>Выберите нужную страницу по названию. В режиме «Авто» Schai сам выберет активную или последнюю подходящую вкладку.</li>
+          <li>Опишите задачу. Если потребуется вход, авторизуйтесь на самом сайте и напишите в чате «готово».</li>
+        </ol>
+      </dialog>
+      <dialog class="guide task-pdf" id="guide-pdf" aria-labelledby="guide-pdf-title" closedby="any">
+        <form method="dialog"><button aria-label="Закрыть" autofocus>×</button></form>
+        <p class="eyebrow">Schai GPT</p>
+        <h3 id="guide-pdf-title">Как задать вопрос по PDF</h3>
+        <ol>
+          <li>Откройте чат Schai GPT и нажмите на скрепку рядом с полем ввода.</li>
+          <li>Выберите PDF с текстом. Проверьте, что файл появился в чате.</li>
+          <li>Спросите, например, «Когда нужно оплатить счёт? Приведи цитату из договора». Сверьте ответ с документом.</li>
+        </ol>
+      </dialog>
+      <dialog class="guide task-code" id="guide-code" aria-labelledby="guide-code-title" closedby="any">
+        <form method="dialog"><button aria-label="Закрыть" autofocus>×</button></form>
+        <p class="eyebrow">Schai GPT</p>
+        <h3 id="guide-code-title">Как начать работу с кодом</h3>
+        <ol>
+          <li>В Schai GPT откройте папку проекта. Проверьте её путь над чатом.</li>
+          <li>Попросите агента изучить проект, запустить тесты и объяснить причину ошибки.</li>
+          <li>Проверьте предложенные изменения и повторите тесты. Для ручных команд откройте терминал в боковом меню.</li>
+        </ol>
+      </dialog>
+      <dialog class="guide task-apps" id="guide-apps" aria-labelledby="guide-apps-title" closedby="any">
+        <form method="dialog"><button aria-label="Закрыть" autofocus>×</button></form>
+        <p class="eyebrow">Schai GPT</p>
+        <h3 id="guide-apps-title">Как дать разрешение</h3>
+        <ol>
+          <li>На Mac откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Универсальный доступ». Разрешите доступ для Schai.</li>
+          <li>На Windows откройте нужное приложение под той же учётной записью, что и браузер.</li>
+          <li>В Schai GPT попросите перечислить окна. Назовите нужное окно и опишите действие.</li>
+        </ol>
+      </dialog>
+      <dialog class="guide task-schedule" id="guide-schedule" aria-labelledby="guide-schedule-title" closedby="any">
+        <form method="dialog"><button aria-label="Закрыть" autofocus>×</button></form>
+        <p class="eyebrow">Schai GPT</p>
+        <h3 id="guide-schedule-title">Как настроить расписание</h3>
+        <ol>
+          <li>В Schai GPT откройте «Автоматизация» → «Расписание».</li>
+          <li>Опишите отчёт, укажите время или интервал и нажмите «Создать задание». Оставьте браузер открытым.</li>
+          <li>Выберите «Запустить» и проверьте «Последний ответ». Чтобы приостановить отчёты, нажмите «Пауза».</li>
+        </ol>
+      </dialog>
       <div class="preferences">
         <h3>Настройте браузер под себя</h3>
         <div>

@@ -104,6 +104,25 @@
   .tasks article:hover a::after{transform:translate(1px,-2px)}
 }
 @media (forced-colors:active){#features-title span{background:none;color:CanvasText}}
+body:has(.guide[open]){overflow:hidden}
+.guide{
+  width:min(480px,calc(100% - 32px));max-height:85vh;overscroll-behavior:contain;
+  border:1px solid var(--edge);border-radius:22px;padding:clamp(22px,4vw,34px);
+  color:var(--text);background:#191b25;box-shadow:0 24px 80px #0007
+}
+.guide::backdrop{background:#080916b8;backdrop-filter:blur(6px)}
+.guide .eyebrow{color:var(--tone);margin-bottom:12px}
+.guide h3{font-size:clamp(1.45rem,3vw,1.75rem);line-height:1.16;letter-spacing:-.025em;text-wrap:balance}
+.guide form{float:right;margin:-8px -8px 6px 10px}
+.guide button{display:block;width:40px;height:40px;border-radius:50%;background:#ffffff0a;border:1px solid var(--edge);color:var(--text);font-size:25px;cursor:pointer}
+.guide button:hover,.guide button:focus-visible{color:var(--tone);border-color:var(--tone)}
+.guide ol{display:grid;gap:18px;list-style:none;counter-reset:step;padding:0;margin:26px 0 0}
+.guide li{display:flex;align-items:baseline;gap:14px;line-height:1.5;color:#dadbe6;counter-increment:step}
+.guide li::before{content:counter(step);color:var(--tone);background:color-mix(in srgb,var(--tone) 11%,transparent);border-radius:50%;flex:none;width:28px;line-height:28px;text-align:center;font-weight:650}
+@media(prefers-reduced-motion:no-preference){
+  .guide[open]{animation:open-guide .2s ease-out}
+  @keyframes open-guide{from{opacity:0;transform:translateY(8px) scale(.985)}}
+}
 .preferences{display:grid;grid-template-columns:1fr 1.5fr;gap:34px;margin-top:60px}
 .preferences h3{font-size:clamp(1.8rem,3.1vw,2.8rem);letter-spacing:-.02em;line-height:1.12;max-width:350px}
 .preferences details{border-block-start:1px solid var(--edge)}

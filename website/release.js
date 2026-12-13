@@ -18,3 +18,15 @@ async function updateDownload(platform, feed, extension, field) {
 
 void updateDownload('mac', 'latest-mac.json', '-mac-arm64.dmg', 'dmg').catch(() => {});
 void updateDownload('win', 'latest.json', '-win-x64-Setup.exe', 'installer').catch(() => {});
+
+for (const link of document.querySelectorAll('.tasks a[data-guide]')) {
+  const guide = document.getElementById(link.dataset.guide);
+  if (!guide || typeof guide.showModal !== 'function') continue;
+  link.setAttribute('aria-haspopup', 'dialog');
+  link.addEventListener('click', event => {
+    if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    guide.showModal();
+    guide.scrollTop = 0;
+  });
+}
