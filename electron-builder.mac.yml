@@ -49,6 +49,7 @@ extraResources:
     to: update-public-key.pem
 
 asarUnpack:
+  - '**/node_modules/pdfjs-dist/**/*'
   - '**/node_modules/node-pty/**/*'
   - '**/node_modules/ssh2/**/*'
   - '**/node_modules/@xenova/transformers/**/*'

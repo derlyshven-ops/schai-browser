@@ -20,6 +20,16 @@ async function test() {
   for (const name of ['main.js', 'agent/cloud-chats.js', 'browser/agent-tabs.js', 'agent/external-provider.js']) {
     assert(extractFile(archive, path.join('electron', name)).length > 0);
   }
+  const pdf = path.resolve('scripts/nightly/fixtures/cyrillic.pdf');
+  const pdfProbe = [
+    "const reader=require(process.argv[1]);",
+    "reader.readDocumentFile(process.argv[2]).then(r=>{",
+    "if (r.pdfjsError || !/Ромашка/.test(r.text) || !/Казань/.test(r.text)) throw Error(r.pdfjsError || 'PDF text mismatch');",
+    "console.log('PASS packaged Cyrillic PDF');process.exit(0);",
+    "}).catch(e=>{console.error(e);process.exit(1)})"
+  ].join(' ');
+  require('node:child_process').execFileSync(exe, ['-e',pdfProbe,path.join(archive,'electron','agent','document-reader.js'),pdf],
+    {env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},stdio:'inherit',timeout:30000});
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'Schai-Windows-test-'));
   fs.writeFileSync(path.join(root, 'schai-config.json'), JSON.stringify({
     autoUpdate: false, importOnboardingSeen: true, bundledClaudeSeeded: true, bundledVpnSeeded: true, osNotifyPrimed: true,
