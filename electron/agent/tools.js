@@ -75,13 +75,14 @@ function startBackgroundProcess(shellLine, cwd, workspace, args = {}) {
   const logPath = path.join(logDir, `bg-${stamp}.log`);
   const fd = fsSync.openSync(logPath, 'a');
   fsSync.writeSync(fd, `$ ${shellLine}\n(cwd ${cwd})\n\n`);
-  const run = sandboxed('/bin/sh', ['-c', shellLine], args);
+  const run = process.platform === 'win32' ? require('./pty').shell(shellLine) : sandboxed('/bin/sh', ['-c', shellLine], args);
   const child = spawn(run.file, run.args, {
     cwd,
-    detached: true,
+    windowsHide:true, detached:true,
     stdio: ['ignore', fd, fd],
     env: { ...process.env, FORCE_COLOR: '0', CI: '1' },
   });
+  fsSync.closeSync(fd);
   child.unref();
   const pid = child.pid;
   backgroundProcesses.set(pid, { command: shellLine, cwd, logPath, startedAt: Date.now() });
@@ -1069,7 +1070,7 @@ function toolDefs() {
         `Выполнить команду на этом компьютере (${osLabel()}). ` +
         'Простая команда: бинарник в command, аргументы отдельными строками в args. ' +
         'Нужен пайплайн (| ; && grep tail) — положи всю строку целиком в параметр shell, ' +
-        'она выполнится через /bin/sh. Перенаправление > / >> разрешено только в файлы внутри workspace, ' +
+        'она выполнится через PowerShell на Windows и /bin/sh на Mac. Перенаправление > / >> разрешено только в файлы внутри workspace, ' +
         'подстановка $(…) и backticks запрещены. Долгие процессы (dev-server) — background=true. Это ЕДИНСТВЕННЫЙ tool для команд: ' +
         'не придумывай shell / bash / terminal. ' +
         (process.platform === 'darwin'
@@ -1123,7 +1124,7 @@ function toolDefs() {
       parameters: {
         type: 'object',
         properties: {
-          cmd: { type: 'string', description: 'Команда целиком (выполняется через /bin/sh -c)' },
+          cmd: { type: 'string', description: 'Команда целиком (выполняется через PowerShell на Windows и /bin/sh на Mac -c)' },
           workdir: { type: 'string', description: 'Рабочая папка (по умолчанию workspace)' },
           tty: { type: 'boolean', description: 'Псевдотерминал (PTY), по умолчанию true; false — обычные каналы' },
           yield_time_ms: { type: 'number', description: 'Сколько ждать вывода перед ответом: 250–30000, по умолчанию 10000' },
@@ -2458,14 +2459,13 @@ async function executeTool(name, args, ctx) {
       // path the model kept inventing a "shell" tool that silently did nothing useful.
       let shellLine = String(args.shell || '').trim();
       if (!shellLine && args.background && args.command) {
-        shellLine = [String(args.command), ...(Array.isArray(args.args) ? args.args.map(String) : [])]
+        if (process.platform==='win32') {
+          shellLine = '& ' + [args.command,...(Array.isArray(args.args)?args.args:[])].map(x=>"'"+String(x).replace(/'/g,"''")+"'").join(' ');
+        } else shellLine = [String(args.command), ...(Array.isArray(args.args) ? args.args.map(String) : [])]
           .map((t) => (/[\s"'$]/.test(t) ? `'${t.replace(/'/g, "'\\''")}'` : t))
           .join(' ');
       }
       if (shellLine) {
-        if (process.platform === 'win32') {
-          throw new Error('Пайплайны через shell поддерживаются только на macOS/Linux');
-        }
         for (const base of shellPipelineCommands(shellLine)) {
           if (BLOCKED_COMMANDS.has(base)) throw new Error(`Команда запрещена: ${base}`);
         }
@@ -2512,7 +2512,7 @@ async function executeTool(name, args, ctx) {
           return startBackgroundProcess(shellLine, shellCwd, workspace, args);
         }
         const shellTimeout = Math.min(Math.max(Number(args.timeout_ms) || 30000, 1000), 300000);
-        const run = sandboxed('/bin/sh', ['-c', shellLine], args);
+        const run = process.platform === 'win32' ? require('./pty').shell(shellLine) : sandboxed('/bin/sh', ['-c', shellLine], args);
         try {
           const { stdout, stderr } = await execFileAsync(run.file, run.args, {
             timeout: shellTimeout,
@@ -2612,7 +2612,6 @@ async function executeTool(name, args, ctx) {
     case 'exec_command': {
       const cmd = String(args.cmd ?? args.command ?? args.shell ?? '').trim();
       if (!cmd) throw new Error('Пустая команда');
-      if (process.platform === 'win32') throw new Error('exec_command пока работает только на macOS/Linux');
       for (const base of shellPipelineCommands(cmd)) {
         if (BLOCKED_COMMANDS.has(base)) throw new Error(`Команда запрещена: ${base}`);
       }

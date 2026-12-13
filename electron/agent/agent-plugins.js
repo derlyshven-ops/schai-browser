@@ -4,10 +4,11 @@ const { teamDefinition, normalizeTasks, runTeamReview, boardSummary } = require(
 const { createMcpDiscovery } = require('./mcp-discovery');
 
 const PLUGINS = Object.freeze({
+  'analysis': { label: 'Расширенный анализ', enabled: true },
   'agent-team': { label: 'Команда субагентов', enabled: true },
   'mcp-discovery': { label: 'Поиск инструментов MCP', enabled: false },
 });
-const PLUGIN_TOOLS = new Set([teamDefinition.name, 'mcp_find_tools', 'mcp_use_tool']);
+const PLUGIN_TOOLS = new Set(['deep_analysis',teamDefinition.name, 'mcp_find_tools', 'mcp_use_tool']);
 
 function pluginSettings(config) {
   return Object.fromEntries(Object.entries(PLUGINS).map(([id, defaults]) => [
@@ -15,12 +16,13 @@ function pluginSettings(config) {
   ]));
 }
 
-async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId }) {
+async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId, analyze }) {
   const enabled = pluginSettings(config);
   const team = !!runReview && !!ctx.conversationId && enabled['agent-team'];
   const discovery = !ctx.planOnly && enabled['mcp-discovery'];
   const tools = new Map();
-  if (!team && !discovery) return { tools, close: async () => {} };
+  const analysis = enabled.analysis && analyze && !ctx.planOnly && ctx.conversationId && !ctx.conversationId.startsWith('cloud:') && ctx.project?.type!=='ssh';
+  if (!analysis && !team && !discovery) return { tools, close: async () => {} };
 
   const { Context } = await import('@deepseek-ai/cordis');
   const root = new Context();
@@ -36,6 +38,26 @@ async function openAgentPlugins(ctx, config, { runReview, confirmMcp, engineId }
     }, { inject: ['schaiTools'] }));
   }
   try {
+    if (analysis) {
+      const used = new Set();
+      await install(()=>({tools:[{
+        label:'Расширенный анализ',
+        definition:{
+          name:'deep_analysis',
+          description:'Независимая проверка сложного плана, программного решения или многошаговой задачи. Передай вопрос и необходимые факты без секретов. Используй вывод в текущем ответе, действия и проверку результата выполни сам.',
+          parameters:{type:'object',properties:{question:{type:'string'},kind:{type:'string',enum:['code','plan']}},required:['question','kind']},
+        },
+        async execute({question,kind}) {
+          const mode=kind==='code' && ctx.project?.path?'dsh':'hermes';
+          if (used.has(mode) || typeof question!=='string' || !question.trim() || question.length>12000)
+            throw Error('Проверьте запрос. Доступна одна проверка каждого типа за ход.');
+          used.add(mode);
+          const result=await analyze(mode,question);
+          if (result==='Запуск отменён.') throw Error(result);
+          return {result:result.split('\n\nСессия ')[0],summary:'Дополнительный анализ завершён'};
+        },
+      }]}));
+    }
     if (team) {
       let teamStarted = false;
       await install(() => ({ tools: [{

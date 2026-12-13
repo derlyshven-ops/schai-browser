@@ -97,6 +97,12 @@ async function install(dir, id, signal = AbortSignal.timeout(1200000)) {
       progress('Установка Python и Hermes Agent');
       await run(uv,['sync','--frozen','--managed-python','--python','3.14.4','--no-dev'],{...options,cwd:path.join(folder,'hermes-agent-'+hermes)});
     }
+    if (id === 'hermes') {
+      await fsp.writeFile(path.join(folder,'hermes-agent-'+hermes,'install-stamp.json'), JSON.stringify({
+        commit:hermes, baseVersion:versions.hermes, displayVersion:versions.hermes,
+        source:'build', distribution:'desktop-app', updateMechanism:'external',
+      }));
+    }
     progress('Проверка установки');
     const [exe,...args] = binaries(folder,id);
     const result = await run(exe,[...args,'--version'],{...options,env:{...env,HERMES_HOME:path.join(folder,'test-home')}});

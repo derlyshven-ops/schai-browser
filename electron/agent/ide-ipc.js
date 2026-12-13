@@ -32,6 +32,7 @@ const CHANNELS = [
   'schai:ide-git-log',
   'schai:ide-git-pr',
   'schai:ide-term-create',
+  'schai:ide-term-resize',
   'schai:ide-term-write',
   'schai:ide-term-run',
   'schai:ide-term-kill',
@@ -177,42 +178,28 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
     });
     const s = terminals.getSession(session.id);
     if (s) {
-      s.bus.on('data', (text) => {
-        const win = mainWindow();
-        // send to all system agent tabs via helper if provided
-        if (win && !win.isDestroyed()) {
-          // broadcast through webContents of system agent is handled by caller events
-        }
-        try {
-          const { BrowserWindow } = require('electron');
-          for (const w of BrowserWindow.getAllWindows()) {
-            for (const wc of w.getBrowserViews?.() || []) {
-              /* skip */
-            }
-          }
-        } catch {
-          /* ignore */
-        }
-        // Prefer explicit eventTarget registration
-        if (typeof global.__schaiEmitTerm === 'function') {
-          global.__schaiEmitTerm({ type: 'data', id: session.id, text });
-        }
-      });
-      s.bus.on('exit', (code) => {
-        if (typeof global.__schaiEmitTerm === 'function') {
-          global.__schaiEmitTerm({ type: 'exit', id: session.id, code });
-        }
+      s.owner = _e.sender;
+      const send = data => {
+        if (!s.owner.isDestroyed()) s.owner.send('schai:ide-term-event',{ ...data, id:session.id });
+      };
+      const close = () => terminals.killSession(session.id);
+      s.owner.once('destroyed', close);
+      s.bus.on('data', text => send({type:'data',text}));
+      s.bus.on('exit', code => {
+        s.owner.removeListener('destroyed', close);
+        send({type:'exit',code});
       });
     }
     return session;
   });
-  ipcMain.handle('schai:ide-term-write', async (_e, payload) =>
-    terminals.writeSession(payload?.id, payload?.data)
-  );
-  ipcMain.handle('schai:ide-term-run', async (_e, payload) =>
-    terminals.runCommand(payload?.id, payload?.command)
-  );
-  ipcMain.handle('schai:ide-term-kill', async (_e, id) => terminals.killSession(id));
+  const owned = (e,id) => {
+    if (terminals.getSession(id)?.owner !== e.sender) throw Error('Терминал недоступен');
+    return id;
+  };
+  ipcMain.handle('schai:ide-term-resize',(e,p)=>terminals.resize(owned(e,p.id),p.cols,p.rows));
+  ipcMain.handle('schai:ide-term-write',(e,p)=>terminals.writeSession(owned(e,p.id),p.data));
+  ipcMain.handle('schai:ide-term-run',(e,p)=>terminals.runCommand(owned(e,p.id),p.command));
+  ipcMain.handle('schai:ide-term-kill',(e,id)=>terminals.killSession(owned(e,id)));
   ipcMain.handle('schai:ide-term-list', async () => terminals.listSessions());
 
   ipcMain.handle('schai:ide-checkpoints', async () => checkpoints.listCheckpoints(userData()));

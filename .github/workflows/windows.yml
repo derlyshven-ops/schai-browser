@@ -32,6 +32,7 @@ jobs:
       - run: node scripts/build-win-ui.js
       - run: node scripts/test-windows-ui.js
       - run: npm run build:win
+      - run: node scripts/test-embedded.js
       - name: Install and test the packaged browser
         shell: pwsh
         run: |

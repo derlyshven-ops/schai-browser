@@ -123,8 +123,14 @@ async function test() {
     assert(await agent('document.querySelector("#providerPreset").options.length >= 10'));
     assert(await agent('!!document.getElementById("cloudChats")'));
     assert(await agent('document.getElementById("desktopExample").dataset.query.includes("win_apps")'));
-    assert(await agent(`!!document.querySelector('[data-query="/hermes"]')`));
-    assert(await agent(`!!document.querySelector('[data-query="/dsh"]')`));
+    assert(await agent("!!document.getElementById('automationOpen')"));
+    assert(await agent('!!window.Terminal && !!window.FitAddon'));
+    await agent("window.schaiSystem.onTermEvent(e=>{window.termLog=(window.termLog||'')+(e.text||'')});true");
+    const term=await agent("window.schaiSystem.termCreate({}).then(s=>s.id)");
+    await agent("window.schaiSystem.termRun("+JSON.stringify(term)+", 'Write-Output (1234*321)')");
+    for(let i=0;i<80 && !(await agent("String(window.termLog).includes('396114')"));i++) await sleep(200);
+    assert(await agent("String(window.termLog).includes('396114')"),'PowerShell PTY');
+    await agent("window.schaiSystem.termKill("+JSON.stringify(term)+")");
     fixture = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio: 'ignore' });
     const provider = { id: 'new', name: 'CI', url: new URL(address).origin + '/v1',
       model: 'fixture', toolProtocol: 'native', apiKey: 'test-local-only' };

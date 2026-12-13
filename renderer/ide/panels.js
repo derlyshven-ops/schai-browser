@@ -28,14 +28,32 @@
     if (name === 'rules') void refreshRules();
   }
 
+  let terminal, fit, opening;
   async function ensureTerminal() {
     const out = $('termOutput');
-    if (!out) return;
-    if (!state.termId) {
-      const session = await window.schaiSystem.termCreate({});
-      state.termId = session.id;
-      out.textContent += `\n[terminal ${session.id} @ ${session.cwd}]\n`;
+    if (!out || state.termId) return;
+    if (opening) return opening;
+    if (!terminal) {
+      terminal = new window.Terminal({fontSize:13,scrollback:5000,cursorBlink:true,theme:{background:'#121721'}});
+      fit = new window.FitAddon.FitAddon();
+      terminal.loadAddon(fit);
+      terminal.open(out);
+      terminal.onData(data => {
+        if (state.termId) void window.schaiSystem.termWrite(state.termId,data).catch(()=>{});
+        else if (data==='\r') void ensureTerminal();
+      });
+      terminal.onResize(({cols,rows})=>{
+        if (state.termId) void window.schaiSystem.termResize(state.termId,cols,rows).catch(()=>{});
+      });
+      new ResizeObserver(()=>{ if (out.clientWidth && out.clientHeight) fit.fit(); }).observe(out);
     }
+    opening = window.schaiSystem.termCreate({}).then(s=>{
+      state.termId = s.id;
+      fit.fit();
+      terminal.focus();
+      return window.schaiSystem.termResize(s.id,terminal.cols,terminal.rows);
+    }).catch(err=>terminal.writeln(String(err.message))).finally(()=>{opening=null;});
+    return opening;
   }
 
   async function refreshGit() {
@@ -300,12 +318,11 @@
     });
 
     window.schaiSystem.onTermEvent?.((ev) => {
-      if (ev.type === 'data' && ev.id === state.termId) {
-        const out = $('termOutput');
-        if (out) {
-          out.textContent += ev.text;
-          out.scrollTop = out.scrollHeight;
-        }
+      if (ev.id !== state.termId) return;
+      if (ev.type === 'data') terminal.write(ev.text);
+      if (ev.type === 'exit') {
+        state.termId = null;
+        terminal.writeln('\r\nСеанс завершён. Enter — открыть новый.');
       }
     });
     window.schaiSystem.onBgEvent?.(() => void refreshJobs());

@@ -18,4 +18,17 @@ function interactive(cwd, command) {
   });
   return term;
 }
-module.exports = { shell, interactive };
+function sessionChild(cwd, command) {
+  const term = interactive(cwd,command);
+  const {EventEmitter} = require('node:events');
+  const child = Object.assign(new EventEmitter(), {
+    pid:term.pid, stdin:new EventEmitter(), stdout:new EventEmitter(), stderr:new EventEmitter(),
+    kill:()=>term.kill(),
+  });
+  child.stdin.write = data => term.write(String(data).replace(/\r?\n/g,'\r'));
+  child.stdin.end = () => term.write('\x1a\r');
+  term.onData(data => child.stdout.emit('data',data));
+  term.onExit(({exitCode})=>child.emit('close',exitCode,null));
+  return child;
+}
+module.exports = { shell, interactive, sessionChild };

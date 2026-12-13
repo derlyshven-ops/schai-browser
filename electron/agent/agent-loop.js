@@ -540,7 +540,7 @@ function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = 
     process.platform === 'win32' ? '- Приложения Windows: для запуска app_control, затем win_apps → win_snapshot(windowId) → win_action(ref, action) → свежий win_snapshot для проверки. Выбирай только предложенные действия. При отказе остановись, не обходи разрешения через терминал.' : '- Задача в приложении macOS: открой его через app_control при необходимости, затем mac_apps → mac_snapshot(pid) → mac_action по выданному ref → mac_snapshot для проверки. Учитывай разрешение «Универсальный доступ» и согласие в диалоге. Не заменяй отказ пользователя командами терминала.',
     process.platform === 'win32' ? null : '- macOS: app_control (запуск/закрытие приложений), app_diagnostics, system_info, system_diagnostics, network_diagnostics, open_system_settings, macos_setting, clipboard_*, desktop_screenshot.',
     '',
-    process.platform === 'win32' ? 'Этот компьютер работает на Windows. Используй run_terminal с именем программы и массивом args, без shell и фоновых процессов. Учитывай диски и пути Windows.' : null,
+    process.platform === 'win32' ? 'Этот компьютер работает на Windows. Используй run_terminal с shell для Windows PowerShell или command и args для EXE. Для интерактивной сессии используй exec_command и write_stdin. Учитывай диски и пути Windows.' : null,
     ...extraBlocks.filter(Boolean),
     extraBlocks.filter(Boolean).length ? '' : null,
     '# Инструменты',

@@ -1611,7 +1611,8 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
   }
   let userApproved = false;
-  if ((def?.needsPermission && !isReadOnlyToolCall(step.tool, step.args)) || secretRead || escalate) {
+  const requireWinApproval = process.platform === "win32" && (terminalTool || (step.tool === "write_stdin" && !!step.args.chars));
+  if (requireWinApproval || (def?.needsPermission && !isReadOnlyToolCall(step.tool, step.args)) || secretRead || escalate) {
     const prompt = secretRead
       ? {
           title: 'Агент хочет прочитать секретные данные',
@@ -1621,12 +1622,13 @@ async function runToolStep({ step, ctx, onEvent }) {
     // Режим «Авто» (владелец, 15.10.2026): обычные команды и правки идут без вопросов,
     // опасное (удаление, sudo, ключи, системные папки, прод) спрашивает всегда.
     const approval = String(loadConfig(ctx.userDataPath).agentApproval || 'manual');
-    const dangerous = escalate || stdinUnsandboxed || isDangerousStep(step.tool, step.args);
+    const dangerous = requireWinApproval || escalate || stdinUnsandboxed || isDangerousStep(step.tool, step.args);
     const autoPass = approval === 'auto' && !dangerous;
     const allowed = await askPermission(ctx.win, {
       ...prompt,
       toolName: step.tool,
       auto: approval === 'auto',
+      remember: !dangerous,
       dangerous,
     });
     userApproved = allowed && !autoPass && !/^(1|true)$/.test(String(process.env.SCHAI_AUTO_ALLOW || ''));
@@ -2939,6 +2941,9 @@ async function runApiAgent(ctx, selection) {
   }
   const plugins = ctx.toolProfile === 'system' && !ctx.reviewOnly
     ? await openAgentPlugins(ctx, config, {
+      analyze: (mode,question) => require('./local-runtimes').runtimeCommand({
+        ...ctx, attachments:[], text:'/'+mode+' run '+question,
+      },askPermission),
       runReview: ctx.allowTeam ? executeReview : undefined,
       engineId,
       confirmMcp: (prompt) => askPermission(ctx.win, { ...prompt, dangerous: true, remember: false }),
@@ -3249,7 +3254,25 @@ async function handleUserMessage(ctx) {
   }
 }
 
+async function modelRequest(dir,messages,signal) {
+  const {model} = loadConfig(dir);
+  const opts = {messages,signal,text:messages.at(-1)?.content,stream:false,webSearch:false,onDelta:()=>{}};
+  let response;
+  if (model===MODEL_ID) {
+    const provider = loadExternalProvider(dir);
+    if (!provider) throw Error('Выберите подключённую модель.');
+    response = await chatExternal(provider,opts);
+  } else {
+    const tokens = await ensureFreshTokens(dir);
+    if (!tokens?.access_token && !tokens?.api_key) throw Error('Войдите в Schai GPT.');
+    response = await askModel({...opts,model:getModel(model).id,classic:isClassicModel(model),tokens});
+  }
+  if (!response?.content?.trim()) throw Error('Модель не вернула текст.');
+  return response.content.trim();
+}
+
 module.exports = {
+  modelRequest,
   handleUserMessage,
   runToolStep,
   openFileContext,

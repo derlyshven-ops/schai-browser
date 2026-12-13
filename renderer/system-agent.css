@@ -489,7 +489,7 @@ button:disabled { opacity: 0.55; cursor: wait; }
 }
 .panel-scroll.mono,
 .mono { font-family: var(--mono); white-space: pre-wrap; }
-.term-output { min-height: 90px; }
+.term-output { min-height: 90px; flex:1; overflow:hidden; background:#121721 !important; padding: 6px; }
 .panel-row {
   display: flex;
   justify-content: space-between;

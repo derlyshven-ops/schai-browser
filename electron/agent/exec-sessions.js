@@ -131,17 +131,18 @@ function start({ command, cwd, tty = false, wrap = (file, args) => ({ file, args
   if (alive.length >= MAX_SESSIONS) {
     throw new Error(`Открыто уже ${MAX_SESSIONS} сессий — заверши ненужные (write_stdin с chars "\\u0003" или дождись выхода)`);
   }
-  let file = '/bin/sh';
-  let args = ['-c', command];
-  let usedTty = false;
-  const py = tty ? ptyPython() : null;
+  const win = process.platform === 'win32';
+  let {file,args} = require('./pty').shell(command);
+  let usedTty = win && tty;
+  const py = !win && tty ? ptyPython() : null;
   if (py) {
     args = ['-c', PTY_HELPER, file, ...args];
     file = py;
     usedTty = true;
   }
   const run = wrap(file, args);
-  const child = spawn(run.file, run.args, {
+  const child = win && tty ? require('./pty').sessionChild(cwd,command) : spawn(run.file, run.args, {
+    windowsHide:true,
     cwd,
     detached: true,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -259,7 +260,7 @@ async function write(id, chars, yieldMs) {
     // Ctrl-C в режиме без PTY: терминала нет, поэтому шлём SIGINT группе процессов.
     if (data === '\u0003' && !s.tty) {
       try {
-        process.kill(-s.child.pid, 'SIGINT');
+        process.platform==='win32' ? s.child.kill() : process.kill(-s.child.pid, 'SIGINT');
       } catch {
         /* уже вышел */
       }
@@ -276,7 +277,7 @@ function kill(id) {
   const s = sessions.get(Number(id));
   if (!s || !s.alive) return false;
   try {
-    process.kill(-s.child.pid, 'SIGTERM');
+    process.platform==='win32' ? s.child.kill() : process.kill(-s.child.pid, 'SIGTERM');
   } catch {
     try {
       s.child.kill('SIGTERM');

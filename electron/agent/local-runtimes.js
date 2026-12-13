@@ -1,9 +1,9 @@
 'use strict';
 
-// Only the local chat's explicit slash command can use this adapter. It is never an LLM tool.
+// Shared by the chat tool and backwards-compatible local commands.
 const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
-const { constants } = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
 const { stripVTControlCharacters } = require('node:util');
@@ -13,7 +13,7 @@ const commands = new Map([
   ['cron', ['cron', 'list']], ['gateway', ['gateway', 'status']],
 ]);
 const help = [
-  '**Hermes Agent** · отдельная установка и настройки Hermes на этом компьютере.',
+  '**Hermes Agent** · встроенный модуль Schai GPT.',
   '• /hermes run задача — передать текст новой сессии',
   '• /hermes resume ID задача — продолжить сессию',
   '• /hermes sessions — история сессий',
@@ -21,15 +21,15 @@ const help = [
   '• /hermes cron — задачи по расписанию',
   '• /hermes gateway — состояние шлюза',
   '• /hermes version — проверка установки',
-  'Запросы обрабатывает провайдер Hermes. Ответ остаётся в истории чата Schai. Остановка ожидания в Schai может оставить задачу активной в Hermes.',
+  'Запросы обрабатывает выбранная модель Schai GPT. Ответ остаётся в истории чата Schai. Остановка ожидания в Schai может оставить задачу активной в Hermes.',
 ].join('\n\n');
 
 const dshHelp = [
-  '**DeepSeek Harness** · нужен установленный dsh и настроенный профиль headless.',
+  '**DeepSeek Harness** · встроенный модуль Schai GPT.',
   '• /dsh run задача — начать задачу в открытой локальной папке',
   '• /dsh resume ID задача — продолжить задачу в той же папке',
   '• /dsh version — проверить установку',
-  'Задачи выполняются с настройками модели и правами профиля dsh. Ответ попадает в историю Schai.',
+  'Задачи выполняются внутри Schai с выбранной моделью. Ответ попадает в историю Schai.',
 ].join('\n\n');
 
 function parseCommand(input) {
@@ -46,72 +46,14 @@ function parseCommand(input) {
   return { name, dsh, args, query: run[2] };
 }
 
-async function locateDsh() {
-  const win = process.platform === 'win32';
-  const nodeDirs = win
-    ? [path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs')]
-    : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
-  const dirs = win
-    ? [path.join(process.env.APPDATA || '', 'npm'), ...nodeDirs]
-    : [path.join(os.homedir(), '.local/bin'), ...nodeDirs];
-  const candidates = [process.env.SCHAI_DSH_BIN, ...dirs.map(dir => path.join(dir,
-    win ? 'node_modules/@deepseek-ai/dsh/lib/bin.js' : 'dsh'))];
-  for (const file of candidates) {
-    if (!file || !path.isAbsolute(file) || file.startsWith('\\\\')) continue;
-    try {
-      const script = await fs.realpath(file);
-      if (!(await fs.stat(script)).isFile()) continue;
-      if (/\.m?js$/i.test(script)) {
-        const nodes = [process.env.SCHAI_NODE_BIN, ...nodeDirs.map(dir => path.join(dir, win ? 'node.exe' : 'node'))];
-        for (const node of nodes) {
-          if (!node || !path.isAbsolute(node) || (win && (!/\.exe$/i.test(node) || node.startsWith('\\\\')))) continue;
-          try {
-            await fs.access(node, constants.X_OK);
-            return [await fs.realpath(node), script];
-          } catch { /* next Node installation */ }
-        }
-      } else if (!win || /\.exe$/i.test(script)) {
-        await fs.access(script, constants.X_OK);
-        return [script];
-      }
-    } catch { /* next installation */ }
-  }
-  throw Error('Не найден dsh. Установите @deepseek-ai/dsh и Node.js 24.9+. Для нестандартной установки укажите SCHAI_DSH_BIN и SCHAI_NODE_BIN.');
-}
-
-async function locateHermes() {
-  const win = process.platform === 'win32';
-  const home = os.homedir();
-  const base = process.env.HERMES_HOME || (win && process.env.LOCALAPPDATA
-    ? path.join(process.env.LOCALAPPDATA, 'hermes') : path.join(home, '.hermes'));
-  const dirs = [
-    ...['venv', '.venv'].map(v => path.join(base, 'hermes-agent', v, win ? 'Scripts' : 'bin')),
-    path.join(home, '.local', 'bin'),
-    ...(win ? [] : ['/opt/homebrew/bin', '/usr/local/bin']),
-  ];
-  // No workspace, current-directory or shell lookup.
-  const candidates = dirs.map(dir => path.join(dir, win ? 'hermes.exe' : 'hermes'));
-  if (process.env.SCHAI_HERMES_BIN) candidates.unshift(process.env.SCHAI_HERMES_BIN);
-  for (const file of candidates) {
-    if (!path.isAbsolute(file) || (win && (!/\.exe$/i.test(file) || file.startsWith('\\\\')))) continue;
-    try {
-      const target = await fs.realpath(file);
-      if (!(await fs.stat(target)).isFile()) continue;
-      await fs.access(target, constants.X_OK);
-      return [target];
-    } catch { /* next installation */ }
-  }
-  throw Error('Hermes Agent не найден. Установите и настройте Hermes Agent или укажите абсолютный путь в SCHAI_HERMES_BIN.');
-}
-
 function invoke(file, command, cwd, signal) {
   return new Promise((resolve, reject) => {
     const child = execFile(file, command.args, {
       cwd, signal, shell: false, windowsHide: true, timeout: command.query ? 600000 : 30000,
-      maxBuffer: 4 * 1024 * 1024, env: { ...process.env, NO_COLOR: '1', PYTHONUTF8: '1' },
+      maxBuffer: 4 * 1024 * 1024, env: { ...(command.env || process.env), NO_COLOR: '1', PYTHONUTF8: '1' },
     }, (error, stdout) => {
       if (signal?.aborted) return reject(signal.reason);
-      if (error && command.dsh) return reject(Error('DeepSeek Harness не завершил задачу. Проверьте Node.js, профиль headless, ключ провайдера и папку сессии.'));
+      if (error && command.dsh) return reject(Error('DeepSeek Harness не завершил задачу. Проверьте модель Schai и папку проекта.'));
       if (error) return reject(Error('Hermes не завершил команду. Проверьте настройку провайдера и состояние шлюза. Перед повтором проверьте /hermes sessions.'));
       try {
         if (command.query) {
@@ -139,20 +81,32 @@ async function runtimeCommand(ctx, ask, locate, execute = invoke) {
   if (ctx.toolProfile !== 'system' || !ctx.conversationId || ctx.conversationId.startsWith('cloud:') ||
       ctx.project?.type === 'ssh' || ctx.attachments?.length) throw Error('Используйте локальный текстовый чат Schai без вложений.');
   if (command.dsh && command.query && !ctx.project?.path) throw Error('Откройте локальную папку проекта для DeepSeek Harness.');
-  const [file, ...prefix] = await (locate || (command.dsh ? locateDsh : locateHermes))();
-  command.args = [...prefix, ...command.args];
+  const id = command.dsh ? 'dsh' : 'hermes';
   const cwd = ctx.project?.path || os.homedir();
   ctx.signal?.throwIfAborted();
   const ok = await ask(ctx.win, {
-    title: 'Запустить ' + command.name + '?',
-    detail: [file, cwd, command.args.join(' '),
-      command.query ? command.name + ' сможет выполнять действия и обращаться к своему провайдеру по своим правилам. Остановка ожидания не гарантирует отмену задачи.' : 'Результат попадёт в историю этого чата.',
+    title: 'Разрешить дополнительный анализ в Schai GPT?',
+    detail: [command.name, cwd,
+      command.query ? command.name + ' может загрузить настройки проекта и передать контекст выбранной модели Schai. Разрешайте только для доверенного проекта.' : 'Результат попадёт в историю этого чата.',
       command.query && command.query.slice(0, 800) + (command.query.length > 800 ? '…' : '')].filter(Boolean).join('\n'),
     dangerous: true, remember: false,
   });
   ctx.signal?.throwIfAborted();
   if (!ok) return 'Запуск отменён.';
   ctx.onEvent({ type: 'status', content: 'Ожидаю ответ ' + command.name + '…' });
-  return execute(file, command, cwd, ctx.signal);
+  const [file,...prefix] = locate ? await locate() : (await require('./bundled-engines').bundled(ctx.userDataPath))[id];
+  command.args = [...prefix,...command.args];
+  if (locate) return execute(file,command,cwd,ctx.signal);
+  const hash = createHash('sha256').update(cwd+'\0'+ctx.conversationId).digest('hex').slice(0,20);
+  const home = path.join(ctx.userDataPath,'agents',id,hash);
+  await fs.mkdir(home,{recursive:true,mode:0o700});
+  const bridge = command.query && await require('./engine-bridge').connect(home,
+    ctx.modelRequest || ((messages,signal)=>require('./orchestrator').modelRequest(ctx.userDataPath,messages,signal)),ctx.signal);
+  try {
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([name])=>
+      /^(PATH|TERM|LANG|SystemRoot|WINDIR|TEMP|TMP|TMPDIR|COMSPEC|PATHEXT|LOCALAPPDATA|APPDATA|PROGRAMFILES|PROGRAMDATA|SYSTEMDRIVE)$/i.test(name)));
+    command.env = {...clean,HOME:home,USERPROFILE:home,HERMES_HOME:home,DSH_HOME:home,...bridge?.env};
+    return await execute(file,command,cwd,ctx.signal);
+  } finally { bridge?.close(); }
 }
 module.exports = { runtimeCommand, parseCommand };

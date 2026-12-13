@@ -163,8 +163,8 @@
                 <p>Откройте проект для работы с кодом или поручите агенту задачу в открытых вкладках.</p>
                 <div class="suggestions">
                   <button type="button" data-query="Покажи доступные вкладки, их заголовки и адреса.">Открытые вкладки</button>
-                  <button type="button" data-query="/dsh" title="Команды установленного dsh">DeepSeek Harness</button>
-                  <button type="button" data-query="/hermes" title="Команды установленного Hermes Agent">Hermes Agent</button>
+                  <button type="button" data-query="Проверь загрузку процессора и памяти. Покажи, какие приложения потребляют больше всего ресурсов.">Нагрузка на компьютер</button>
+                  <button type="button" id="automationOpen">Расписание и навыки</button>
                   <button type="button" id="desktopExample" data-query="Проверь доступ к интерфейсу приложений macOS и перечисли доступные приложения.">Приложения Mac</button>
                   <button type="button" data-query="Изучи проект и его инструкции. Запусти тесты, найди причину сбоя и исправь её. Повтори тесты и покажи изменения.">Исправить тесты</button>
                   <button type="button" data-query="Что находится на рабочем столе?"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Что на рабочем столе</button>
@@ -254,7 +254,7 @@
               <input id="termCommand" type="text" placeholder="Команда… например: dir" />
               <button type="button" class="btn-secondary btn-compact" id="termRunBtn">Выполнить</button>
             </div>
-            <pre id="termOutput" class="panel-scroll mono term-output"></pre>
+            <div id="termOutput" class="panel-scroll term-output"></div>
           </div>
 
           <div class="panel-page" data-panel="composer">
@@ -341,6 +341,7 @@
           </div>
 
           <div class="panel-page" data-panel="mcp">
+            <label><input type="checkbox" data-agent-plugin="analysis" /> Расширенный анализ кода и планов</label>
             <label><input type="checkbox" data-agent-plugin="agent-team" /> Команда субагентов</label>
             <p class="section-hint"><code>/team задача</code> запускает проверку локального проекта. <code>/team-status</code> показывает состояние команды. <code>/team-resume</code> продолжает её в этом чате после остановки или перезапуска.</p>
             <label><input type="checkbox" data-agent-plugin="mcp-discovery" /> Поиск инструментов MCP</label>
@@ -523,6 +524,9 @@
       </section>
     </aside>
 
+    <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
+    <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+    <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
     <script src="ide/editor-host.js"></script>
     <script src="ide/lsp-bridge.js"></script>

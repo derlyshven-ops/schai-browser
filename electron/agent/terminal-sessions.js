@@ -11,16 +11,7 @@ const sessions = new Map();
 function createSession({ cwd, shell } = {}) {
   const id = `term-${seq++}`;
   const workdir = cwd || process.env.USERPROFILE || process.cwd();
-  const isWin = process.platform === 'win32';
-  const cmd = shell || (isWin ? 'powershell.exe' : 'bash');
-  const args = isWin
-    ? ['-NoLogo', '-NoExit', '-Command', '-']
-    : ['-i'];
-  const child = spawn(cmd, args, {
-    cwd: workdir,
-    env: process.env,
-    windowsHide: true,
-  });
+  const child = require('./pty').interactive(workdir);
   const bus = new EventEmitter();
   const session = {
     id,
@@ -30,17 +21,12 @@ function createSession({ cwd, shell } = {}) {
     alive: true,
     buffer: '',
   };
-  child.stdout.on('data', (buf) => {
-    const text = buf.toString('utf8');
+  child.onData(text => {
     session.buffer = (session.buffer + text).slice(-80000);
     bus.emit('data', text);
   });
-  child.stderr.on('data', (buf) => {
-    const text = buf.toString('utf8');
-    session.buffer = (session.buffer + text).slice(-80000);
-    bus.emit('data', text);
-  });
-  child.on('exit', (code) => {
+  child.onExit(({exitCode:code}) => {
+    sessions.delete(id);
     session.alive = false;
     bus.emit('exit', code);
   });
@@ -51,12 +37,12 @@ function createSession({ cwd, shell } = {}) {
 function writeSession(id, data) {
   const s = sessions.get(id);
   if (!s || !s.alive) throw new Error('Терминал закрыт');
-  s.child.stdin.write(String(data ?? ''));
+  s.child.write(String(data ?? ''));
   return { ok: true };
 }
 
 function runCommand(id, command) {
-  return writeSession(id, `${String(command || '').replace(/\r?\n$/, '')}\r\n`);
+  return writeSession(id, `${String(command || '').replace(/\r?\n$/, '')}\r`);
 }
 
 function killSession(id) {
@@ -110,6 +96,10 @@ function runDetached(command, { cwd, onData, onExit } = {}) {
 }
 
 module.exports = {
+  resize(id, cols, rows) {
+    if (Number.isInteger(cols) && Number.isInteger(rows) && cols>1 && cols<=500 && rows>0 && rows<=240)
+      sessions.get(id)?.child.resize(cols,rows);
+  },
   createSession,
   writeSession,
   runCommand,

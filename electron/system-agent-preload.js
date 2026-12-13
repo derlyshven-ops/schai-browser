@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   gitLog: (limit) => ipcRenderer.invoke('schai:ide-git-log', limit),
   gitPr: (payload) => ipcRenderer.invoke('schai:ide-git-pr', payload || {}),
   termCreate: (payload) => ipcRenderer.invoke('schai:ide-term-create', payload || {}),
+  termResize: (id,cols,rows) => ipcRenderer.invoke('schai:ide-term-resize',{id,cols,rows}),
   termWrite: (id, data) => ipcRenderer.invoke('schai:ide-term-write', { id, data }),
   termRun: (id, command) => ipcRenderer.invoke('schai:ide-term-run', { id, command }),
   termKill: (id) => ipcRenderer.invoke('schai:ide-term-kill', id),
