@@ -8983,7 +8983,7 @@ async function runChatMessage(
       if (!cloudChat.messages.length && !payload.cloud.draft) throw new Error('Чат очищен на Schai.ru. Обновите список чатов.');
       activeProject = projects.getActiveProject(userData());
       conversationId = 'cloud:' + cloudChat.tag + ':' + cloudChat.id;
-      history = cloudChat.messages.slice(-24).filter(m => m.content).map(({ role, content }) => ({ role, content }));
+      history = require('./agent/cloud-format').cloudHistory(cloudChat.messages);
       service.append(cloudChat, 'user', payload.cloud.text);
       void service.flush(cloudChat.tag).catch(() => {}); // encrypted outbox retries on next sync
     } finally { finishChatRun(loading); }
@@ -10354,7 +10354,7 @@ function registerIpc() {
       return service.copy(tag, local);
     }
     if (input.action === 'list') return service.list(input.tag);
-    if (input.action === 'open') return service.open(input);
+    if (input.action === 'open') return require('./agent/cloud-format').displayChat(await service.open(input));
     if (input.action === 'new') return service.create(input.tag);
     throw new Error('Неизвестная операция.');
   });

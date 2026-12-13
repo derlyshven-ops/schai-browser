@@ -128,7 +128,11 @@ function syncModelHints(models, modelId) {
   const item = (models || []).find((m) => m.id === modelId);
   const price = item?.priceLabel || 'токены Schai';
   const desc = item?.description || '';
-  if (els.modelPriceHint) els.modelPriceHint.textContent = `${price}${desc ? ` · ${desc}` : ''}`;
+  if (els.modelPriceHint) {
+    els.modelPriceHint.textContent = desc;
+    els.modelPriceHint.title = desc;
+    if (els.model) els.model.title = [price, desc].filter(Boolean).join(' · ');
+  }
   if (els.setupModelHint) {
     els.setupModelHint.textContent = item
       ? `${item.label}: ${price}. ${desc}`
@@ -1224,21 +1228,15 @@ async function refreshCloud(target, afterRun = false) {
     cloudSelected = item || { id: chat.id, draft: true, title: 'Новый чат' };
     activeId = 'cloud:' + cloudTag + ':' + chat.id;
     els.chatTitle.textContent = 'Schai.ru · ' + cloudSelected.title;
-    const signature = activeId + ':' + chat.messages.map(m => m.seq).join(',');
+    const signature = activeId + ':' + JSON.stringify(chat.messages.map(m => [m.seq, m.parts]));
     if (cloudSignature !== signature) {
       const scroller = els.stageScroll || els.transcript;
       const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
       const oldScroll = scroller.scrollTop;
       clearTranscript();
-      setEmptyVisible(!chat.messages.length);
+      setEmptyVisible(!chat.messages.some(m => m.parts?.length));
       for (const m of chat.messages) {
-        const content = m.content || 'Вложение доступно на Schai.ru';
-        if (m.role === 'assistant' && (looksLikeHtmlDump(content) || looksLikeToolJson(content))) {
-          const block = document.createElement('pre');
-          block.className = 'msg-assistant';
-          block.textContent = content;
-          appendNode(block);
-        } else renderMessage({ role: m.role, content });
+        for (const part of m.parts || []) renderCloudPart(m.role, part);
       }
       if (!target && !atBottom) scroller.scrollTop = oldScroll;
       cloudSignature = signature;
@@ -1312,6 +1310,51 @@ window.schaiSystem.onCloudReset(() => {
   els.chatList.replaceChildren();
   void loadActiveChat();
 });
+
+function renderCloudPart(role, part) {
+  if (part.type === 'text') {
+    const content = part.text || 'Вложение доступно на Schai.ru';
+    if (role !== 'assistant' || (!looksLikeHtmlDump(content) && !looksLikeToolJson(content))) {
+      renderMessage({role, content});
+      return;
+    }
+    const raw = document.createElement('pre');
+    raw.className = 'msg-assistant cloud-raw';
+    raw.textContent = content;
+    appendNode(raw);
+    return;
+  }
+  const block = document.createElement('details');
+  block.className = 'cloud-plan';
+  const head = document.createElement('summary');
+  const title = document.createElement('strong');
+  title.textContent = part.title;
+  head.append(title);
+  block.append(head);
+  if (part.type === 'plan') {
+    const count = document.createElement('span');
+    const done = part.steps.filter(s => s.status === 'done').length;
+    count.textContent = part.status + ' · ' + done + '/' + part.steps.length;
+    head.append(count);
+    const list = document.createElement('ol');
+    const states = {done:'Выполнено',pending:'В плане',running:'В работе',failed:'Ошибка',skipped:'Пропущено'};
+    for (const step of part.steps) {
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = states[step.status];
+      label.className = step.status;
+      row.append(label, document.createTextNode(step.label));
+      list.append(row);
+    }
+    block.append(list);
+  }
+  if (part.summary || part.text) {
+    const note = document.createElement('p');
+    note.textContent = part.summary || part.text;
+    block.append(note);
+  }
+  appendNode(block);
+}
 
 async function refreshChatList() {
   if (cloudMode) return showCloudList();
@@ -1678,6 +1721,21 @@ async function ask(value) {
   if (busy && runInFlight) return;
   if (activeBot) {
     if (text) await askBotChat(text);
+    return;
+  }
+  // A direct local setup request opens the corresponding controls. Never parse
+  // credentials from chat text or pass the command to the model as a side effect.
+  if (!pendingAttachments.length && /^(?:подключи|настрой|помоги подключить|открой настройки)\s+(?:мне\s+)?(?:telegram|телеграмм?|телегу|max|макс|openrouter|свой api|gigachat|deepseek|yandexgpt|модели|мессенджеры|расписание|автоматизацию)[.!]?$/i.test(text)) {
+    els.input.value = '';
+    autosizeComposer();
+    if (/telegram|телег|макс|max|мессенджер/i.test(text)) document.getElementById('setupBots').click();
+    else if (/расписание|автоматизацию/i.test(text)) document.getElementById('autoRail').click();
+    else {
+      await refreshSetup();
+      setDrawerOpen(true);
+      providerPreset.scrollIntoView({block:'center'});
+      providerPreset.focus();
+    }
     return;
   }
   if (cloudMode && (!cloudSelected || cloudLoading)) {

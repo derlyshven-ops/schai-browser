@@ -2231,6 +2231,7 @@ async function openPanel(kind) {
           <div class="panel-actions">
             <button type="button" data-agent-pane="models">Модели и API</button>
             <button type="button" data-agent-pane="bots">Telegram и MAX</button>
+            <button type="button" id="schaiGuideBtn">Справка Schai</button>
           </div>
         </section>
         <section class="settings-block settings-block-mask">
@@ -2637,6 +2638,10 @@ async function openPanel(kind) {
     };
     document.getElementById('maskProxyToggle')?.addEventListener('change', syncMaskProxyFields);
     syncMaskProxyFields();
+    document.getElementById('schaiGuideBtn')?.addEventListener('click', () => {
+      closePanel();
+      void window.schai.createTab('https://schai.ru/help#tabs');
+    });
     for (const btn of browserPanelBody.querySelectorAll('[data-agent-pane]')) {
       btn.addEventListener('click', () => {
         closePanel();

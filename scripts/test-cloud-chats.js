@@ -114,3 +114,21 @@ test('explicit copy skips paths, attachments and tool events and can be retried'
   assert.deepEqual(await api.copy(tag, local), first);
   assert.equal(state.writes.length, 1);
 });
+
+test('Synced web plans become inert steps, private tool rows stay out of the UI',()=>{
+  const {cloudHistory,displayChat}=require('../electron/agent/cloud-format');
+  const encode=(kind,data)=>'__SCHAI_'+kind+'__:'+Buffer.from(JSON.stringify(data)).toString('base64');
+  const tool=encode('TOOLRESULT',{summary:'Данные шага',ok:true});
+  const plan=encode('PLAN',{title:'Проверка',finished:true,steps:[{label:'Прочитать страницу',status:'done'}]});
+  const raw=[tool,plan,'**Ответ**','__SCHAI_PLAN__:broken'].map((content,seq)=>({role:'assistant',content,seq}));
+  const {messages}=displayChat({messages:raw});
+  assert.equal(messages[0].parts.length,0);
+  assert.equal(messages[1].parts[0].steps[0].label,'Прочитать страницу');
+  assert.equal(messages[2].parts[0].text,'**Ответ**');
+  assert.equal(messages[3].parts[0].type,'card');
+  assert(!JSON.stringify(messages).includes('__SCHAI_'));
+  assert(!JSON.stringify(messages).includes('Данные шага'));
+  assert.equal(cloudHistory(raw)[0].content,'Данные шага');
+  assert.equal(raw[0].content,tool);
+  assert.equal(displayChat({messages:[{role:'user',content:tool}]}).messages[0].parts[0].text,tool);
+});
