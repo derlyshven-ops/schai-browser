@@ -3,36 +3,41 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Schai Browser для Mac и Windows — браузер на Chromium с Маской, приватными вкладками и встроенным Schai GPT.">
+  <meta name="description" content="Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.">
   <link rel="canonical" href="https://browser.schai.ru/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Schai">
   <meta property="og:locale" content="ru_RU">
   <meta property="og:title" content="Schai Browser — браузер с ИИ для Mac и Windows">
-  <meta property="og:description" content="Schai Browser для Mac и Windows — браузер на Chromium с Маской, приватными вкладками и встроенным Schai GPT.">
+  <meta property="og:description" content="Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.">
   <meta property="og:url" content="https://browser.schai.ru/">
   <meta property="og:image" content="https://browser.schai.ru/logo.png">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Schai Browser — браузер с ИИ для Mac и Windows">
-  <meta name="twitter:description" content="Schai Browser для Mac и Windows — браузер на Chromium с Маской, приватными вкладками и встроенным Schai GPT.">
+  <meta name="twitter:description" content="Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.">
   <meta name="twitter:image" content="https://browser.schai.ru/logo.png">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Schai Browser","description":"Schai Browser для Mac и Windows — браузер на Chromium с Маской, приватными вкладками и встроенным Schai GPT.","url":"https://browser.schai.ru/","applicationCategory":"BrowserApplication","operatingSystem":"macOS, Windows","inLanguage":"ru","image":"https://browser.schai.ru/logo.png","softwareVersion":"0.45.228","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"},"publisher":{"@type":"Organization","name":"Schai","url":"https://schai.ru/"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Schai Browser","description":"Schai Browser для Mac и Windows со встроенными сертификатами НУЦ Минцифры России. Schai GPT работает с вкладками, документами, приложениями и кодом.","url":"https://browser.schai.ru/","applicationCategory":"BrowserApplication","operatingSystem":"macOS, Windows","inLanguage":"ru","image":"https://browser.schai.ru/logo.png","softwareVersion":"0.45.228","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"},"publisher":{"@type":"Organization","name":"Schai","url":"https://schai.ru/"}}</script>
   <link rel="icon" href="/logo.png" type="image/png">
-  <link rel="stylesheet" href="/style.css?v=221w">
+  <link rel="stylesheet" href="/style.css?v=228-features">
   <script src="/release.js?v=221w" defer></script>
   <title>Schai Browser — браузер с ИИ для Mac и Windows</title>
 </head>
 <body>
   <header class="wrap nav">
     <a href="/" class="brand"><img src="/logo.png" alt="" width="34" height="34">Schai Browser</a>
-    <nav aria-label="Разделы"><a href="https://schai.ru/help#tabs">Справка</a><a href="#privacy">Приватность</a><a href="#assistant">Schai GPT</a><a href="#download">Скачать</a></nav>
+    <nav aria-label="Разделы"><a href="#assistant">Возможности</a><a href="#privacy">Приватность</a><a href="https://schai.ru/help#tabs">Справка</a><a href="#download">Скачать</a></nav>
   </header>
   <main>
     <section class="wrap hero" aria-labelledby="headline">
       <div class="intro">
         <p class="eyebrow">Для Mac и Windows · На базе Chromium</p>
-        <h1 id="headline">Браузер,<br>который <em>помогает.</em></h1>
-        <p class="lede">Работайте с открытыми страницами, разбирайтесь в коде и решайте повседневные задачи вместе со Schai GPT. Настраивайте приватность для каждой задачи.</p>
+        <h1 id="headline">Браузер с<br><em>Schai GPT</em></h1>
+        <p class="lede">Сравните данные в двух вкладках, заполните форму или найдите условия договора в PDF с помощью ИИ.</p>
+        <a class="trust-link" href="#certificates">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3.5 5.5V11c0 5.1 3.2 8.8 8.5 11 5.3-2.2 8.5-5.9 8.5-11V5.5Z"/><path d="m8 11.8 2.8 2.8 5.5-5.5"/></svg>
+          Сертификаты Минцифры встроены
+          <span aria-hidden="true">↓</span>
+        </a>
         <div class="downloads">
           <div>
             <a class="cta" id="hero-download-link" data-download="mac" href="/desktop/Schai-0.45.228-mac-arm64.dmg">Скачать для Mac</a>
@@ -44,49 +49,115 @@
           </div>
         </div>
       </div>
-      <div class="scene" aria-label="Иллюстрация интерфейса Schai Browser">
+      <div class="scene" role="group" aria-label="Примеры задач для Schai GPT">
         <div class="browser">
-          <div class="tabstrip"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span class="tab">Рабочая вкладка</span></div>
-          <div class="toolbar"><span aria-hidden="true">↻</span><span class="address">schai.ru</span><span class="mask">Маска</span></div>
+          <div class="tabstrip">
+            <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+            <input type="radio" id="demo-tabs" name="demo" checked><label for="demo-tabs">Вкладки</label>
+            <input type="radio" id="demo-pdf" name="demo"><label for="demo-pdf">PDF</label>
+            <input type="radio" id="demo-code" name="demo"><label for="demo-code">Код</label>
+          </div>
           <div class="workspace">
             <div class="page">
-              <p class="eyebrow">Рабочая область</p>
-              <h2>Новый<br>проект</h2>
-              <div class="lines" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="tabs-example">
+                <p class="eyebrow">Поиск по складу</p>
+                <h2>Монитор</h2>
+                <p class="file">Артикул · MON-1212</p>
+                <div class="result">Полка <strong>8С-36</strong></div>
+              </div>
+              <div class="pdf-example">
+                <p class="eyebrow">Договор.pdf</p>
+                <h2>Поставка</h2>
+                <p class="file">Страница 3 из 12</p>
+                <p class="excerpt">Срок поставки товара — <mark>10 рабочих дней</mark> с даты оплаты.</p>
+              </div>
+              <div class="code-example">
+                <p class="eyebrow">Проект · sum.js</p>
+                <h2>Проверка</h2>
+                <code class="diff">− return a - b<br>+ return a + b</code>
+                <p class="tests">✓ Оба теста пройдены</p>
+              </div>
             </div>
             <div class="chat">
               <div class="chat-title"><img src="/logo.png" alt="" width="26" height="26">Schai GPT</div>
-              <p class="question">Выдели главное на этой странице</p>
-              <p class="answer">Собрал три ключевые идеи и список следующих шагов.</p>
-              <div class="composer">Спросить Schai GPT</div>
+              <p class="question tabs-example">Возьми артикул монитора из каталога и найди его на складе в соседней вкладке.</p>
+              <p class="answer tabs-example">Проверил артикул MON-1212. Монитор лежит на полке 8С-36.</p>
+              <p class="question pdf-example">Когда по договору должны привезти заказ?</p>
+              <p class="answer pdf-example">В течение 10 рабочих дней с даты оплаты. Условие на странице 3.</p>
+              <p class="question code-example">Исправь функцию сложения и запусти тесты.</p>
+              <p class="answer code-example">В sum.js заменил вычитание на сложение. Оба теста прошли.</p>
+              <div class="composer" aria-hidden="true">Спросить Schai GPT</div>
             </div>
           </div>
         </div>
-        <small>Иллюстрация интерфейса</small>
+        <small>Выберите пример во вкладках над иллюстрацией</small>
       </div>
     </section>
-    <section class="band" id="privacy">
+    <section class="band" id="privacy" aria-labelledby="security-title">
       <div class="wrap section">
-        <p class="eyebrow">Приватность и безопасность</p>
-        <h2>Вы управляете доступом</h2>
+        <div id="certificates">
+          <svg class="seal" viewBox="0 0 80 80" aria-hidden="true">
+            <path d="M40 5 11 16v20c0 17 9 29 29 39 20-10 29-22 29-39V16Z"/>
+            <path d="M40 14 19 22v14c0 13 7 23 21 30 14-7 21-17 21-30V22Z"/>
+            <path d="m29 39 8 8 15-16"/>
+          </svg>
+          <div>
+            <p class="eyebrow">Доступ к российским сайтам</p>
+            <h2 id="security-title">Сертификаты Минцифры России</h2>
+            <p>В Schai Browser для Mac и Windows встроены корневой и выпускающий сертификаты Национального удостоверяющего центра Минцифры России. На совместимых сайтах Schai проверяет соединение без отдельной установки этих сертификатов в систему.</p>
+            <p class="compatibility">Если сайт использует другой выпускающий сертификат и не передаёт его браузеру, соединение может не установиться.</p>
+          </div>
+        </div>
         <div class="cards">
-          <article><h3>Маска с прокси</h3><p>Откройте вкладку в отдельном профиле. Подключите свой HTTP- или SOCKS5-прокси для трафика этой вкладки.</p></article>
-          <article><h3>Инкогнито</h3><p>Отдельная сессия не записывает историю посещений. Данные сайтов очищаются, когда закрывается последняя вкладка инкогнито.</p></article>
-          <article><h3>Защита сайтов и данных</h3><p>HTTPS в приоритете, доступ к камере и микрофону запрашивается у пользователя. Встроен корневой сертификат Минцифры России для совместимых сайтов.</p></article>
+          <article><h3>Маска с прокси</h3><p>Откройте сайт в отдельном профиле и подключите свой HTTP- или SOCKS5-прокси для этой вкладки.</p></article>
+          <article><h3>Инкогнито</h3><p>Браузер не записывает историю посещений и очищает данные сайтов после закрытия последней вкладки инкогнито.</p></article>
+          <article><h3>Доступ к камере и микрофону</h3><p>Решайте, каким сайтам дать доступ. Браузер запоминает ваш выбор для каждого сайта.</p></article>
         </div>
       </div>
     </section>
-    <section class="wrap section assistant" id="assistant">
-      <div><p class="eyebrow">Schai GPT</p><h2>От страницы<br>до проекта</h2>
-        <p class="lede">Начните чат на Schai.ru и продолжите его в браузере. Нажмите «Schai GPT» и выберите «Schai.ru», чтобы открыть общую историю, или оставьте разговор на компьютере.</p>
-        <p class="lede">В настройках Schai GPT можно подключить свой API. Выберите Яндекс AI Studio, GigaChat, OpenRouter, DeepSeek, SiliconFlow, Alibaba Cloud, OpenAI, Anthropic или укажите свой сервер.</p>
-        <p class="lede">Опишите задачу в Schai GPT. Для сложных планов и проверки кода доступны встроенные модули Hermes Agent и DeepSeek Harness. В разделе «Автоматизация» можно настроить отчёты по расписанию, подключить ботов Telegram и MAX и проверить нагрузку на компьютер.</p>
-        <p class="lede"><a href="/delegat.html" style="color:var(--accent);text-decoration:underline;text-underline-offset:4px">Как подключить «Делегата», Telegram и MAX →</a></p>
+    <section class="wrap section assistant" id="assistant" aria-labelledby="features-title">
+      <p class="eyebrow">Возможности Schai GPT</p>
+      <h2 id="features-title">Что можно поручить помощнику</h2>
+      <div class="cards tasks">
+        <article>
+          <h3>Работа во вкладках</h3>
+          <p>Агент переходит по ссылкам, выбирает пункты меню и заполняет формы в обычных вкладках. Если нужен вход, авторизуйтесь на сайте и напишите «готово» в чате.</p>
+          <a href="https://schai.ru/help#tabs">Как выбрать вкладку</a>
+        </article>
+        <article>
+          <h3>Документы и PDF</h3>
+          <p>Приложите PDF с текстом и попросите найти сроки, суммы или условия договора. Schai GPT читает в том числе документы на русском языке.</p>
+          <a href="https://schai.ru/help#pdf">Как задать вопрос по PDF</a>
+        </article>
+        <article>
+          <h3>Код и терминал</h3>
+          <p>Откройте проект, попросите найти ошибку, изменить файлы и запустить тесты. В браузер встроены Hermes Agent, DeepSeek Harness и терминал с PowerShell на Windows или zsh на Mac.</p>
+          <a href="https://schai.ru/help#code">Как начать работу с кодом</a>
+        </article>
+        <article>
+          <h3>Приложения на компьютере</h3>
+          <p>С вашего разрешения агент читает элементы окна, вводит текст и нажимает кнопки. На Mac включите для Schai «Универсальный доступ».</p>
+          <a href="https://schai.ru/help#apps">Как дать разрешение</a>
+        </article>
+        <article>
+          <h3>Отчёты по расписанию</h3>
+          <p>Задайте время или интервал. Например, раз в час получайте сводку о загрузке процессора и памяти. Для запуска оставьте браузер открытым. Результат появится в карточке задания.</p>
+          <a href="https://schai.ru/help#schedule">Как настроить расписание</a>
+        </article>
+        <article>
+          <h3>Telegram и MAX</h3>
+          <p>Задайте личному боту вопрос о выбранной странице, узнайте объём свободной памяти на ПК или сохраните ответ в TXT. Для этого включите «Работу с телефона».</p>
+          <a href="/delegat.html">Как подключить бота и «Делегата»</a>
+        </article>
       </div>
-      <div class="use-cases">
-        <article><h3>Работа со вкладками</h3><p>Выберите вкладку в панели Schai GPT. Попросите Schai GPT найти данные на одной странице, заполнить форму на другой и проверить результат.</p></article>
-        <article><h3>Приложения Windows и Mac</h3><p>С вашего разрешения агент читает элементы окна, вводит текст, открывает меню и нажимает кнопки. На Mac включите «Универсальный доступ» для Schai.</p></article>
-        <article><h3>Программирование</h3><p>Откройте папку проекта и поручите Schai GPT написать функцию, найти причину ошибки или доработать приложение. Агент может менять файлы и запускать тесты. Встроенный терминал поддерживает PowerShell на Windows и zsh на Mac.</p></article>
+      <div class="preferences">
+        <h3>Настройте браузер под себя</h3>
+        <div>
+          <details><summary>Закладки, история и поиск</summary><p>Перенесите закладки и историю из другого браузера. В настройках выберите вид вкладок и поисковую систему для адресной строки. <a href="https://schai.ru/help#import">Инструкция по импорту</a></p></details>
+          <details><summary>Чаты на компьютере и на Schai.ru</summary><p>Войдите в тот же аккаунт и выберите «Schai.ru» в панели Schai GPT. Локальные чаты хранятся отдельно. Вы можете скопировать выбранный разговор на сайт. <a href="https://schai.ru/help#sync">Как открыть историю</a></p></details>
+          <details><summary>Свои модели и ключи API</summary><p>Выберите Yandex AI Studio, GigaChat, OpenRouter, DeepSeek, SiliconFlow, Alibaba Cloud, OpenAI или Anthropic. Можно указать адрес совместимого сервера. <a href="https://schai.ru/help#providers">Как подключить API</a></p></details>
+          <details><summary>Навыки и память проекта</summary><p>В разделе «Автоматизация» выберите, учитывать ли успешные действия в проекте. Сохранённый навык можно удалить кнопкой «Забыть». <a href="https://schai.ru/help#skills">Как управлять навыками</a></p></details>
+        </div>
       </div>
     </section>
     <section class="download" id="download">
@@ -106,7 +177,7 @@
         </div>
         <p class="platform" id="release-version">Версия 0.45.228</p>
         <p class="platform">Для первого запуска встроенных модулей оставьте не менее 3 ГБ свободного места. Отчёты и боты работают при открытом браузере. Для MAX нужен публичный HTTPS-адрес вебхука.</p>
-        <p class="platform signing-note">Установщик Windows пока без подписи издателя. <a href="https://github.com/derlyshven-ops/schai-browser/releases/latest">Контрольные суммы на GitHub</a></p>
+        <p class="platform signing-note">Установщик Windows пока без подписи издателя. Версия для Mac подписана локально, без Apple Developer ID. <a href="https://github.com/derlyshven-ops/schai-browser/releases/latest">Контрольные суммы на GitHub</a></p>
       </div>
     </section>
   </main>
