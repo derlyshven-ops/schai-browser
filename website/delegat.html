@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Как подключить «Делегата» и настроить автоматизации · Schai</title>
+<meta name="description" content="Привязка к порталу, уведомления, задания по расписанию и работа в Schai GPT с телефона через Telegram и MAX.">
+<link rel="canonical" href="https://browser.schai.ru/delegat.html">
+<link rel="icon" href="/logo.png">
+<style>
+:root{color-scheme:dark;--bg:#11131a;--paper:#1b1e29;--ink:#f8f7ff;--soft:#c2c7d9;--line:#343848;--accent:#d0b6ff;font:17px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+*{box-sizing:border-box}
+body{max-width:1140px;margin:auto;padding:0 34px 60px}
+header,footer{display:flex;gap:16px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding:20px 0;font-size:.92rem}
+header a:first-child{display:flex;gap:10px;align-items:center;font-weight:700;color:var(--ink);text-decoration:none}
+a{color:var(--accent);text-underline-offset:4px}a:hover{color:var(--ink)}a:focus-visible,summary:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+main{display:grid;grid-template-columns:235px minmax(0,1fr);gap:7%;padding-top:54px}
+nav{position:sticky;top:25px;align-self:start;font-size:.91rem}
+nav a{display:block;padding:7px 0;text-decoration:none;color:var(--soft)}nav a:hover{text-decoration:underline}
+small{color:var(--accent);letter-spacing:.1em;text-transform:uppercase;font-weight:650;font-size:.75rem}
+h1,h2,h3{line-height:1.14;letter-spacing:-.035em;text-wrap:balance}
+h1{font-size:clamp(2.3rem,5vw,3.7rem);margin:10px 0 25px}
+h2{font-size:clamp(1.6rem,3.6vw,2.15rem);margin:12px 0 22px}
+h3{font-size:1.22rem;margin:32px 0 12px}
+p,li{color:var(--soft)}strong{color:var(--ink);font-weight:620}
+article{max-width:740px;overflow-wrap:anywhere}
+section{padding:38px 0 25px;border-top:1px solid var(--line);scroll-margin-top:12px}
+section:first-of-type{margin-top:40px}
+ol,ul{padding-left:1.4rem}li{margin:11px 0;padding-left:6px}li::marker{color:var(--accent);font-weight:700}
+code{font: .91em ui-monospace,monospace;background:#292c3a;color:#f6eaff;border-radius:5px;padding:2px 5px}
+aside,blockquote{background:var(--paper);border-left:3px solid var(--accent);padding:16px 20px;margin:20px 0;border-radius:0 12px 12px 0}
+aside p{margin:.4em 0}blockquote{border-color:#85d6c0}
+details{border-bottom:1px solid var(--line);padding:14px 0}summary{cursor:pointer;font-weight:600}
+footer{border-top:1px solid var(--line);border-bottom:0}
+@media(max-width:820px){body{padding:0 19px 38px}main{display:flex;flex-direction:column;gap:25px;padding-top:25px}nav{position:static;display:flex;flex-wrap:wrap;gap:4px 15px}nav small{width:100%}nav a{padding:4px 0;text-decoration:underline}header,footer{flex-wrap:wrap}h1{font-size:2.15rem}section{padding-top:28px}}
+@media print{header,footer,nav{display:none}main{display:block;padding:0}body{padding:0}:root{color-scheme:light;--bg:white;--paper:#f6f6f6;--ink:black;--soft:#222;--accent:#492687;font-size:11pt}code{color:black;background:none}h2,h3,small{break-after:avoid}li,aside,blockquote{break-inside:avoid}}
+</style>
+</head>
+<body id="top">
+<header><a href="/"><img src="/logo.png" width="32" height="32" alt="">Schai Browser</a><a href="/delegat.pdf" download>Инструкция в PDF ↓</a></header>
+<main>
+<nav aria-label="Содержание">
+<small>На этой странице</small>
+<a href="#link">Привязать «Делегата»</a>
+<a href="#tasks">Задачи и уведомления</a>
+<a href="#admin">Автоматизации портала</a>
+<a href="#local">Расписание на ПК</a>
+<a href="#bots">Telegram и MAX</a>
+<a href="#phone">Работа с телефона</a>
+<a href="#faq">Если что-то не работает</a>
+</nav>
+<article>
+<small>Справка Schai</small>
+<h1>«Делегат» и автоматизации</h1>
+<p>Если хотите получать отчёты по кампаниям в мессенджере Schai, начните с привязки «Делегата». Для этого нужен аккаунт в корпоративном портале вашей организации.</p>
+<aside>
+<p><strong>Где выполняется задача?</strong></p>
+<p><a href="#link">«Делегат»</a> передаёт текст агенту портала. Компьютер можно выключить.</p>
+<p><a href="#local">Локальные отчёты</a> и <a href="#phone">личный бот на телефоне</a> работают, пока компьютер включён, подключён к сети и Schai Browser запущен.</p>
+</aside>
+<section id="link">
+<small>Сотруднику · первый запуск</small>
+<h2>Привяжите мессенджер к порталу</h2>
+<ol>
+<li>Войдите в рабочий портал по ссылке вашей организации. Откройте <strong>Подключения → Уведомления</strong>.</li>
+<li>Под списком событий найдите карточку привязки мессенджера. Выберите Schai или Telegram из доступных каналов и нажмите <strong>Привязать</strong>. Если эту ссылку выдаёт администратор, запросите её у него.</li>
+<li>Откройте персональную ссылку в течение 15 минут. Для Schai войдите в нужный аккаунт и нажмите <strong>Привязать</strong>. Для Telegram откройте бота по ссылке и нажмите <strong>Запустить</strong>. Не пересылайте ссылку или коды входа другим людям.</li>
+<li>Вернитесь в портал и дождитесь отметки <strong>Привязан</strong>. В мессенджере Schai откройте диалог с <strong>«Делегатом» (@delegat)</strong> и отправьте <code>/help</code>.</li>
+</ol>
+<p>Для работы на компьютере войдите в тот же аккаунт Schai в браузере. Откройте <strong>Schai GPT → Боты schai.ru → Делегат</strong>. Переписка видна в мессенджере Schai. Создавать личного бота в BotFather для привязки портала не требуется.</p>
+</section>
+<section id="tasks">
+<small>Сотруднику · каждый день</small>
+<h2>Выберите события и дайте первую задачу</h2>
+<p>В <strong>Подключения → Уведомления</strong> отметьте нужные события. У нового сотрудника они могут быть выключены. Если переключатель недоступен, его состояние определяет администратор. Карточки по выбранным событиям ищите в <strong>Согласованиях</strong>.</p>
+<p>Отправьте в личный диалог с «Делегатом» текстовую задачу. Укажите период, кампанию и желаемый формат. Например, замените название кампании в этом сообщении.</p>
+<blockquote>По кампании «Весна» сравни расходы за вчера и позавчера. Покажи разницу в рублях и процентах. Если данных нет, напиши, чего не хватает. Подготовь только черновик.</blockquote>
+<p>Ответ придёт в тот же чат. Проверяйте предложения по внешним действиям в «Согласованиях». Доступные данные зависят от ваших прав и подключений в портале.</p>
+<ul><li><code>/help</code> показывает подсказку.</li><li><code>/new</code> начинает новый разговор.</li><li><code>/stop</code> останавливает текущую задачу. Уже выполненные действия сохраняются.</li></ul>
+</section>
+<section id="admin">
+<small>Администратору</small>
+<h2>Настройте работу агента и расписание</h2>
+<ol>
+<li>В <strong>Админка → Настройки → Вход в портал</strong> проверьте доступность нужного мессенджера. В разделе <strong>Уведомления</strong> включите <strong>Работа с агентом из мессенджера</strong>. Проверьте, что сотрудник может получать нужные события.</li>
+<li>Откройте <strong>Админка → Автоматизации → Новая автоматизация</strong>. Назовите её, например «Утренняя сводка».</li>
+<li>Выберите время по Москве, например 08:00, и дни с понедельника по пятницу. Если дни не отмечены, запуск будет ежедневным.</li>
+<li>Выберите действия по активным кампаниям, например обновление сводной и подготовку статуса. В поле <strong>Чьи кампании</strong> для первого запуска укажите одного менеджера. Проверьте, что он привязан к кампаниям. Пустой выбор охватывает всех привязанных менеджеров.</li>
+<li>Проверьте, куда попадёт результат. При настроенной прямой публикации статус может уйти в Notion. Для теста оставьте только подготовку внутренней сводки. Отметьте <strong>Включена</strong> и нажмите <strong>Сохранить</strong>.</li>
+<li>Нажмите <strong>Запустить сейчас</strong>. В <strong>Журнале</strong> проверьте выполненные шаги и ошибки. Попросите менеджера проверить «Согласования» и выбранные уведомления в мессенджере.</li>
+</ol>
+<p>Чтобы остановить будущие запуски, нажмите <strong>Изменить</strong>, снимите отметку «Включена» и сохраните. Команда <code>/stop</code> в чате действует только на текущую задачу разговора.</p>
+</section>
+<section id="local">
+<small>Schai Browser · Mac и Windows</small>
+<h2>Создайте отчёт на компьютере</h2>
+<ol>
+<li>Откройте <strong>Schai GPT → Автоматизация → Расписание</strong>. Введите задание.</li>
+<li>Выберите ежедневное время по часам компьютера или интервал от пяти минут. Для анализа нагрузки отметьте передачу модели имён процессов и показателей ресурсов. Запросы к модели могут быть платными.</li>
+<li>Нажмите <strong>Создать задание</strong>, затем <strong>Запустить</strong>. Разверните <strong>Последний ответ</strong>. Остановить расписание можно кнопкой <strong>Пауза</strong>.</li>
+</ol>
+<blockquote>Назови три процесса, которые сильнее всего нагружают компьютер. Кратко объясни, что стоит проверить. Ничего не закрывай.</blockquote>
+<p>Результат остаётся в карточке задания на ПК. Автоматической пересылки этого отчёта «Делегату» нет. Если вы сменили модель, создайте задание заново.</p>
+</section>
+<section id="bots">
+<small>Личный бот Schai GPT</small>
+<h2>Подключите Telegram или MAX</h2>
+<p>В браузере откройте <strong>Настройки → Telegram и MAX</strong>. Для личного бота используйте отдельный токен. Вставляйте его только в поле «Токен бота» в приложении. Личный бот работает с выбранной моделью Schai GPT.</p>
+<h3>Telegram</h3>
+<ol>
+<li>Откройте <a href="https://t.me/BotFather">@BotFather</a>, отправьте <code>/newbot</code> и следуйте подсказкам. Скопируйте токен созданного бота.</li>
+<li>Вставьте токен в Schai и нажмите <strong>Получить код</strong>. Скопируйте команду целиком. В течение пяти минут отправьте её своему новому боту в личном чате.</li>
+<li>В Schai нажмите <strong>Проверить код</strong>. Проверьте свой ID и нажмите <strong>Подключить Telegram</strong>. Отправьте боту короткое сообщение.</li>
+</ol>
+<p>Если у бота уже есть вебхук или его сообщения получает другое приложение, создайте отдельного бота. <a href="https://core.telegram.org/bots/tutorial#obtain-your-bot-token">Инструкция Telegram</a>.</p>
+<h3>MAX</h3>
+<ol>
+<li>В <a href="https://business.max.ru/">MAX для бизнеса</a> откройте «Чат-боты», выберите бота и скопируйте токен из настроек.</li>
+<li>Укажите в Schai свой числовой ID. Он находится в поле <code>message.sender.user_id</code> события личного сообщения, которое вы отправили боту. Если у вас нет доступа к событиям, попросите администратора интеграции определить ваш ID.</li>
+<li>Попросите администратора настроить публичный HTTPS-адрес вида <code>https://ваш-домен/schai/max</code>. Запросы POST с этого пути должны доходить до <code>http://127.0.0.1:18473/schai/max</code> на компьютере с Schai с сохранением заголовка <code>X-Max-Bot-Api-Secret</code>. Публикуйте только этот путь.</li>
+<li>Введите адрес в Schai и нажмите <strong>Подключить MAX</strong>. Schai зарегистрирует <a href="https://dev.max.ru/docs-api/methods/POST/subscriptions">подписку MAX</a>. Проверьте ответ в личном чате.</li>
+</ol>
+</section>
+<section id="phone">
+<small>Schai Browser 0.45.226 и новее</small>
+<h2>Работайте с телефона в Schai GPT</h2>
+<p>По умолчанию доступна только переписка. Для работы на ПК откройте <strong>Настройки → Telegram и MAX</strong>. Под подключённым ботом проверьте ID. При желании выберите вкладку или отметьте добавление файла. Нажмите <strong>Включить для ID</strong>. При выборе файла откроется системное окно.</p>
+<p>Включайте этот режим только для своего ID. До выхода из Schai разрешённые задачи выполняются без дополнительных запросов. Schai берёт копию текста при включении. Для обновления копии выключите режим и включите снова. Выбирайте материалы без паролей и личных данных.</p>
+<ul>
+<li><strong>Сообщение обычным текстом</strong> создаст отдельный чат на ПК. Ответ появится в этом чате и в мессенджере.</li>
+<li><code>/page Выдели пять главных мыслей</code> передаст модели до 16 000 символов текста выбранной страницы.</li>
+<li><code>/file Сравни продажи по месяцам</code> передаст модели выбранный TXT, MD или CSV в UTF-8 до 64 000 байт и 16 000 символов.</li>
+<li><code>/save</code> запишет последний ответ модели в новый TXT в папке «Документы». Существующие файлы сохранятся.</li>
+<li><code>/status</code> покажет свободную память и время работы компьютера.</li>
+<li><code>/help</code> покажет доступные команды, <code>/new</code> начнёт новый чат, <code>/stop</code> отменит задачи из этого чата.</li>
+</ul>
+<p>Чтобы прекратить доступ, нажмите <strong>Выключить работу с телефона</strong> или закройте Schai полностью. История на ПК и созданные TXT останутся. Для удаления связи нажмите <strong>Отключить бота</strong>. Режим не даёт доступа к терминалу, другим файлам и управлению приложениями.</p>
+</section>
+<section id="faq">
+<small>Диагностика</small>
+<h2>Если что-то не работает</h2>
+<details open><summary>«Делегат» пишет, что мессенджер не привязан</summary><p>Сверьте аккаунт в Schai с привязкой в портале. Если ссылка истекла, запросите новую. При необходимости нажмите «Отвязать» и повторите привязку. Если мессенджер используется для входа, сначала убедитесь, что у вас есть другой способ войти.</p></details>
+<details open><summary>Коды входа приходят, а задачи остаются без ответа</summary><p>Попросите администратора проверить переключатель «Работа с агентом из мессенджера». Отправьте <code>/help</code> личным сообщением. Если уже идёт задача, дождитесь ответа или отправьте <code>/stop</code>.</p></details>
+<details open><summary>В журнале есть запуск, но уведомления нет</summary><p>Проверьте, что в запуск вошли кампании нужного менеджера. Откройте «Согласования», затем проверьте подписку на нужный тип события в «Подключения → Уведомления». Часть результатов остаётся только в портале.</p></details>
+<details open><summary>Бот отвечает текстом на /status или /save</summary><p>Убедитесь, что пишете личному боту браузера. После перезапуска включите «Работу с телефона» заново. Если бот не отвечает совсем, проверьте интернет, питание компьютера, выбранную модель и статус подключения.</p></details>
+</section>
+</article>
+</main>
+<footer><a href="/">Schai Browser</a><a href="#top">Наверх ↑</a></footer>
+</body>
+</html>

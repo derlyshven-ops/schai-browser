@@ -2,3 +2,5 @@
 *.cer -text -diff
 *.png -text
 *.icns -text
+
+website/*.pdf binary
