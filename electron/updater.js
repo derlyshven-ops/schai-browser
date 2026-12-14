@@ -4,7 +4,7 @@
  * Centralized updates from https://browser.schai.ru/desktop/
  *
  * Flow:
- * 1) Auto-check at launch (and once a day) discovers a newer version
+ * 1) Auto-check once per 24 hours across launches discovers a newer version
  * 2) UI shows a banner — user clicks «Обновить»
  * 3) Download → verify → quit → install helper → relaunch
  *
@@ -35,13 +35,11 @@ let lastStatus = { state: 'idle', message: 'Обновления ещё не п�
 let notify = () => {};
 let intervalId = null;
 let userDataPathRef = '';
-let lastDueCheckAt = 0;
+let scheduled = false;
 let lastOfferedVersion = '';
 
 const DEFAULT_FEED = 'https://browser.schai.ru/desktop/';
-const STARTUP_CHECK_MS = 3_000;
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
-const STALE_CHECK_MS = 24 * 60 * 60 * 1000;
 
 const UPDATES_SUPPORTED = process.platform === 'win32' || process.platform === 'darwin';
 const UNSUPPORTED_MSG =
@@ -127,31 +125,67 @@ function lastCheckAtMs(cfg) {
   return Number.isFinite(t) ? t : 0;
 }
 
-function markUpdateChecked(userDataPath) {
+function markUpdateChecked(userDataPath,version) {
   try {
-    saveConfig(userDataPath || userDataPathRef, { lastUpdateCheckAt: new Date().toISOString() });
+    const dir=userDataPath || userDataPathRef;
+    const patch={lastUpdateCheckAt:new Date().toISOString()};
+    if (version!==undefined) patch.updateAvailableVersion=version;
+    saveConfig(dir,patch);
+    scheduleCheck(dir,CHECK_EVERY_MS);
   } catch (err) {
+    scheduleCheck(userDataPath || userDataPathRef,CHECK_EVERY_MS);
     logUpdate('markUpdateChecked failed: ' + (err.message || err));
   }
 }
 
-function isLastCheckStale(cfg) {
-  const last = lastCheckAtMs(cfg);
-  return !last || Date.now() - last >= STALE_CHECK_MS;
+function remainingTime(cfg, now=Date.now()) {
+  const last=lastCheckAtMs(cfg);
+  // Clock changes must not lock a user out of updates.
+  return !last || last>now ? 0 : Math.max(0,CHECK_EVERY_MS-(now-last));
 }
 
-function snoozeUpdate(userDataPath, version, hours = 20) {
+function scheduleCheck(dir,delay) {
+  if (!scheduled) return;
+  clearTimeout(intervalId);
+  intervalId=setTimeout(()=>checkIfDue(dir),Math.max(400,delay));
+  intervalId.unref?.();
+}
+
+function snoozeUpdate(userDataPath, version, hours = 24) {
   const remote = String(version || lastStatus.version || '');
   try {
     saveConfig(userDataPath || userDataPathRef, {
       updateSnoozeUntil: new Date(Date.now() + hours * 60 * 60 * 1000).toISOString(),
       updateSnoozedVersion: remote,
     });
+    if (lastStatus.version===remote) lastStatus={...lastStatus,showDialog:false,snoozed:true};
+    lastOfferedVersion='';
+    scheduleReminder(userDataPath || userDataPathRef);
     logUpdate(`snooze ${remote} for ${hours}h`);
   } catch (err) {
     logUpdate('snooze failed: ' + (err.message || err));
   }
   return lastStatus;
+}
+
+let reminder;
+function scheduleReminder(dir) {
+  clearTimeout(reminder);
+  const cfg=loadConfig(dir);
+  const delay=Date.parse(cfg.updateSnoozeUntil)-Date.now();
+  if (!(delay>0 && delay<=CHECK_EVERY_MS)) return;
+  reminder=setTimeout(()=>{
+    const now=loadConfig(dir);
+    const version=now.updateAvailableVersion;
+    if (now.autoUpdate===false || !version || version!==now.updateSnoozedVersion ||
+        compareSemver(version,app.getVersion())<=0 || !shouldShowUpdatePrompt(now,version) ||
+        checking || applying) return;
+    const ready=stagedMacUpdate?.meta.version===version || updateReady;
+    const message=ready ? 'Schai '+version+' готова к установке.' : 'Доступна новая версия Schai '+version+'.';
+    offerUpdateToast(version,message);
+    setStatus(ready?'ready':'available',message,{version,canInstall:true,showDialog:true,reminder:true});
+  },delay);
+  reminder.unref?.();
 }
 
 function shouldShowUpdatePrompt(cfg, version) {
@@ -189,15 +223,21 @@ function offerUpdateToast(version, message) {
 }
 
 function checkIfDue(userDataPath) {
-  const now = Date.now();
-  if (now - lastDueCheckAt < 10 * 60 * 1000) return lastStatus;
-  lastDueCheckAt = now;
-  const cfg = loadConfig(userDataPath || userDataPathRef);
-  if (cfg.autoUpdate === false) return lastStatus;
-  if (!isLastCheckStale(cfg) && lastStatus.state !== 'available' && lastStatus.state !== 'ready') {
+  const dir=userDataPath || userDataPathRef;
+  const cfg=loadConfig(dir);
+  const left=remainingTime(cfg);
+  if (left || cfg.autoUpdate===false || stagedMacUpdate) {
+    scheduleCheck(dir,left || CHECK_EVERY_MS);
     return lastStatus;
   }
-  return checkForUpdates(userDataPath || userDataPathRef);
+  if (checking || applying) {
+    scheduleCheck(dir,60000);
+    return lastStatus;
+  }
+  // Reserve the slot before I/O so concurrent focus, resume and timer
+  // events (or an offline restart) do not initiate duplicate requests.
+  markUpdateChecked(dir);
+  return checkForUpdates(dir);
 }
 
 function writePending(meta) {
@@ -430,12 +470,15 @@ function initUpdater({ userDataPath, onEvent }) {
     }
 
     autoUpdater.on('update-available', (info) => {
+      markUpdateChecked(userDataPath,info.version);
+      const showDialog=shouldShowUpdatePrompt(loadConfig(userDataPath),info.version);
+      if (showDialog) offerUpdateToast(info.version,'Нажмите «Обновить» для установки.');
       checking = false;
       updateReady = false;
       setStatus(
         'available',
         `Доступна версия ${info.version}. Нажмите «Обновить», чтобы скачать и установить.`,
-        { version: info.version, canInstall: true, channel: 'nsis', showDialog: true }
+        { version: info.version, canInstall: true, channel: 'nsis', showDialog, snoozed:!showDialog }
       );
     });
     autoUpdater.on('update-downloaded', (info) => {
@@ -445,7 +488,7 @@ function initUpdater({ userDataPath, onEvent }) {
       setStatus(
         'ready',
         `Версия ${info.version} скачана. Нажмите «Обновить», чтобы перезапустить.`,
-        { version: info.version, canInstall: true, channel: 'nsis', showDialog: true }
+        { version: info.version, canInstall: true, channel: 'nsis', showDialog:shouldShowUpdatePrompt(loadConfig(userDataPath),info.version) }
       );
     });
     autoUpdater.on('download-progress', (p) => {
@@ -464,14 +507,24 @@ function initUpdater({ userDataPath, onEvent }) {
   // Show success/error from previous install attempt before the next probe.
   reportPostUpdateStatus();
 
-  const stale = isLastCheckStale(cfg);
-  const delay = stale ? 400 : STARTUP_CHECK_MS;
-  logUpdate(
-    `schedule firstCheck in ${delay}ms stale=${stale} last=${cfg.lastUpdateCheckAt || 'never'} every=${CHECK_EVERY_MS}ms`
-  );
-  setTimeout(() => checkForUpdates(userDataPath), delay);
-  if (intervalId) clearInterval(intervalId);
-  intervalId = setInterval(() => checkForUpdates(userDataPath), CHECK_EVERY_MS);
+  scheduled=true;
+  scheduleReminder(userDataPath);
+  const left=remainingTime(cfg);
+  const version=String(cfg.updateAvailableVersion || '');
+  if (left && !lastStatus.justUpdated && lastStatus.state !== 'error') {
+    // Only restore a banner. Installation still requires fresh signed metadata.
+    if (/^\d+\.\d+\.\d+$/.test(version) && compareSemver(version,app.getVersion())>0) {
+      if (shouldShowUpdatePrompt(cfg,version)) {
+        setStatus('available','Доступна Schai '+version+'. Нажмите «Обновить» для проверки и установки.',{
+          version,canInstall:true,showDialog:false
+        });
+      }
+    } else if (lastStatus.state==='idle') {
+      setStatus('idle','Следующая проверка обновлений — '+new Date(Date.now()+left).toLocaleString('ru-RU')+'.',{showDialog:false});
+    }
+  }
+  logUpdate('next daily check in '+left+'ms');
+  scheduleCheck(userDataPath,left);
   try {
     powerMonitor.on('resume', () => checkIfDue(userDataPath));
   } catch (_) {
@@ -1320,13 +1373,13 @@ async function checkZipUpdate(userDataPath, { probeOnly = true } = {}) {
   );
 
   const { meta, source } = await fetchSignedUpdateMeta(feed);
-  markUpdateChecked(userDataPath);
   logUpdate(`meta ${source} remote=${meta.version || ''} zip=${meta.zip || meta.url || ''}`);
 
   const remote = String(meta.version || '');
   const local = app.getVersion();
   const notes = normalizeNotes(meta.notes || meta.changelog || meta.releaseNotes);
   if (!remote || compareSemver(remote, local) <= 0) {
+    markUpdateChecked(userDataPath,'');
     pendingZipMeta = null;
     setStatus('uptodate', `Актуальная версия Schai ${local}.`, {
       version: local,
@@ -1347,6 +1400,7 @@ async function checkZipUpdate(userDataPath, { probeOnly = true } = {}) {
     const artifactArch = new URL(zipUrl).pathname.match(/-mac-(arm64|x64|universal)\.zip$/i)?.[1];
     if (artifactArch && artifactArch !== 'universal' && artifactArch !== process.arch) {
       pendingZipMeta = null;
+      markUpdateChecked(userDataPath,'');
       return setStatus('uptodate', 'Обновление для этой архитектуры Mac пока недоступно.', {
         version: local, canInstall: false, showDialog: false,
       });
@@ -1364,6 +1418,7 @@ async function checkZipUpdate(userDataPath, { probeOnly = true } = {}) {
     }
   }
 
+  markUpdateChecked(userDataPath,remote);
   pendingZipMeta = { ...meta, zip: zipUrl, version: remote, notes };
   updateReady = false;
   const layout = resolveInstallLayout();
@@ -1384,7 +1439,7 @@ async function checkZipUpdate(userDataPath, { probeOnly = true } = {}) {
       notes,
       canInstall: true,
       channel,
-      showDialog,
+      showDialog, snoozed:!showDialog,
     }
   );
   if (!probeOnly) return applyZipUpdate(pendingZipMeta);
@@ -1498,6 +1553,7 @@ async function applyZipUpdate(meta, { stageOnly = false } = {}) {
       stagedMacUpdate = { meta, payload };
       return setStatus('ready', `Schai ${remote} скачан. Установка при выходе из браузера.`, {
         version: remote, notes: meta.notes, canInstall: true, showDialog: false,
+        snoozed:!shouldShowUpdatePrompt(loadConfig(userDataPathRef),remote),
       });
     }
     return applyMacZipUpdate(meta, payload);

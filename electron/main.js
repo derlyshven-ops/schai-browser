@@ -12381,7 +12381,7 @@ function registerIpc() {
     return updater.getUpdateStatus();
   });
   ipcMain.handle('schai:check-updates', async (_e, opts) =>
-    updater.checkForUpdates(userData(), { force: opts?.force !== false })
+    opts?.force===false ? updater.checkIfDue(userData()) : updater.checkForUpdates(userData(), { force:true })
   );
   ipcMain.handle('schai:install-update', async () => updater.downloadAndInstall());
   ipcMain.handle('schai:set-update-feed', async (_e, url) =>

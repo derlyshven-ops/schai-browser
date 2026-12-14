@@ -359,12 +359,13 @@ function applyUpdateBanner(st, { openDialog = false } = {}) {
   const state = String(st?.state || '');
   const version = String(st?.version || '');
   const notes = normalizeUpdateNotes(st?.notes);
-  if (version && version !== updateBannerVersion) {
+  if (version && (version !== updateBannerVersion || (state==='available' && st.showDialog===true) || st?.reminder)) {
+    updateDialogDismissedVersion='';
     updateBannerDismissed = false;
     updateBannerVersion = version;
   }
   const show =
-    !updateBannerDismissed &&
+    !updateBannerDismissed && !st?.snoozed &&
     (state === 'available' || state === 'ready' || state === 'downloading' || state === 'restarting');
   banner.classList.toggle('hidden', !show);
   if (title) {
@@ -400,7 +401,7 @@ function applyUpdateBanner(st, { openDialog = false } = {}) {
     (state === 'error' && (openDialog || st?.showDialog === true));
   if (openDialog || shouldAutoOpen) {
     showUpdateDialog(st, { force: openDialog || !!st?.justUpdated || state === 'error' });
-  } else if (state === 'downloading' || state === 'restarting') {
+  } else if (state === 'downloading' || state === 'restarting' || state === 'ready') {
     const dialog = document.getElementById('updateDialog');
     if (dialog && !dialog.classList.contains('hidden')) {
       showUpdateDialog(st, { force: true });
@@ -2574,7 +2575,7 @@ async function openPanel(kind) {
             <h3>Обновления и данные</h3>
           </header>
           <p id="updateStatusLine" class="settings-block-desc">${escapeHtml(upd.message || '—')}</p>
-          <p class="settings-block-desc">Браузер сам проверяет обновления при запуске, раз в сутки и после пробуждения компьютера.</p>
+          <p class="settings-block-desc">Schai проверяет обновления раз в 24 часа. Если браузер был закрыт, проверка пройдёт при следующем запуске. Проверить вручную можно в любое время.</p>
           ${
             Array.isArray(upd.notes) && upd.notes.length
               ? `<ul class="update-settings-notes">${upd.notes
@@ -4148,8 +4149,6 @@ function bind() {
     const installBtn = document.getElementById('installUpdateBtn');
     if (installBtn) installBtn.disabled = !st?.canInstall;
     const openDialog =
-      st?.state === 'available' ||
-      st?.state === 'ready' ||
       !!st?.justUpdated ||
       st?.showDialog === true;
     applyUpdateBanner(st, { openDialog });
@@ -4178,8 +4177,11 @@ function bind() {
     void runInstallUpdate();
   });
   const dismissUpdateDialog = () => {
-    if (lastUpdateStatus?.version) {
+    if (lastUpdateStatus?.version && ['available','ready','downloading'].includes(lastUpdateStatus.state)) {
       updateDialogDismissedVersion = String(lastUpdateStatus.version);
+      updateBannerDismissed = true;
+      document.getElementById('updateBanner')?.classList.add('hidden');
+      syncChromeHeight();
       void window.schai.snoozeUpdate?.(lastUpdateStatus.version);
     }
     hideUpdateDialog();
@@ -4473,7 +4475,7 @@ async function init() {
     if (st) {
       applyUpdateBanner(st, {
         openDialog:
-          st.showDialog === true || st.state === 'available' || st.state === 'ready' || !!st.justUpdated,
+          st.showDialog === true || !!st.justUpdated,
       });
     }
   } catch (_) {
