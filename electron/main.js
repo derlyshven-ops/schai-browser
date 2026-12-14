@@ -10595,7 +10595,10 @@ function registerIpc() {
   ipcMain.handle('schai:system-external-provider-change', (_event, payload = {}) => {
     const dataPath = userData();
     const settings = externalProvider.changeExternalProvider(dataPath, payload);
-    if (!settings.active && loadConfig(dataPath).model === externalProvider.MODEL_ID) {
+    if (payload.action === 'select' && payload.activate === true) {
+      saveConfig(dataPath, { model: externalProvider.MODEL_ID });
+      emitState();
+    } else if (!settings.active && loadConfig(dataPath).model === externalProvider.MODEL_ID) {
       saveConfig(dataPath, { model: 'schai-gpt' });
       emitState();
     }

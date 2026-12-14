@@ -10,6 +10,17 @@
     claude: ['Claude Code','Для работы по подписке выберите аккаунт Claude с доступом к Claude Code.'],
   };
   let active, busy=false;
+  const sessions=new Map();
+  function display(current) {
+    active=current;
+    for (const entry of sessions.values()) entry.container.hidden=entry!==current;
+    layout(!!current);
+    if (!current) return;
+    $('clientWorkspace').textContent=current.session.cwd;
+    $('clientsOpen').textContent='Вернуться · '+clients[current.id][0];
+    fit();
+    if (dialog.open) current.term.focus();
+  }
   const notice = text=>{ $('clientNotice').textContent = text; };
   const disable = value=>{
     busy = value;
@@ -38,11 +49,11 @@
       const info=document.createElement('span');
       info.textContent=hint;
       const buttons=document.createElement('footer');
-      for (const mode of ready[id] ? ['start','resume'] : ['install']) {
+      for (const mode of sessions.has(id) ? ['return'] : ready[id] ? ['start','resume'] : ['install']) {
         const button=document.createElement('button');
         button.className='btn-ghost';
         button.dataset.mode=mode;
-        button.textContent={start:'Открыть',resume:'История',install:'Установить'}[mode];
+        button.textContent={return:'Вернуться',start:'Открыть',resume:'История',install:'Установить'}[mode];
         button.onclick=()=>run(id,mode);
         buttons.append(button);
       }
@@ -50,16 +61,23 @@
       $('clientCards').append(card);
     }
   }
-  function clear(message) {
-    active?.term.dispose();
+  function clear(message,current=active) {
+    if (current) {
+      sessions.delete(current.id);
+      current.term.dispose();
+      current.container.remove();
+      if (active!==current) return;
+    }
     active=null;
-    screen.replaceChildren();
     $('clientsOpen').textContent='Мои подписки';
     layout(false);
     notice(message);
+    if (dialog.open) void picker();
   }
   async function run(id,mode) {
-    if (busy || active) return;
+    if (busy) return;
+    if (sessions.has(id)) return display(sessions.get(id));
+    if (active) return;
     disable(true);
     notice('');
     try {
@@ -74,13 +92,16 @@
       const session=await api.termCreate({client:id,mode});
       const term=new window.Terminal({fontSize:14,cursorBlink:true,scrollback:3000,
         fontFamily:'Menlo, Consolas, monospace',theme:{background:'#10141c',foreground:'#e3e9f2'}});
-      active={id,session,term,fit:new window.FitAddon.FitAddon()};
+      const container=document.createElement('div');
+      container.className='clientTerminal';
+      screen.append(container);
+      active={id,session,term,container,fit:new window.FitAddon.FitAddon()};
+      sessions.set(id,active);
       layout(true);
-      $('clientWorkspace').textContent=session.cwd;
-      $('clientsOpen').textContent='Вернуться · '+clients[id][0];
       notice('');
       term.loadAddon(active.fit);
-      term.open(screen);
+      term.open(container);
+      display(active);
       term.onData(data=>api.termWrite(session.id,data).catch(()=>{}));
       term.onResize(({cols,rows})=>api.termResize(session.id,cols,rows).catch(()=>{}));
       term.attachCustomKeyEventHandler(e=>{
@@ -90,6 +111,7 @@
         }
         return true;
       });
+      term.resize(100,26);
       if (session.initialOutput) term.write(session.initialOutput);
       fit();
       if (dialog.open) term.focus();
@@ -103,10 +125,24 @@
       (total ? ' из '+Math.ceil(total/1048576) : '')+' МБ. Можно вернуться к чату.');
   });
   api.onTermEvent(event=>{
-    if (!active || event.id!==active.session.id) return;
-    if (event.type==='data') active.term.write(event.text);
-    if (event.type==='exit') clear(event.code ? 'Клиент завершил работу с кодом '+event.code : 'Сеанс завершён.');
+    const current=[...sessions.values()].find(s=>s.session.id===event.id);
+    if (!current) return;
+    if (event.type==='data') current.term.write(event.text);
+    if (event.type==='exit') clear(event.code ? 'Клиент завершил работу с кодом '+event.code : 'Сеанс завершён.',current);
   });
+  window.subscriptionClients={
+    running:id=>sessions.has(id),
+    open:async id=>{
+      dialog.showModal();
+      if (busy) return;
+      if (sessions.has(id)) return display(sessions.get(id));
+      display(null);
+      $('clientsOpen').textContent='Мои подписки';
+      await picker();
+      if ((await api.clientStatus())[id]) await run(id,'start');
+      else $('clientCards').querySelector('[data-client="'+id+'"] button')?.focus();
+    }
+  };
   $('clientStop').onclick=async()=>{
     const previous=active;
     if (!previous) return;

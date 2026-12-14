@@ -172,7 +172,7 @@ async function test() {
     fixture = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio: 'ignore' });
     const provider = { id: 'new', name: 'CI', url: new URL(address).origin + '/v1',
       model: 'fixture', toolProtocol: 'native', apiKey: 'test-local-only' };
-    await agent('window.schaiSystem.saveExternalProvider(' + JSON.stringify(provider) + ')');
+    await require('./model-sources-fixture')({agent,sleep,provider});
     await sleep(1200);
     await agent('window.schaiSystem.newConversation().then(()=>true)');
     await agent('window.schaiSystem.ask({text:"Введи Schai 321 в SchaiFixture и нажми Apply, проверь результат."})');

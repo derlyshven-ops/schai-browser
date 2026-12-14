@@ -193,10 +193,10 @@
                     <span title="Авто выбирает активную или последнюю открытую страницу. Для работы с конкретным сайтом выберите его из списка.">Вкладка</span>
                     <select id="agentTargetTab" title="Авто выбирает активную или последнюю доступную страницу. Здесь можно выбрать другую вкладку для начала задачи." aria-label="Вкладка для задачи"><option value="">Авто · по контексту</option></select>
                   </label>
-                  <label class="model-wrap">
-                    <span>Модель</span>
-                    <select id="modelSelect"></select>
-                  </label>
+                  <select id="modelSelect" hidden aria-hidden="true"></select>
+                  <button type="button" id="sourceButton" class="model-wrap" aria-label="Выбрать модель и источник оплаты" aria-haspopup="dialog">
+                    <b id="sourceName">Schai</b><span id="sourceModel">Модель</span><span aria-hidden="true">⌄</span>
+                  </button>
                   <span class="hint" id="modelPriceHint">Стоимость спишется токенами Schai</span>
                   <span class="hint bot-mode-hint" id="botModeHint"></span>
                   <div class="approval-seg" id="approvalSeg" role="group" aria-label="Подтверждение действий" title="Ручной — спрашивать перед каждым действием. Авто — спрашивать только перед опасными (удаление, sudo, ключи, системные папки).">
@@ -548,6 +548,12 @@
     <script src="ide/editor-host.js"></script>
     <script src="ide/lsp-bridge.js"></script>
     <script src="ide/explorer.js"></script>
+    <dialog id="modelSources" aria-labelledby="sourcesTitle">
+      <header><h2 id="sourcesTitle">Модели и подписки</h2><button type="button" class="btn-ghost" id="sourcesClose">Закрыть</button></header>
+      <p>Для чата выберите одну модель. Можно держать открытыми оба личных клиента и возвращаться к ним без повторного входа.</p>
+      <div id="sourceGroups"></div>
+      <p id="sourceNotice" role="status"></p>
+    </dialog>
     <dialog id="clients" aria-labelledby="clientsTitle">
       <header>
         <h2 id="clientsTitle">Мои подписки</h2>
@@ -582,6 +588,7 @@
     </dialog>
     <script src="automation.js"></script>
     <script src="system-agent.js"></script>
+    <script src="ide/model-sources.js"></script>
     <div id="agentTextPrompt" class="agent-text-prompt" hidden>
       <div class="agent-text-prompt-card">
         <h2 id="agentTextPromptTitle">Ввод</h2>
