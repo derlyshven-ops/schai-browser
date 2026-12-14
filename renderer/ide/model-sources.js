@@ -113,6 +113,5 @@
   };
   $('sourcesClose').onclick=()=>dialog.close();
   dialog.addEventListener('keydown',e=>e.stopPropagation());
-  window.modelSources={sync,switching:()=>changing};
-  if (els.model.value) sync([...els.model.options].map(o=>({id:o.value,label:o.textContent,description:o.dataset.desc})),els.model.value);
+  window.SchaiModelSources={sync,switching:()=>changing};
 })();

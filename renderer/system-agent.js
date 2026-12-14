@@ -95,7 +95,7 @@ document.querySelectorAll('#approvalSeg [data-approval]').forEach((btn) => {
 const SITE_GPT_URL = 'https://schai.ru/persona-gpt';
 
 function syncModelHints(models, modelId) {
-  window.modelSources?.sync(models,modelId);
+  window.SchaiModelSources?.sync(models,modelId);
   const item = (models || []).find((m) => m.id === modelId);
   const price = item?.priceLabel || 'токены Schai';
   const desc = item?.description || '';
@@ -1694,7 +1694,7 @@ async function ask(value) {
   if (!text && !pendingAttachments.length) return;
   // «Стоп» without a live request is a stale badge — send instead of swallowing.
   if (busy && runInFlight) return;
-  if (window.modelSources?.switching()) return;
+  if (window.SchaiModelSources?.switching()) return;
   if (activeBot) {
     if (text) await askBotChat(text);
     return;

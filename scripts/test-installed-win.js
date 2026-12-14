@@ -142,6 +142,8 @@ async function test() {
     const agent = await page('/renderer/system-agent.html');
     console.log('Local agent opened');
     await sleep(1500);
+    await agent('agentReady.then(()=>true)');
+    assert(await agent("typeof window.SchaiModelSources?.sync==='function' && document.querySelector('#sourceButton').dataset.source==='schai'"),'Model sources initialized before local agent');
     assert.equal(await agent('window.schaiSystem.platform'), 'win32');
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));
     assert(await agent('document.querySelector("#providerPreset").options.length >= 11'));
