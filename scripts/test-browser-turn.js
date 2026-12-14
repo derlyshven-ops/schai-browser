@@ -154,3 +154,51 @@ test('all registered tools are discoverable without a keyword, unavailable tools
   assert(!guidance([],false).includes('browser'));
   assert(describe(new Map(),{names:['run_terminal']}).tools[0].error);
 });
+
+const {commandIssue}=require('../electron/agent/command-outcome');
+test('commands distinguish transport, pending sessions, missing exits and completed exits',()=>{
+  for(const [tool,key] of [['ssh_exec','code'],['run_terminal','exitCode'],['exec_command','exit_code'],['write_stdin','exit_code']]){
+    assert.match(commandIssue(tool,{running:false,[key]:28}),/28/);
+    assert.match(commandIssue(tool,{running:false,[key]:null}),/без кода/);
+    assert.equal(commandIssue(tool,{running:false,[key]:0}),'');
+  }
+  assert.equal(commandIssue('exec_command',{running:true}),'');
+  assert.equal(commandIssue('run_terminal',{stdout:'ok'}),'');
+  assert.equal(commandIssue('browser_snapshot',{code:28}),'');
+});
+
+async function diagnosticTurn(first,answers){
+  const commands=[],prompts=[],events=[];
+  const c=ctx('На сервере проверь, работают ли боты?',[]);
+  c.onEvent=e=>events.push(e);
+  const command=command=>'<tool_call>'+JSON.stringify({name:'ssh_exec',arguments:{hostId:'example',command}})+'</tool_call>';
+  const replies=[command('direct-check'),...answers.map(a=>a==='proxy-check'?command(a):a)];
+  await runAgentLoop(c,{classic:true,modelInfo:{id:'schai-gpt'},config:{},systemPrompt:'test',userText:c.text,maxRounds:7},{
+    toolDefs:()=>toolDefs().filter(t=>t.name==='ssh_exec'),
+    async runToolStep({step}){
+      commands.push(step.args.command);
+      return commands.length===1?first:{result:{code:0,stdout:'HTTP 200'}};
+    },
+    async askModel({text}){prompts.push(text);return {content:replies.shift()||'unexpected'};}
+  });
+  return {commands,prompts,answer:events.find(e=>e.type==='assistant')?.content};
+}
+
+test('SSH partial failure retains evidence and prompts one independent check without a reviewer',async()=>{
+  const {commands,prompts,answer}=await diagnosticTurn({result:{code:28,stdout:'partial',stderr:'timeout'},error:'exit 28'},
+    ['Связь не подтверждена.','proxy-check','Бот доступен через прокси.']);
+  assert.deepEqual(commands,['direct-check','proxy-check']);
+  for(const text of ['partial','timeout','28'])assert(prompts[1].includes(text));
+  assert.match(prompts[2],/прокси/);
+  assert.match(answer,/доступен/);
+});
+
+test('do not loop or retry a denial or a conclusive command result',async()=>{
+  for(const first of [{error:'denied'},{result:{code:0}}]){
+    const r=await diagnosticTurn(first,['Связь не подтверждена.']);
+    assert.equal(r.prompts.length,2);
+  }
+  const r=await diagnosticTurn({result:{code:28}},['Связь не подтверждена.','Нет данных, связь не подтверждена.']);
+  assert.equal(r.prompts.length,3);
+  assert.equal(r.commands.length,1);
+});

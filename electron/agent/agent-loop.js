@@ -1,4 +1,5 @@
 'use strict';
+const { commandIssue, serviceGuidance, needsDiagnosticReview } = require('./command-outcome');
 const {protectAnswer}=require('./answer-blocks');
 const toolCatalog=require('./tool-catalog');
 
@@ -485,6 +486,7 @@ function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = 
   return [
     roleLine,
     toolCatalog.guidance(toolDefs,native),
+    ...(toolDefs.some(t => ['ssh_exec', 'run_terminal', 'exec_command'].includes(t.name)) ? [serviceGuidance] : []),
     'Таблицы оформляй в Markdown, примеры кода в блоке с языком. Для черновика письма используй блок email со строками «Кому:», «Тема:», пустой строкой и текстом.',
     '',
     '# Окружение',
@@ -716,6 +718,7 @@ async function runAgentLoop(ctx, opts, deps) {
   let imageForRound = opts.imageBase64 || null;
   let liveTokens = tokens;
   const taskLedger = [];
+  let reviewedCommand = false;
   const browserGoal = ctx.pagePlan?.task || ctx.text;
   let refreshed = false;
   let reminded = false;
@@ -947,6 +950,19 @@ async function runAgentLoop(ctx, opts, deps) {
       }
       // A switch only changes the target. It is not evidence that a form was edited.
       const last = taskLedger.at(-1);
+      // Personal subscriptions can run without a separate completion reviewer.
+      // Reconsider an inconclusive diagnosis once. Never replay a command automatically.
+      if (last?.commandFailed && !reviewedCommand && !ctx.planOnly && !ctx.reviewOnly &&
+          round + 2 < maxRounds && needsDiagnosticReview(finalText)) {
+        reviewedCommand = true;
+        emit({ type: 'stream_clear' });
+        emit({ type: 'thinking', content: 'Проверяю, чем ещё можно подтвердить результат…', phase: 'plan' });
+        messages.push({ role: 'assistant', content: finalText });
+        messages.push({ role: 'user', content:
+          'Сверь вывод с исходным вопросом. Если проверяешь работу службы и есть другой разрешённый способ, используй его. ' +
+          serviceGuidance + ' Не повторяй команду. Если другая проверка не нужна или невозможна, дай конкретный итог с причиной.' });
+        continue;
+      }
       const formRequested = /(?:^|[\s,])(?:заполни|перенеси|введи|выбери|нажми|fill|click|select|type)(?:те)?(?=[\s,.!]|$)/i.test(ctx.text || '');
       const interaction = taskLedger.some(e => /^(browser_click|browser_type|browser_fill)$/.test(e.tool));
       const incomplete = !ctx.planOnly && ctx.canControlPage?.() !== false && formRequested && !interaction && /^browser_/.test(last?.tool || '');
@@ -1144,7 +1160,10 @@ async function runAgentLoop(ctx, opts, deps) {
       if (clickKey && !out.error) pageClicks.add(clickKey);
       if (call.name==='browser_snapshot' && !out.error) currentView=clampResult(call.name,out.result);
       runState.toolCalls += 1;
-      let payload = out.error ? { error: out.error } : out.result;
+      const issue = commandIssue(call.name, out.result);
+      // Keep partial stdout and stderr on unsuccessful commands.
+      if (issue && !out.error) out = { ...out, error: issue };
+      let payload = out.error ? { ...(issue ? out.result : {}), error: out.error } : out.result;
       if (!out.error && !out.cached) {
         // Что-то изменили — прошлые чтения файлов/документов устарели: следующее чтение идёт заново.
         if (!CACHEABLE_TOOLS.test(call.name)) {
@@ -1200,11 +1219,14 @@ async function runAgentLoop(ctx, opts, deps) {
         tool: call.name,
         target: toolExecutionTarget(call.name) || 'external',
         ok: !out.error,
+        commandFailed: !!issue,
         args: JSON.stringify(call.args || {}).slice(0, 1000),
         result: clampResult(call.name, payload).slice(0, 1800),
       });
 
-      let toolFeedback = '';
+      let toolFeedback = issue
+        ? '\nИнтерпретируй код с учётом команды. Если результат не отвечает на вопрос, проверь независимый источник без изменений и повторения действия. Ошибка одной проверки сама по себе не доказывает отказ службы.'
+        : '';
       const argIssues = describeArgIssues(defsByName.get(call.name), call.args);
       if (argIssues) toolFeedback += `\n${argIssues}`;
       const toolUses = perToolCount.get(call.name) || 0;

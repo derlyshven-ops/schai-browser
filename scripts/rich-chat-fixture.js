@@ -33,6 +33,16 @@ module.exports=async function({agent}){
     result.push(test.querySelectorAll('svg rect').length===2,test.querySelectorAll('details tbody tr').length===2);
     render('~~~json\n{"name":"Schai"}\n~~~');
     result.push(test.querySelector('pre')?.textContent==='{"name":"Schai"}');
+    if (typeof renderMessage === 'function' && typeof clearTranscript === 'function' && typeof els !== 'undefined' && els.transcript) {
+      clearTranscript();
+      for (const code of [0,28]) {
+        renderMessage({type:'tool_start',tool:'ssh_exec',label:'SSH'});
+        renderMessage({type:'tool_result',tool:'ssh_exec',ok:true,content:'SSH exit='+code+'\nprobe'});
+      }
+      const states=[...els.transcript.querySelectorAll('.state')].map(el=>el.textContent);
+      clearTranscript();
+      if(states.join(',')!=='готово,ошибка') throw Error('Unexpected SSH states '+states.join(','));
+    }
     return result;
   }.toString()+')('+JSON.stringify(sample)+','+JSON.stringify(parts)+')');
   assert.deepEqual(checks,Array(14).fill(true));

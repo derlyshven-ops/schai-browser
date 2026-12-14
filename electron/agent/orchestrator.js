@@ -1,4 +1,5 @@
 'use strict';
+const { commandIssue } = require('./command-outcome');
 
 const {
   toolDefs,
@@ -1667,17 +1668,18 @@ async function runToolStep({ step, ctx, onEvent }) {
     ctx.onEvent = onEvent;
     const result = await executeTool(step.tool, execArgs, ctx);
     const summary = summarizeToolResult(step.tool, result);
+    const issue = commandIssue(step.tool, result);
     onEvent({
       type: 'tool_result',
       tool: step.tool,
-      ok: true,
+      ok: !issue,
       summary,
       team: toolTeam(step.tool),
       args: auditArgs,
       result,
     });
-    appendAudit(ctx.userDataPath, { tool: step.tool, ok: true, args: auditArgs });
-    return { result, summary, tool: step.tool, args: step.args };
+    appendAudit(ctx.userDataPath, { tool: step.tool, ok: !issue, args: auditArgs, reason: issue || undefined });
+    return { result, summary, tool: step.tool, args: step.args, ...(issue ? { error: issue } : {}) };
   } catch (err) {
     const summary = String(err.message || err);
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });

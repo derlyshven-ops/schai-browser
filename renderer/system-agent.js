@@ -1119,7 +1119,10 @@ function renderMessage(message) {
   else if (type === 'tool_start') {
     startTool(message.label || message.content, message.tool, message.args, message.team);
   } else if (type === 'tool_result') {
-    finishTool(message.summary || message.content, message.ok !== false);
+    const summary = message.summary || message.content;
+    // Older histories recorded successful SSH transport even on a non-zero exit.
+    const failedExit = message.tool === 'ssh_exec' && /^SSH exit=(?!0(?:\s|$))/.test(summary);
+    finishTool(summary, message.ok !== false && !failedExit);
   } else if (type === 'result') {
     appendResultCard(message);
   } else if (type === 'file') {
