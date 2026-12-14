@@ -170,6 +170,7 @@ async function test() {
     for(let i=0;i<80 && !(await agent("String(window.termLog).includes('396114')"));i++) await sleep(200);
     assert(await agent("String(window.termLog).includes('396114')"),'PowerShell PTY');
     await agent("window.schaiSystem.termKill("+JSON.stringify(term)+")");
+    await require('./mcp-fixture')({agent,sleep});
     await require('./subscription-fixture')({agent,sleep,install:true});
     fixture = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio: 'ignore' });
     const provider = { id: 'new', name: 'CI', url: new URL(address).origin + '/v1',

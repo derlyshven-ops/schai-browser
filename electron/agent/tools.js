@@ -1042,18 +1042,18 @@ function toolDefs() {
     },
     {
       name: 'mcp_list_tools',
-      description: 'Список tools внешнего MCP сервера (SSE/stdio)',
+      description: 'Без serverId покажи включённые серверы MCP Schai.ru и компьютера с их ID. С serverId покажи инструменты и схемы параметров. Сначала узнай ID, не выдумывай его.',
       parameters: {
         type: 'object',
         properties: { serverId: { type: 'string' } },
-        required: ['serverId'],
+        required: [],
       },
       risk: 'low',
       needsPermission: true,
     },
     {
       name: 'mcp_call',
-      description: 'Вызвать tool на внешнем MCP сервере',
+      description: 'Вызвать инструмент MCP Schai.ru или локальный по serverId из mcp_list_tools. Не передавай пароли и ключи в args.',
       parameters: {
         type: 'object',
         properties: {
@@ -2418,13 +2418,13 @@ async function executeTool(name, args, ctx) {
     case 'rules_read':
       return rulesStore.load(workspace);
     case 'mcp_list_tools':
-      return mcpRegistry.probeServer(ctx.userDataPath, args.serverId);
+      return mcpRegistry.probeServer(ctx.userDataPath, args.serverId,ctx.signal);
     case 'mcp_call':
       return mcpRegistry.callServerTool(
         ctx.userDataPath,
         args.serverId,
         args.tool,
-        args.args || {}
+        args.args || {},ctx.signal
       );
     case 'search_files': {
       const root = assertReadablePath(expandUserPath(args.path || 'workspace', workspace), workspace);
@@ -3550,6 +3550,16 @@ async function buildDiff(name, args, ctx) {
 }
 
 function permissionPrompt(name, args, diff) {
+  if (name==='mcp_list_tools' || name==='mcp_call') {
+    const calling=name==='mcp_call';
+    const server=String(args.serverId || '');
+    const where=server.startsWith('schai:') ? 'Schai.ru' : server ? 'Локальное подключение' : 'Schai.ru и компьютер';
+    return {
+      title:calling?'Вызвать инструмент MCP?':'Показать модели инструменты MCP?',
+      detail:where+' · '+server+(calling?'\n'+args.tool+'\n'+JSON.stringify(args.args||{}).slice(0,1800):'')+
+        '\nРезультат будет передан выбранной модели.',
+    };
+  }
   switch (name) {
     case 'list_folder':
       return {

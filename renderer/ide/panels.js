@@ -169,23 +169,51 @@
     }
   }
 
-  async function refreshMcp() {
-    const box = $('mcpList');
-    if (!box) return;
-    const data = await window.schaiSystem.mcpList();
-    box.innerHTML = '';
-    for (const item of data.catalog || []) {
-      const row = document.createElement('label');
-      row.className = 'panel-row mcp-row';
-      row.innerHTML = `<input type="checkbox" /><div><strong></strong><p></p></div>`;
-      row.querySelector('strong').textContent = item.name;
-      row.querySelector('p').textContent = item.description;
-      const input = row.querySelector('input');
-      input.checked = !!item.enabled;
-      input.addEventListener('change', () =>
-        void window.schaiSystem.mcpSet(item.id, input.checked)
-      );
-      box.appendChild(row);
+  let mcpSeq=0;
+  async function refreshMcp(sync=false) {
+    const box=$('mcpList');
+    const seq=++mcpSeq;
+    box.textContent='Проверяем подключения…';
+    try {
+      const data=await window.schaiSystem.mcpList(sync);
+      if (seq!==mcpSeq) return;
+      box.replaceChildren();
+      for (const cloud of [true,false]) {
+        const entries=data.servers.filter(item=>item.cloud===cloud);
+        const header=document.createElement('strong');
+        header.textContent=(cloud?'Schai.ru':'На компьютере')+' · '+entries.length;
+        box.append(header);
+        if (cloud && data.message) {
+          const note=document.createElement('p');
+          note.textContent=data.message;
+          box.append(note);
+        }
+        for (const server of entries) {
+          const row=document.createElement('label');
+          row.className='panel-row mcp-row';
+          const input=document.createElement('input');
+          input.type='checkbox';
+          input.checked=server.enabled;
+          input.disabled=server.siteEnabled===false;
+          const label=document.createElement('strong');
+          label.textContent=server.name;
+          const note=document.createElement('p');
+          note.textContent=input.disabled?'Выключено на Schai.ru':server.error?'Проверьте подключение на сайте':
+            cloud?'Инструменты · '+(server.tools.join(', ') || 'нет'):'Локальный сервер';
+          input.onchange=async()=>{
+            input.disabled=true;
+            try { await window.schaiSystem.mcpSet(server.id,input.checked); }
+            catch { input.checked=!input.checked; note.textContent='Не удалось сохранить настройку.'; }
+            finally { input.disabled=false; }
+          };
+          const info=document.createElement('div');
+          info.append(label,note);
+          row.append(input,info);
+          box.append(row);
+        }
+      }
+    } catch {
+      if (seq===mcpSeq) box.textContent='Не удалось загрузить серверы. Нажмите «Обновить с Schai.ru».';
     }
   }
 
@@ -366,16 +394,30 @@
         void openDebug(false);
       }
     });
+    $('mcpRefresh').onclick=()=>refreshMcp(true);
+    $('mcpAccount').onclick=()=>window.schaiSystem.openInBrowser({url:'https://schai.ru/'});
+    window.schaiSystem.onCloudReset?.(()=>{
+      ++mcpSeq;
+      $('mcpList').replaceChildren();
+      if(state.tab==='mcp') void refreshMcp();
+    });
     $('mcpAddBtn')?.addEventListener('click', async () => {
       const name = $('mcpName')?.value?.trim() || 'Custom';
       const url = $('mcpUrl')?.value?.trim() || '';
       const command = $('mcpCommand')?.value?.trim() || '';
-      const saved = await window.schaiSystem.mcpAdd({
-        name,
-        url,
-        command,
-        transport: command ? 'stdio' : 'http',
-      });
+      if (!!url===!!command) {
+        $('mcpProbeStatus').textContent='Укажите либо адрес, либо команду запуска.';
+        return;
+      }
+      let saved;
+      try {
+        saved = await window.schaiSystem.mcpAdd({
+          name,url,command,transport: command ? 'stdio' : 'http',
+        });
+      } catch {
+        $('mcpProbeStatus').textContent='Не удалось добавить сервер.';
+        return;
+      }
       const server = (saved.servers || []).slice(-1)[0];
       if (server?.id && window.schaiSystem.mcpProbe) {
         try {

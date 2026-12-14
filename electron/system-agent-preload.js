@@ -114,7 +114,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   checkpointRestore: (id) => ipcRenderer.invoke('schai:ide-checkpoint-restore', id),
   rulesGet: () => ipcRenderer.invoke('schai:ide-rules-get'),
   rulesSave: (patch) => ipcRenderer.invoke('schai:ide-rules-save', patch),
-  mcpList: () => ipcRenderer.invoke('schai:ide-mcp-list'),
+  mcpList: sync => ipcRenderer.invoke('schai:ide-mcp-list',sync===true),
   mcpSet: (id, enabled) => ipcRenderer.invoke('schai:ide-mcp-set', { id, enabled }),
   mcpAdd: (server) => ipcRenderer.invoke('schai:ide-mcp-add', server),
   mcpProbe: (serverId) => ipcRenderer.invoke('schai:ide-mcp-probe', serverId),

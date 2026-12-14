@@ -68,7 +68,7 @@ function workspaceOf(userData) {
   return loadConfig(userData()).workspace;
 }
 
-function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
+function registerIdeIpc({ userData, mainWindow, runBackgroundAgent, syncSiteSession }) {
   const { ipcMain } = require('electron');
   ipcMain.handle('schai:ide-list-dir', async (_e, dirPath) =>
     ideFs.listDir(dirPath, workspaceOf(userData))
@@ -228,7 +228,10 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
     rulesStore.save(workspaceOf(userData), patch || {})
   );
 
-  ipcMain.handle('schai:ide-mcp-list', async () => mcp.listMarketplace(userData()));
+  ipcMain.handle('schai:ide-mcp-list', async (_e,sync) => {
+    if (sync===true) await syncSiteSession?.();
+    return mcp.listMarketplace(userData());
+  });
   ipcMain.handle('schai:ide-mcp-set', async (_e, payload) =>
     mcp.setEnabled(userData(), payload?.id, !!payload?.enabled)
   );

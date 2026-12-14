@@ -12,6 +12,10 @@ const {
   getRemotePrompt,
 } = require('./mcp-client');
 
+const cloud = require('./cloud-mcp');
+const isCloud = id => typeof id==='string' && /^schai:[a-f0-9]{32}$/.test(id);
+const availableHere=(dir,id)=>!(loadEnabled(dir).cloudDisabled || []).includes(id);
+
 const CATALOG = [
   {
     id: 'filesystem',
@@ -73,28 +77,59 @@ function saveEnabled(userDataPath, data) {
   return data;
 }
 
-function listMarketplace(userDataPath) {
+async function connections(dir,signal) {
+  let online;
+  try {
+    online=await cloud.list(dir,signal);
+  } catch(error) {
+    signal?.throwIfAborted();
+    online={servers:[],message:error.message.startsWith('Войдите') ? error.message : 'Не удалось загрузить MCP Schai.ru. Повторите проверку.'};
+  }
+  const state=loadEnabled(dir);
+  const disabled=new Set(state.cloudDisabled || []);
+  const servers=online.servers.map(s=>({...s,siteEnabled:s.enabled,enabled:s.enabled && !disabled.has(s.id)}));
+  return {message:online.message,servers:[...servers,...(state.servers||[]).filter(s=>!isCloud(s.id)).map(s=>({...s,cloud:false}))]};
+}
+
+async function listMarketplace(userDataPath) {
+  const {servers,message}=await connections(userDataPath);
   const state = loadEnabled(userDataPath);
   return {
+    message,
     catalog: CATALOG.map((item) => ({
       ...item,
       enabled: state.enabled.includes(item.id),
     })),
-    servers: state.servers || [],
+    servers: servers.map(s=>({
+      id:s.id,name:s.name,enabled:s.enabled!==false,cloud:s.cloud,siteEnabled:s.siteEnabled,
+      tools:s.cloud ? s.tools.map(t=>t.name) : undefined, error:!!s.error
+    })),
   };
 }
 
 function setEnabled(userDataPath, id, enabled) {
   const state = loadEnabled(userDataPath);
-  const set = new Set(state.enabled || []);
-  if (enabled) set.add(id);
-  else set.delete(id);
-  state.enabled = [...set];
-  return saveEnabled(userDataPath, state);
+  if (isCloud(id)) {
+    const disabled=new Set(state.cloudDisabled || []);
+    if (enabled) disabled.delete(id);
+    else disabled.add(id);
+    state.cloudDisabled=[...disabled];
+  } else if ((state.servers || []).some(s=>s.id===id)) {
+    state.servers.find(s=>s.id===id).enabled=enabled;
+  } else {
+    if (!CATALOG.some(item=>item.id===id)) throw Error('Неизвестный сервер MCP');
+    const set = new Set(state.enabled || []);
+    if (enabled) set.add(id);
+    else set.delete(id);
+    state.enabled = [...set];
+  }
+  saveEnabled(userDataPath,state);
+  return {ok:true};
 }
 
 function addServer(userDataPath, server) {
   const state = loadEnabled(userDataPath);
+  if (isCloud(server.id) || CATALOG.some(item=>item.id===server.id)) throw Error('Недопустимый ID MCP');
   const entry = {
     id: server.id || `mcp-${Date.now().toString(36)}`,
     name: server.name || 'Custom MCP',
@@ -108,15 +143,30 @@ function addServer(userDataPath, server) {
   return saveEnabled(userDataPath, state);
 }
 
-async function probeServer(userDataPath, serverId) {
+async function probeServer(userDataPath, serverId,signal) {
+  if (!serverId || isCloud(serverId)) {
+    const {servers,message}=await connections(userDataPath,signal);
+    if (!serverId) return {message,servers:servers.filter(s=>s.enabled!==false).map(s=>({
+      serverId:s.id,name:s.name,source:s.cloud?'Schai.ru':'local',
+      tools:s.cloud?s.tools.slice(0,60).map(t=>t.name):undefined,
+    }))};
+    const s=servers.find(s=>s.id===serverId);
+    if (!s?.enabled) throw Error(message || 'Сервер Schai.ru выключен или недоступен.');
+    return {ok:true,serverId,tools:s.tools};
+  }
   const state = loadEnabled(userDataPath);
   const server = (state.servers || []).find((s) => s.id === serverId);
   if (!server) throw new Error('MCP сервер не найден');
+  if (server.enabled===false) throw Error('MCP сервер выключен');
   const info = await describeServer(server);
   return { ok: true, serverId, ...info };
 }
 
-async function callServerTool(userDataPath, serverId, toolName, args) {
+async function callServerTool(userDataPath, serverId, toolName, args,signal) {
+  if (isCloud(serverId)) {
+    if (!availableHere(userDataPath,serverId)) throw Error('MCP сервер выключен');
+    return cloud.call(userDataPath,serverId,toolName,args || {},signal,id=>availableHere(userDataPath,id));
+  }
   const state = loadEnabled(userDataPath);
   const server = (state.servers || []).find((s) => s.id === serverId);
   if (!server) throw new Error('MCP сервер не найден');
@@ -127,32 +177,33 @@ async function callServerTool(userDataPath, serverId, toolName, args) {
 async function listServerResources(userDataPath, serverId) {
   const state = loadEnabled(userDataPath);
   const server = (state.servers || []).find((s) => s.id === serverId);
-  if (!server) throw new Error('MCP сервер не найден');
+  if (!server || server.enabled===false) throw new Error('MCP сервер выключен или не найден');
   return listRemoteResources(server);
 }
 
 async function readServerResource(userDataPath, serverId, uri) {
   const state = loadEnabled(userDataPath);
   const server = (state.servers || []).find((s) => s.id === serverId);
-  if (!server) throw new Error('MCP сервер не найден');
+  if (!server || server.enabled===false) throw new Error('MCP сервер выключен или не найден');
   return readRemoteResource(server, uri);
 }
 
 async function listServerPrompts(userDataPath, serverId) {
   const state = loadEnabled(userDataPath);
   const server = (state.servers || []).find((s) => s.id === serverId);
-  if (!server) throw new Error('MCP сервер не найден');
+  if (!server || server.enabled===false) throw new Error('MCP сервер выключен или не найден');
   return listRemotePrompts(server);
 }
 
 async function getServerPrompt(userDataPath, serverId, name, args) {
   const state = loadEnabled(userDataPath);
   const server = (state.servers || []).find((s) => s.id === serverId);
-  if (!server) throw new Error('MCP сервер не найден');
+  if (!server || server.enabled===false) throw new Error('MCP сервер выключен или не найден');
   return getRemotePrompt(server, name, args || {});
 }
 
 module.exports = {
+  connections,
   listMarketplace,
   setEnabled,
   addServer,

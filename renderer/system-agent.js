@@ -1763,6 +1763,11 @@ async function ask(value) {
   }
 }
 
+document.getElementById('setupMcp').onclick=()=>{
+  setDrawerOpen(false);
+  void window.SchaiLayout.save({panels:true,panelTab:'mcp'});
+};
+
 function setDrawerOpen(open) {
   els.drawer.hidden = !open;
   els.backdrop.hidden = !open;

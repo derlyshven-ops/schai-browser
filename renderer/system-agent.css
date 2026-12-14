@@ -447,9 +447,14 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .panel-page[data-panel="debug"] {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
-.panel-page[data-panel="mcp"] {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
+.panel-page[data-panel="mcp"] { grid-template-rows:auto minmax(0,1fr); }
+.mcp-content { overflow:auto; min-height:0; font-size:13px; padding:0 6px 14px; }
+.mcp-content summary { cursor:pointer; padding:9px 0; font-weight:600; }
+.mcp-content details label, #mcpList > strong { display:block; margin:8px 0; }
+#mcpList > strong { color:var(--brand); }
+#mcpList .mcp-row { display:flex; cursor:pointer; justify-content:start; overflow-wrap:anywhere; }
+#mcpList .mcp-row input { flex:none; width:15px; height:15px; }
+#mcpList .mcp-row div { min-width:0; }
 .panel-page[data-panel="rules"] {
   grid-template-rows: auto auto minmax(0, 1fr) auto minmax(0, 0.8fr) auto;
 }

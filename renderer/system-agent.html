@@ -240,7 +240,7 @@
             <button type="button" class="panel-tab" data-panel="search" hidden>Поиск</button>
             <button type="button" class="panel-tab" data-panel="checkpoints" hidden>Снимки</button>
             <button type="button" class="panel-tab" data-panel="rules" hidden>Правила</button>
-            <button type="button" class="panel-tab" data-panel="mcp" hidden>Подключения</button>
+            <button type="button" class="panel-tab" data-panel="mcp">Подключения MCP</button>
             <button type="button" class="panel-tab" data-panel="jobs" hidden>Фон</button>
             <button type="button" class="panel-tab" data-panel="debug" hidden>Отладка</button>
             <button type="button" class="panel-close" id="panelCloseBtn" title="Скрыть панель">×</button>
@@ -344,24 +344,33 @@
           </div>
 
           <div class="panel-page" data-panel="mcp">
+            <div class="panel-actions">
+              <strong>Подключения MCP</strong>
+              <button type="button" class="btn-ghost btn-compact" id="mcpRefresh">Обновить с Schai.ru</button>
+              <button type="button" class="btn-ghost btn-compact" id="mcpAccount">Открыть Schai.ru</button>
+            </div>
+            <div class="mcp-content">
+              <p class="section-hint">Серверы аккаунта доступны в Schai GPT. Ключи остаются на Schai.ru. Переключатели действуют только на этом компьютере.</p>
+              <div id="mcpList" aria-live="polite"></div>
+              <details id="mcpLocal">
+                <summary>Добавить сервер на этом компьютере</summary>
+                <p class="section-hint">Укажите адрес HTTP или команду запуска локального сервера. Подключение сохранится только здесь.</p>
+                <div class="panel-actions">
+                  <input id="mcpName" type="text" placeholder="Название" />
+                  <input id="mcpUrl" type="text" placeholder="Адрес https://…" />
+                  <input id="mcpCommand" type="text" placeholder="Команда запуска" />
+                  <button type="button" class="btn-ghost btn-compact" id="mcpAddBtn">Добавить</button>
+                </div>
+              </details>
+              <span id="mcpProbeStatus" role="status" class="muted"></span>
+              <details><summary>Дополнительные возможности агента</summary>
             <label><input type="checkbox" data-agent-plugin="analysis" /> Расширенный анализ кода и планов</label>
             <label><input type="checkbox" data-agent-plugin="agent-team" /> Команда субагентов</label>
             <p class="section-hint"><code>/team задача</code> запускает проверку локального проекта. <code>/team-status</code> показывает состояние команды. <code>/team-resume</code> продолжает её в этом чате после остановки или перезапуска.</p>
             <label><input type="checkbox" data-agent-plugin="mcp-discovery" /> Поиск инструментов MCP</label>
             <p class="section-hint">Schai GPT находит инструменты подключённых серверов и спрашивает разрешение перед поиском и вызовом.</p>
             <span id="agentPluginStatus" class="muted" aria-live="polite"></span>
-            <p class="section-hint">
-              Внешние сервисы для помощника (MCP). Обычно подключает администратор или поддержка:
-              укажите название и адрес/команду, затем «Добавить». Если не знаете, что это —
-              можно не трогать.
-            </p>
-            <div id="mcpList" class="panel-scroll"></div>
-            <div class="panel-actions">
-              <input id="mcpName" type="text" placeholder="Название" />
-              <input id="mcpUrl" type="text" placeholder="Адрес https://…" />
-              <input id="mcpCommand" type="text" placeholder="Команда запуска (опц.)" />
-              <button type="button" class="btn-ghost btn-compact" id="mcpAddBtn">Добавить</button>
-              <span id="mcpProbeStatus" class="muted"></span>
+              </details>
             </div>
           </div>
 
@@ -426,6 +435,11 @@
         </p>
         <p class="muted" id="setupWorkspace">—</p>
         <button type="button" class="btn-secondary" id="pickWorkspaceBtn">Выбрать папку</button>
+      </section>
+
+      <section class="drawer-block">
+        <h3>Подключения MCP</h3>
+        <button type="button" class="btn-secondary" id="setupMcp">Серверы Schai.ru и компьютера</button>
       </section>
 
       <section class="drawer-block">

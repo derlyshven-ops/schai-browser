@@ -10830,6 +10830,7 @@ function registerIpc() {
   });
   registerIdeIpc({
     userData,
+    syncSiteSession: () => trySyncSiteSession({quiet:true}),
     mainWindow: () => mainWindow,
     runBackgroundAgent: async (prompt, { onLog } = {}) => {
       onLog?.('Агент выполняет задачу…');
