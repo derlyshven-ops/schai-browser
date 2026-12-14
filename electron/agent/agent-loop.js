@@ -847,7 +847,7 @@ async function runAgentLoop(ctx, opts, deps) {
     try {
       msg = await callWithWatchdog();
     } catch (err) {
-      if (aborted() || (err?.name === 'AbortError' && aborted())) throw err;
+      if (aborted() || err?.noRetry) throw err;
       // One retry: refresh the site session (401 after token expiry) or ride out a network blip.
       if (DEBUG) console.error('[agent-loop] askModel failed, retrying once:', err?.message || err);
       emit({ type: 'status', content: 'Повторяю запрос к модели…' });

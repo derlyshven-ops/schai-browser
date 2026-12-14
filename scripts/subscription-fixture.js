@@ -11,29 +11,16 @@ module.exports=async function exercise({agent,sleep,install=false}) {
   };
   await click('#clientsOpen');
   await wait("document.querySelectorAll('#clientCards article').length===2",'clients');
-  for(const id of ['codex','claude']) {
+  for (const id of ['codex','claude']) {
     const select='[data-client="'+id+'"] ';
-    if(install) {
-      if(await agent("!!document.querySelector('"+select+"[data-mode=install]')")) {
-        await click(select+'[data-mode=install]');
-        await wait("!document.querySelector('#clientCards button:disabled')",'installation '+id,3600);
-        assert(await agent("!!document.querySelector('"+select+"[data-mode=start]')"),await agent("document.querySelector('#clientNotice').textContent"));
-      } else {
-        await agent("window.schaiSystem.clientInstall('"+id+"').then(()=>true)");
-      }
+    if (install && await agent("!!document.querySelector('"+select+"[data-mode=install]')")) {
+      await click(select+'[data-mode=install]');
+      await wait("!document.querySelector('#clientCards button:disabled')",'installation '+id,3600);
     }
-    const before=await agent('window.schaiSystem.termList().then(a=>a.length)');
-    await click(select+'[data-mode=start]');
-    await wait("!!document.querySelector('#clientScreen .xterm')",'terminal '+id);
-    await wait("document.querySelector('#clientScreen .xterm-rows').textContent.trim().length>5",'interactive output '+id,300);
-    assert.equal(await agent("window.schaiSystem.termList().then(a=>a.length)"),before);
-    await click('#clientsBack');
-    assert(await agent("!document.querySelector('#clients').open"));
-    await click('#clientsOpen');
-    assert(await agent("document.querySelector('#clients').open && !document.querySelector('#clientLive').hidden"));
-    await click('#clientStop');
-    await wait("!document.querySelector('#clientScreen .xterm')",'close '+id);
-    console.log('PASS interactive '+id+' client, hide, return and close');
+    assert(await agent("!!document.querySelector('"+select+"button:is([data-mode=login],[data-mode=use])')"));
+    assert(await agent("!document.querySelector('#clientScreen .xterm')"));
+    assert(await agent('window.schaiSystem.termCreate({client:"'+id+'",mode:"start"}).then(()=>false,()=>true)'));
+    console.log('PASS account status without terminal '+id);
   }
   await click('#clientsBack');
 };

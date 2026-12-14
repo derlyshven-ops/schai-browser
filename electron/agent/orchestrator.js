@@ -17,6 +17,7 @@ const { isClassicModel, getModel, isImageModel, isVideoModel, isDelegatModel } =
 const { chatClassic, chatPremium } = require('./schai-api');
 const { isTransientNetwork, isAbortError, abortError } = require('./http-fetch');
 const { ensureFreshTokens, syncSessionFromBrowser, getUsageSnapshot, cursorEngineAvailable } = require('./schai-session');
+const subscriptions = require('./subscription-model');
 const { MODEL_ID, externalModel, loadExternalProvider, chatExternal } = require('./external-provider');
 const { resolveProjectSkill } = require('./project-skills');
 const { parsePlanCommand, planningTools, scopePlanningCall } = require('./plan-mode');
@@ -2796,7 +2797,8 @@ async function runApiAgent(ctx, selection) {
   const config = selection?.config || loadConfig(ctx.userDataPath);
   // «Делегат» отвечает сам (runDelegatDirect); сюда он попадает только из боковой панели — там Schai GPT.
   if (isDelegatModel(config.model)) config.model = 'schai-gpt';
-  const external = selection ? selection.external : config.model === MODEL_ID ? loadExternalProvider(ctx.userDataPath) : null;
+  const subscription = subscriptions.isSubscription(config.model) && subscriptions.parse(config.model);
+  const external = subscription || (selection ? selection.external : config.model === MODEL_ID ? loadExternalProvider(ctx.userDataPath) : null);
   if (config.model === MODEL_ID && !external) throw new Error('Настройте свой API в параметрах Schai GPT.');
   if (!selection && config.model === 'schai-cursor') {
     if (ctx.visibleModel === 'schai-gpt') config.model = 'schai-gpt';
@@ -2806,7 +2808,7 @@ async function runApiAgent(ctx, selection) {
       ctx.onEvent({ type: 'status', content: 'Schai Cursor недоступен. Использую Schai GPT.' });
     }
   }
-  const modelInfo = external ? { ...externalModel, label: external.model } : getModel(config.model);
+  const modelInfo = subscription ? { ...subscription, label: subscription.priceLabel+' · '+subscription.label } : external ? { ...externalModel, label: external.model } : getModel(config.model);
   const classic = !external && isClassicModel(config.model);
 
   // Refresh / sync site session
@@ -3016,7 +3018,7 @@ async function runApiAgent(ctx, selection) {
         imageBase64: attachedVision.imageBase64,
       },
       {
-        askModel: external ? (opts) => chatExternal(external, opts) : askModel,
+        askModel: subscription ? opts => subscriptions.chat(ctx.userDataPath, subscription.id, opts) : external ? (opts) => chatExternal(external, opts) : askModel,
         runToolStep,
         toolDefs: () => definitions,
         refreshTokens: external ? undefined : () => ensureFreshTokens(ctx.userDataPath),
@@ -3184,10 +3186,14 @@ async function handleUserMessage(ctx) {
     return;
   }
 
-  // Billing goes through Schai cabinet — never answer / scaffold without auth or tokens.
+  // Pin the source for the full turn. Never charge a different account on stale UI.
+  if (ctx.visibleModel && ctx.visibleModel !== config.model &&
+      (subscriptions.isSubscription(ctx.visibleModel) || subscriptions.isSubscription(config.model))) {
+    return emitAgentStop(ctx,'Источник ответа изменился. Выберите модель ещё раз. Запрос не отправлен.');
+  }
   try {
-    if (config.model === MODEL_ID) {
-      await runApiAgent(ctx);
+    if (config.model === MODEL_ID || subscriptions.isSubscription(config.model)) {
+      await runApiAgent(ctx, {config, external:config.model === MODEL_ID ? loadExternalProvider(ctx.userDataPath) : null});
       return;
     }
     let tokens = await ensureFreshTokens(ctx.userDataPath);
@@ -3232,7 +3238,7 @@ async function handleUserMessage(ctx) {
       return;
     }
     let msg = String(err.message || err);
-    if (config.model === MODEL_ID || ctx.resumeTeam) {
+    if (config.model === MODEL_ID || subscriptions.isSubscription(config.model) || ctx.resumeTeam) {
       emitAgentStop(ctx, msg.slice(0, 500));
       return;
     }
@@ -3292,7 +3298,9 @@ async function modelRequest(dir,messages,signal) {
   const {model} = loadConfig(dir);
   const opts = {messages,signal,text:messages.at(-1)?.content,stream:false,webSearch:false,onDelta:()=>{}};
   let response;
-  if (model===MODEL_ID) {
+  if (subscriptions.isSubscription(model)) {
+    response = await subscriptions.chat(dir,model,opts);
+  } else if (model===MODEL_ID) {
     const provider = loadExternalProvider(dir);
     if (!provider) throw Error('Выберите подключённую модель.');
     response = await chatExternal(provider,opts);

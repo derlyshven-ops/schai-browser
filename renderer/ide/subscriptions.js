@@ -16,8 +16,8 @@
     for (const entry of sessions.values()) entry.container.hidden=entry!==current;
     layout(!!current);
     if (!current) return;
-    $('clientWorkspace').textContent=current.session.cwd;
-    $('clientsOpen').textContent='Вернуться · '+clients[current.id][0];
+    $('clientWorkspace').textContent='Завершите вход на странице сервиса';
+    $('clientsOpen').textContent='Вход · '+clients[current.id][0];
     fit();
     if (dialog.open) current.term.focus();
   }
@@ -39,7 +39,7 @@
   }
   async function picker() {
     layout(false);
-    const ready = await api.clientStatus();
+    const ready = await api.clientStatus(true);
     $('clientCards').replaceChildren();
     for (const [id,[name,hint]] of Object.entries(clients)) {
       const card=document.createElement('article');
@@ -47,13 +47,13 @@
       const title=document.createElement('strong');
       title.textContent=name;
       const info=document.createElement('span');
-      info.textContent=hint;
+      info.textContent=ready[id]==='ready'?'Аккаунт подключён. Выберите модель под сообщением.':hint;
       const buttons=document.createElement('footer');
-      for (const mode of sessions.has(id) ? ['return'] : ready[id] ? ['start','resume'] : ['install']) {
+      for (const mode of sessions.has(id) ? ['return'] : ready[id]==='ready' ? ['use'] : ready[id]==='login' ? ['login'] : ['install']) {
         const button=document.createElement('button');
         button.className='btn-ghost';
         button.dataset.mode=mode;
-        button.textContent={return:'Вернуться',start:'Открыть',resume:'История',install:'Установить'}[mode];
+        button.textContent={return:'Продолжить вход',login:'Войти',use:'Выбрать модель',install:'Установить'}[mode];
         button.onclick=()=>run(id,mode);
         buttons.append(button);
       }
@@ -72,10 +72,15 @@
     $('clientsOpen').textContent='Мои подписки';
     layout(false);
     notice(message);
-    if (dialog.open) void picker();
+    if (dialog.open) void picker().catch(e=>notice(e.message));
   }
   async function run(id,mode) {
     if (busy) return;
+    if (mode==='use') {
+      dialog.close();
+      await window.SchaiModelSources.open(id);
+      return;
+    }
     if (sessions.has(id)) return display(sessions.get(id));
     if (active) return;
     disable(true);
@@ -85,7 +90,7 @@
         notice('Загружаем и проверяем пакет '+clients[id][0]+'… Можно вернуться к чату.');
         await api.clientInstall(id);
         await picker();
-        notice('Клиент установлен. Нажмите «Открыть», чтобы начать.');
+        notice('Клиент установлен. Проверьте вход и выберите модель.');
         return;
       }
       notice('Запускаем '+clients[id][0]+'…');
@@ -128,31 +133,18 @@
     const current=[...sessions.values()].find(s=>s.session.id===event.id);
     if (!current) return;
     if (event.type==='data') current.term.write(event.text);
-    if (event.type==='exit') clear(event.code ? 'Клиент завершил работу с кодом '+event.code : 'Сеанс завершён.',current);
+    if (event.type==='exit') clear(event.code ? 'Клиент завершил работу с кодом '+event.code : 'Вход завершён. Проверьте статус аккаунта.',current);
   });
-  window.subscriptionClients={
-    running:id=>sessions.has(id),
-    open:async id=>{
-      dialog.showModal();
-      if (busy) return;
-      if (sessions.has(id)) return display(sessions.get(id));
-      display(null);
-      $('clientsOpen').textContent='Мои подписки';
-      await picker();
-      if ((await api.clientStatus())[id]) await run(id,'start');
-      else $('clientCards').querySelector('[data-client="'+id+'"] button')?.focus();
-    }
-  };
   $('clientStop').onclick=async()=>{
     const previous=active;
     if (!previous) return;
     await api.termKill(previous.session.id).catch(()=>{});
-    if (active===previous) clear('Сеанс завершён.');
+    if (active===previous) clear('Вход завершён. Проверьте статус аккаунта.');
   };
   $('clientsOpen').onclick=async()=>{
     dialog.showModal();
     if (active) { fit(); active.term.focus(); }
-    else if (!busy) await picker();
+    else if (!busy) { notice('Проверяем подключение…'); try { await picker(); notice(''); } catch(e){ notice(e.message); } }
   };
   $('clientsBack').onclick=()=>dialog.close();
   dialog.addEventListener('keydown',e=>e.stopPropagation());

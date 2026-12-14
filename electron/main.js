@@ -9200,7 +9200,7 @@ async function runChatMessage(
   if (ac.signal.aborted) return { ok: true, aborted: true, conversationId };
   emitChat({ type: 'run_end', conversationId });
   // External provider requests have no Schai balance to refresh.
-  if (cfg.model === require('./agent/external-provider').MODEL_ID) return { ok: true, conversationId };
+  if (cfg.model === require('./agent/external-provider').MODEL_ID || require('./agent/subscription-model').isSubscription(cfg.model)) return { ok: true, conversationId };
   // Billing is server-side per API call; refresh displayed balance after the turn.
   try {
     const usage = await getUsageSnapshot(userData());
@@ -10569,6 +10569,7 @@ function registerIpc() {
     if (!tab?.isSystemAgent) throw new Error('Запрос не из системной вкладки');
     return abortAllAgentWork();
   });
+  const subscriptions = require('./agent/subscription-model');
   const externalProvider = require('./agent/external-provider');
   ipcMain.handle('schai:system-cloudru-models', async (event) => {
     if (!senderTab(event)?.isSystemAgent || event.senderFrame !== event.sender.mainFrame) throw Error('Откройте Schai GPT');
@@ -10614,6 +10615,7 @@ function registerIpc() {
     // «Делегат» — только если на аккаунте schai.ru подключён бот-делегат корпоративного портала.
     const hasDelegat = await delegatAvailable(userData()).catch(() => false);
     const models = CHAT_MODELS.filter((m) => (!m.cursorOnly || hasCursor) && (!m.delegatOnly || hasDelegat));
+    models.push(...await subscriptions.models(userData(),cfg.model));
     const external = externalProvider.getExternalProviderSettings(userData());
     if (external.active) models.push({
       ...externalProvider.externalModel,
@@ -10659,6 +10661,12 @@ function registerIpc() {
   ipcMain.handle('schai:system-set-model', async (_event, model) => {
     const key = String(model || '').trim();
     if (key === 'schai-cursor' && !(await cursorEngineAvailable(userData()))) throw new Error('Schai Cursor недоступен');
+    if (subscriptions.isSubscription(key)) {
+      if (!(await subscriptions.models(userData())).some(m=>m.id===key)) throw Error('Модель отсутствует в списке клиента.');
+      saveConfig(userData(), { model:key });
+      emitState();
+      return key;
+    }
     if (key === externalProvider.MODEL_ID && externalProvider.loadExternalProvider(userData())) {
       saveConfig(userData(), { model: key });
       emitState();

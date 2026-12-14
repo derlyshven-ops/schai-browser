@@ -33,21 +33,23 @@ module.exports=async ({agent,sleep,provider,preview})=>{
     assert(await agent("document.querySelector('#sourceButton').dataset.source==='api'"));
   }
   console.log('PASS model picker switched between Schai and two API providers');
-  for(const id of ['codex','claude','codex']) {
+  const before = await agent('activeId');
+  await agent("els.input.value='Черновик';true");
+  const count=await agent("window.schaiSystem.termList().then(a=>a.length)");
+  for (const id of ['codex','claude:sonnet','claude:opus','claude:haiku','claude','codex']) {
     await open();
-    await select('#sourceGroups [data-source='+id+'] button');
-    await wait("document.querySelector('#clients').open && !document.querySelector('#clientLive').hidden && document.querySelector('#clientsTitle').textContent.toLowerCase().includes('"+id+"')");
-    await wait("document.querySelector('#clientScreen .clientTerminal:not([hidden]) .xterm-rows').textContent.trim().length>5");
-    await click('#clientsBack');
+    await select('#sourceGroups [data-model="subscription:'+id+'"]');
+    assert.equal(await agent("window.schaiSystem.getConfig().then(cfg=>cfg.model)"),'subscription:'+id);
+    assert.equal(await agent("els.model.value"),'subscription:'+id);
+    assert.equal(await agent("document.querySelector('#sourceButton').dataset.source"),id.split(':')[0]);
+    assert.equal(await agent('activeId'),before);
+    assert.equal(await agent('els.input.value'),'Черновик');
+    assert(await agent("!document.querySelector('#clients').open && !document.querySelector('#clientScreen .xterm')"));
+    assert.equal(await agent("window.schaiSystem.termList().then(a=>a.length)"),count);
   }
-  assert(await agent("window.subscriptionClients.running('codex') && window.subscriptionClients.running('claude')"));
-  for(const id of ['codex','claude']){
-    await open();
-    await select('#sourceGroups [data-source='+id+'] button');
-    await click('#clientStop');
-    await wait("!window.subscriptionClients.running('"+id+"')");
-    await click('#clientsBack');
-  }
+  await agent("els.input.value='';true");
+  await open();
+  await select('[data-provider="'+first+'"]');
   assert.equal(await agent("window.schaiSystem.getConfig().then(cfg=>cfg.model==='external-api' && cfg.externalProvider.id)"),first);
-  console.log('PASS simultaneous clients and retained API selection');
+  console.log('PASS subscriptions preserve Schai chat, draft, API and terminal count');
 };

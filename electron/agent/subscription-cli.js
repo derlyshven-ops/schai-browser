@@ -1,7 +1,7 @@
 'use strict';
 
-// Use the vendor's interactive client, including its own auth and permissions.
-// No tokens, prompts, model settings or history are imported into Schai.
+// Install and locate unmodified vendor clients for sign-in and local model calls.
+// Authentication stays with the vendor client.
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -109,15 +109,14 @@ function install(root,id,progress) {
 function status(root) {
   return Object.fromEntries(ids.map(id=>[id,Boolean(pins && resolve(root,id))]));
 }
-function start(root,id,mode,project) {
+function start(root,id,mode) {
   validate(id);
-  if (!['start','resume'].includes(mode)) throw Error('Недопустимый режим клиента');
-  if (project?.type !== 'local' || !path.isAbsolute(project.path) || !fs.statSync(project.path,{throwIfNoEntry:false})?.isDirectory())
-    throw Error('Выберите локальную папку проекта на компьютере');
+  if (mode!=='login') throw Error('Недопустимый режим клиента');
   const file=resolve(root,id);
   if (!file) throw Error('Сначала установите клиент');
-  const args = mode==='resume' ? [id==='codex'?'resume':'--resume'] : [];
-  const child=require('./pty').interactive(project.path,null,{file,args});
-  return require('./terminal-sessions').registerSession(project.path,child,null,true);
+  const args = id==='codex' ? ['login'] : ['auth','login'];
+  const cwd=os.tmpdir();
+  const child=require('./pty').interactive(cwd,null,{file,args});
+  return require('./terminal-sessions').registerSession(cwd,child,null,true);
 }
-module.exports={status,install,start};
+module.exports={status,install,start,resolve};

@@ -7,9 +7,9 @@
   const groups=$('sourceGroups');
   const launcher=$('sourceButton');
   const status=$('sourceNotice');
-  const clients=window.subscriptionClients;
+
   let changing=false;
-  const category=id=>({'external-api':'api','schai-cursor':'cursor',delegat:'team'})[id] || 'schai';
+  const category=id=>id?.startsWith('subscription:') ? id.split(':')[1] : ({'external-api':'api','schai-cursor':'cursor',delegat:'team'})[id] || 'schai';
   const titles={schai:'Schai',api:'Свой API',cursor:'Cursor',team:'Организация',codex:'ChatGPT',claude:'Claude'};
   function sync(models,id) {
     const source=category(id);
@@ -19,8 +19,14 @@
     const name=source==='api' ? item?.label?.replace(/^Свой API · /,'') : '';
     $('sourceName').textContent=name ? 'API · '+name : titles[source];
     $('sourceModel').textContent=label || id;
+    $('sourceName').hidden=source==='schai' && label?.startsWith('Schai');
+    const personal=item?.kind==='subscription';
+    const tokens=$('statusTokens');
+    if(tokens) tokens.textContent=personal||source==='api' ? item?.priceLabel : $('billingTokensText')?.textContent || '';
+    $('openTariffsBtn')?.toggleAttribute('hidden',personal||source==='api');
+    $('billingTokens')?.toggleAttribute('hidden',personal||source==='api');
     launcher.title=[item?.label,item?.priceLabel,item?.description].filter(Boolean).join(' · ');
-    $('statusModel')?.replaceChildren(item?.label || id);
+    $('statusModel')?.replaceChildren(personal ? titles[source]+' · '+label : item?.label || id);
   }
   function section(source,hint) {
     const block=document.createElement('section');
@@ -65,6 +71,7 @@
     if (provider) await api.changeExternalProvider({action:'select',id:provider.id,activate:true});
     else await api.setModel(id);
     await refreshProviderControls();
+    requestAnimationFrame(()=>document.getElementById('composerInput')?.focus());
   }
   async function render() {
     groups.replaceChildren();
@@ -81,13 +88,24 @@
       option.title=model.description || model.label;
     }
     for (const [id,name] of [['codex','Codex'],['claude','Claude Code']]) {
-      const live=clients.running(id);
-      const block=section(id,'Личный аккаунт · модель выбирается в клиенте');
-      row(block,name,live?'Вернуться в сеанс':ready[id]?'Открыть ↗':'Установить…',live,async()=>{
+      const block=section(id,'Личный аккаунт · через '+name);
+      for(const m of models.filter(m=>m.client===id)) {
+        const option=row(block,m.label,m.model?'':'По умолчанию',cfg.model===m.id,()=>choose(m.id));
+        option.dataset.model=m.id;
+      }
+      const settings=row(block,ready[id]?'Мой аккаунт':'Установить клиент','',false,()=>{
         dialog.close();
-        await clients.open(id);
+        $('clientsOpen').click();
       });
+      settings.className='manageAccount';
+      block.insertBefore(settings,block.querySelector('button'));
     }
+    api.clientStatus(true).then(accounts=>{
+      for (const id of ['codex','claude']) {
+        const el=groups.querySelector('[data-source="'+id+'"] .manageAccount span');
+        if(el) el.textContent=({ready:'✓ Аккаунт подключён',login:'Войти в аккаунт',install:'Установить клиент'})[accounts[id]];
+      }
+    }).catch(()=>{});
     const external=section('api','Оплата у выбранного провайдера');
     for (const provider of cfg.externalProviders || []) {
       const selected=cfg.model==='external-api' && cfg.externalProvider?.id===provider.id;
@@ -107,11 +125,15 @@
       row(section(category(m.id),m.priceLabel),m.label,'',m.id===cfg.model,()=>choose(m.id));
     }
   }
-  launcher.onclick=()=>{
+  async function open(source) {
     dialog.showModal();
-    render().catch(e=>{status.textContent=e.message;});
-  };
+    try {
+      await render();
+      if(source) groups.querySelector('[data-source="'+source+'"] button')?.focus();
+    } catch(e) { status.textContent=e.message; }
+  }
+  launcher.onclick=()=>open();
   $('sourcesClose').onclick=()=>dialog.close();
   dialog.addEventListener('keydown',e=>e.stopPropagation());
-  window.SchaiModelSources={sync,switching:()=>changing};
+  window.SchaiModelSources={sync,open,switching:()=>changing};
 })();

@@ -102,7 +102,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   gitCommit: (message) => ipcRenderer.invoke('schai:ide-git-commit', message),
   gitLog: (limit) => ipcRenderer.invoke('schai:ide-git-log', limit),
   gitPr: (payload) => ipcRenderer.invoke('schai:ide-git-pr', payload || {}),
-  clientStatus: () => ipcRenderer.invoke('schai:client-status'),
+  clientStatus: (accounts) => ipcRenderer.invoke('schai:client-status',accounts===true),
   clientInstall: id => ipcRenderer.invoke('schai:client-install',id),
   termCreate: (payload) => ipcRenderer.invoke('schai:ide-term-create', payload || {}),
   termResize: (id,cols,rows) => ipcRenderer.invoke('schai:ide-term-resize',{id,cols,rows}),

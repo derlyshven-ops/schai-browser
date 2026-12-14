@@ -66,7 +66,7 @@ function fillModelSelect(selectEl, models, selected) {
     for (const m of group.items) {
       const opt = document.createElement('option');
       opt.value = m.id;
-      opt.textContent = m.priceLabel ? `${m.label} · ${m.priceLabel}` : m.label || m.id;
+      opt.textContent = m.kind==='subscription' ? m.priceLabel+' · '+m.label : m.priceLabel ? `${m.label} · ${m.priceLabel}` : m.label || m.id;
       opt.dataset.price = m.priceLabel || '';
       opt.dataset.desc = m.description || '';
       og.appendChild(opt);
@@ -2587,7 +2587,7 @@ function setTokensText(text) {
   if (span) span.textContent = text;
   else if (els.billingTokens) els.billingTokens.textContent = text;
   const st = document.getElementById('statusTokens');
-  if (st) st.textContent = text;
+  if (st) st.textContent = /^(subscription:|external-api)/.test(els.model?.value) ? els.model.selectedOptions[0]?.dataset.price : text;
 }
 
 function applyProfileChip(usage) {

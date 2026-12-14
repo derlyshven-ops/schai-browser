@@ -2377,7 +2377,7 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 #clients button { width:auto; padding:6px 12px; font:500 13px var(--font); }
 #clients button:disabled { opacity:.55; cursor:wait; }
 #clientNotice:not(:empty) { padding:12px 20px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
-#clients.running { width:94vw; height:92vh; }
+#clients.running { height:min(460px,80vh); }
 #clients.running[open], #clientLive { display:flex; flex-direction:column; }
 #clientLive { flex:1; min-height:0; background:#10141c; color:#e3e9f2; }
 #clientWorkspace { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font:12px var(--mono); }
@@ -2416,7 +2416,7 @@ body.bot-mode .stage-head .mode-pill { display: none; }
   background:color-mix(in srgb,var(--source) 7%,var(--bg));
   border:1px solid color-mix(in srgb,var(--source) 30%,transparent);
 }
-#sourceGroups section:first-child { grid-row:span 3; }
+@media (min-width:651px) { #sourceGroups [data-source=api] { grid-area:2 / 1; } }
 #sourceGroups h3 { display:flex; align-items:center; gap:8px; margin:0; font-size:15px; }
 #sourceGroups h3::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--source); }
 #sourceGroups small { display:block; font-size:12px; color:var(--muted); }
@@ -2434,3 +2434,7 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 }
 #sourceGroups button[aria-pressed=true]::after { content:'✓'; color:var(--source); }
 @media (max-width:650px) { #sourceGroups { grid-template-columns:1fr; } }
+#openTariffsBtn[hidden], #billingTokens[hidden], #sourceName[hidden] { display:none !important; }
+#sourceGroups .manageAccount { font-size:12px; color:var(--muted); border-top:1px solid var(--line); margin-top:4px; }
+#sourceGroups section[data-source=codex] { max-height:324px; overflow-y:auto; }
+#sourceGroups section .manageAccount { color:color-mix(in srgb,var(--source) 72%,var(--text)); }

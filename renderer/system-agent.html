@@ -564,7 +564,7 @@
     <script src="ide/explorer.js"></script>
     <dialog id="modelSources" aria-labelledby="sourcesTitle">
       <header><h2 id="sourcesTitle">Модели и подписки</h2><button type="button" class="btn-ghost" id="sourcesClose">Закрыть</button></header>
-      <p>Для чата выберите одну модель. Можно держать открытыми оба личных клиента и возвращаться к ним без повторного входа.</p>
+      <p>Чат и инструменты остаются в Schai. Выбранный сервис получит контекст переписки и результаты действий. Действуют лимиты выбранного аккаунта.</p>
       <div id="sourceGroups"></div>
       <p id="sourceNotice" role="status"></p>
     </dialog>
@@ -574,15 +574,15 @@
         <button type="button" class="btn-ghost" id="clientsBack">К чату Schai GPT</button>
       </header>
       <section id="clientPicker">
-        <p>Выберите помощника для локального проекта. Войдите в свой аккаунт в официальном клиенте. Страница входа может открыться в браузере.</p>
+        <p>Подключите личные аккаунты. Модель можно менять прямо под сообщением в Schai GPT.</p>
         <div id="clientCards"></div>
-        <p>Запросы и файлы проекта обрабатывает выбранный сервис. Действуют его условия и лимиты. Проверьте способ оплаты в клиенте, особенно если настроен API. История хранится отдельно от чатов Schai GPT.</p>
+        <p>Вход проходит у провайдера. Официальный клиент работает на вашем компьютере. Выбранная модель получает контекст чата, а действия выполняет Schai с вашими настройками разрешений.</p>
         <p>Если клиента нет, Schai загрузит официальный пакет из npm и проверит его перед установкой. Для Claude Code на Windows может понадобиться Git for Windows.</p>
       </section>
       <section id="clientLive" hidden>
-        <div><span id="clientWorkspace"></span><button type="button" class="btn-ghost" id="clientStop">Завершить сеанс</button></div>
+        <div><span id="clientWorkspace"></span><button type="button" class="btn-ghost" id="clientStop">Отменить вход</button></div>
         <div id="clientScreen"></div>
-        <small>Сменить модель — /model · Вернуться в чат можно без завершения сеанса. Для выхода из аккаунта используйте /logout.</small>
+        <small>Войдите на странице сервиса. После входа вернитесь в чат и выберите модель.</small>
       </section>
       <div id="clientNotice" role="status"></div>
     </dialog>

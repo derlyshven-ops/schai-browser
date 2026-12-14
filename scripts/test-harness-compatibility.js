@@ -792,7 +792,7 @@ test('SSH terminal validates the selected host and keeps remote input separate',
   assert.throws(()=>sessions.runCommand(id,'pwd'),/закрыт/);
 });
 
-test('subscription clients accept only fixed interactive modes in local projects', async context=>{
+test('subscription clients accept only a fixed login command', async context=>{
   const clients=require('../electron/agent/subscription-cli');
   const dir=await tempDirectory(context);
   const local={type:'local',path:dir};
@@ -803,7 +803,7 @@ test('subscription clients accept only fixed interactive modes in local projects
   if (!require('../electron/agent/client-packages.json')[process.platform+'-'+process.arch]) return;
   for (const id of ['codex','claude']) {
     assert.throws(()=>clients.start(dir,id,'exec',local),/режим/);
-    assert.throws(()=>clients.start(dir,id,'start',{...local,type:'ssh'}),/локальную/);
+    assert.throws(()=>clients.start(dir,id,'start',local),/режим/);
   }
   const {Readable}=require('node:stream');
   const get=context.mock.method(require('node:https'),'get',(_,options,reply)=>{

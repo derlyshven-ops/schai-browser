@@ -175,7 +175,7 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent, syncSiteSess
   );
 
   const clients = require('./subscription-cli');
-  ipcMain.handle('schai:client-status',()=>clients.status(userData()));
+  ipcMain.handle('schai:client-status',(_,accounts)=>accounts===true ? require('./subscription-model').accounts(userData()) : clients.status(userData()));
   ipcMain.handle('schai:client-install',(e,id)=>clients.install(userData(),id,progress=>{
     if (!e.sender.isDestroyed()) e.sender.send('schai:client-progress',progress);
   }));
@@ -183,7 +183,7 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent, syncSiteSess
     if (payload?.client != null && (payload.hostId != null || payload.cwd != null))
       throw Error('Клиент использует локальный проект');
     const session = payload?.client != null
-      ? clients.start(userData(),payload.client,payload.mode,require('./projects').getActiveProject(userData()))
+      ? clients.start(userData(),payload.client,payload.mode)
       : payload?.hostId != null
       ? await terminals.createSshSession({ userDataPath: userData(), hostId: payload.hostId, win: mainWindow() })
       : terminals.createSession({ cwd: payload?.cwd || workspaceOf(userData) });
