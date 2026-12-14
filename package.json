@@ -13,7 +13,7 @@
     "@xterm/xterm": "5.5.0",
     "electron-updater": "^6.3.9",
     "markdown-it": "15.0.3",
-    "monaco-editor": "^0.52.2",
+    "monaco-editor": "^0.58.0",
     "node-pty": "1.1.0",
     "pdfjs-dist": "^6.4.299",
     "ssh2": "^1.16.0",
