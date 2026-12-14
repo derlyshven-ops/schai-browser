@@ -711,3 +711,72 @@ test('browser continues after a progress-only reply and verification cannot subm
   assert.deepEqual(executed, ['browser_switch', 'browser_snapshot', 'browser_fill', 'browser_click', 'browser_page_text']);
   assert.equal(events.at(-1).content, 'Готово.');
 });
+
+test('Cloud.ru uses a public chat catalogue and only sends the user key to chat completions', async context => {
+  const dir = await tempDirectory(context);
+  const { cloudRuModels } = require('../electron/agent/external-provider');
+  const url = 'https://foundation-models.api.cloud.ru/v1';
+  const chat = { id: 'vendor/model', metadata: { endpoints: [{path:'/v1/chat/completions'}], output_modalities:['text'] } };
+  const requests = [];
+  context.mock.method(globalThis, 'fetch', async (endpoint, opts) => {
+    requests.push({ endpoint, opts });
+    if (endpoint === url + '/models') return Response.json({data:[
+      chat, chat, { ...chat, id: 'bad\nmodel' }, {id:'embedding'}, {id:'vision',metadata:{output_modalities:['image']}},
+    ]});
+    return Response.json({ choices:[{message:{content:'OK'}}] });
+  });
+  assert.deepEqual(await cloudRuModels(), [chat.id]);
+  assert.equal(requests[0].opts.headers, undefined);
+  assert.equal(requests[0].opts.redirect, 'error');
+  const saved = await testAndSaveExternalProvider(dir, { url, model: chat.id, apiKey:'Bearer demo-key', toolProtocol:'text' });
+  assert.equal(saved.apiKey, undefined);
+  assert.equal(requests[1].endpoint, url + '/chat/completions');
+  assert.equal(requests[1].opts.headers.Authorization, 'Bearer demo-key');
+  assert.equal(JSON.parse(requests[1].opts.body).model, chat.id);
+  await assert.rejects(testAndSaveExternalProvider(dir, { ...saved, url:'https://example.org/v1' }), /API-ключ/);
+  assert.equal(requests.length,2);
+});
+
+test('SSH terminal validates the selected host and keeps remote input separate', async context => {
+  const dir = await tempDirectory(context);
+  const {EventEmitter} = require('node:events');
+  const store = require('../electron/agent/ssh-store');
+  const client = require('../electron/agent/ssh-client');
+  const sessions = require('../electron/agent/terminal-sessions');
+  const projects = require('../electron/agent/projects');
+  const remote = {name:'Demo',host:'ssh user@example.org -p 2222',privateKey:'demo',passphrase:'hidden'};
+  const saved = store.upsertHost(dir,remote);
+  assert.equal(saved.port,2222);
+  assert.equal(saved.username,'user');
+  assert.equal(saved.passphrase,undefined);
+  assert.equal(saved.privateKey,undefined);
+  assert.throws(()=>store.upsertHost(dir,{...remote,host:'user@example.org:65536'}),/порт/i);
+  projects.addSshProject(dir,{hostId:saved.id,remotePath:"/srv/test's files"});
+  const writes=[], sizes=[], close=[];
+  const channel = Object.assign(new EventEmitter(), {
+    stderr:new (require('node:stream').PassThrough)(),
+    write:s=>writes.push(s), setWindow:(...args)=>sizes.push(args),
+    close:()=>channel.emit('close',0),
+  });
+  const conn = Object.assign(new EventEmitter(), {
+    shell:(opts,cb)=>cb(null,channel), end:()=>close.push('closed'),
+  });
+  const connect = context.mock.method(client,'connect',async ()=>conn);
+  const start = hostId=>sessions.createSshSession({userDataPath:dir,hostId});
+  await assert.rejects(start('missing'),/SSH/);
+  await assert.rejects(start('Demo'),/SSH/);
+  assert.equal(connect.mock.callCount(),0);
+  const {id}=await start(saved.id);
+  context.after(()=>sessions.killSession(id));
+  const utf8 = Buffer.from('Привет');
+  channel.emit('data',utf8.subarray(0,1));
+  channel.emit('data',utf8.subarray(1));
+  assert.equal(sessions.getSession(id).buffer,'Привет');
+  sessions.runCommand(id,'pwd');
+  assert.deepEqual(writes,["cd '/srv/test'\\''s files' || exit\r",'pwd\r']);
+  sessions.resize(id,100,20);
+  assert.deepEqual(sizes,[[20,100,0,0]]);
+  conn.emit('close');
+  assert.deepEqual(close,['closed']);
+  assert.throws(()=>sessions.runCommand(id,'pwd'),/закрыт/);
+});

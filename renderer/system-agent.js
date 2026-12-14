@@ -255,6 +255,7 @@ async function checkAllSsh({ quiet = true, maxAgeMs = 0 } = {}) {
 async function applyActiveProject(proj) {
   if (!proj) return;
   activeProjectId = proj.id;
+  window.SchaiPanels?.projectTarget?.(proj.type === 'ssh' ? proj.hostId : '');
   markActiveProjectRow();
   const label =
     proj.type === 'ssh'
@@ -421,34 +422,7 @@ async function handleProjectAction(act) {
       appendStatus(`Открыта рабочая копия Git · ${branch}`);
       return;
     }
-    if (act === 'add-ssh') {
-      const hosts = await window.schaiSystem.sshList();
-      if (!hosts?.length) {
-        setDrawerOpen(true);
-        await refreshSetup();
-        appendStatus('Сначала добавьте SSH-хост в настройках, затем «Подключить SSH».');
-        return;
-      }
-      let hostId = hosts[0].id;
-      if (hosts.length > 1) {
-        const pick = await askAgentTextPrompt({
-          title: 'SSH проект',
-          message: `Введите id хоста:\n${hosts.map((h) => `${h.id} — ${h.name || h.host}`).join('\n')}`,
-          value: hosts[0].id,
-        });
-        if (pick == null || !String(pick).trim()) return;
-        hostId = String(pick).trim();
-      }
-      const host = hosts.find((h) => h.id === hostId) || hosts[0];
-      const proj = await window.schaiSystem.addProjectSsh({
-        hostId: host.id,
-        name: host.name || host.host,
-        remotePath: '.',
-      });
-      await refreshProjectList();
-      await applyActiveProject(proj);
-      await loadActiveChat();
-    }
+    if (act === 'add-ssh') await openSshSettings();
   } catch (error) {
     appendStatus(`Проект: ${error?.message || error}`);
   }
@@ -1803,6 +1777,7 @@ const providerTools = document.getElementById('providerToolProtocol');
 const providerPresets = [
   { name: 'Яндекс AI Studio · YandexGPT', url: 'https://ai.api.cloud.yandex.net/v1', service: 'yandex', models: ['yandexgpt/latest', 'yandexgpt-lite/latest'] },
   { name: 'Сбер · GigaChat', url: 'https://api.giga.chat/v1', service: 'giga', models: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max'] },
+  { name: 'Cloud.ru · подписка Foundation Models', url: 'https://foundation-models.api.cloud.ru/v1', service: 'cloudru', models: [] },
   { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', models: ['openrouter/auto'] },
   { name: 'DeepSeek', url: 'https://api.deepseek.com', models: ['deepseek-flash', 'deepseek-v4-pro'] },
   { name: 'SiliconFlow · Китай', url: 'https://api.siliconflow.cn/v1', models: ['deepseek-ai/DeepSeek-V4-Flash', 'moonshotai/Kimi-K2.7-Code'] },
@@ -1814,31 +1789,42 @@ const providerPresets = [
 for (const preset of providerPresets) providerPreset.add(new Option(preset.name, preset.url));
 
 const routerButton = document.getElementById('loadRouterModels');
+let catalogRequest = 0;
 routerButton.onclick = async () => {
+  const request = ++catalogRequest;
   const status = document.getElementById('providerStatus');
+  const cloud = providerPresets.some(p => p.service === 'cloudru' && p.url === providerPreset.value);
+  const name = cloud ? 'Cloud.ru' : 'OpenRouter';
   routerButton.disabled = true;
-  status.textContent = 'Запрашиваю модели OpenRouter…';
+  status.textContent = 'Запрашиваю модели ' + name + '…';
   try {
-    const ids = await window.schaiSystem.routerModels();
-    if (routerButton.hidden) return;
+    const ids = await (cloud ? window.schaiSystem.cloudRuModels() : window.schaiSystem.routerModels());
+    if (request !== catalogRequest) return;
     document.getElementById('providerModels').replaceChildren(...ids.map(id => new Option(id, id)));
-    status.textContent = 'Загружено моделей OpenRouter — ' + ids.length + '. Введите часть названия в поле «Модель».';
+    status.textContent = 'Загружено моделей ' + name + ' — ' + ids.length + '. Введите часть названия в поле «Модель».';
+    document.getElementById('providerModel').focus();
   } catch {
-    if (!routerButton.hidden) status.textContent = 'Каталог OpenRouter недоступен. Можно вписать ID модели вручную.';
+    if (request === catalogRequest) status.textContent = 'Каталог ' + name + ' недоступен. Можно вписать ID модели вручную.';
   } finally {
-    routerButton.disabled = false;
+    if (request === catalogRequest) routerButton.disabled = false;
   }
 };
 
 function showProviderModels(preset) {
-  routerButton.hidden = preset?.name !== 'OpenRouter';
+  ++catalogRequest;
+  const cloud = preset?.service === 'cloudru';
+  document.getElementById('cloudRuHelp').hidden = !cloud;
+  routerButton.hidden = !cloud && preset?.name !== 'OpenRouter';
+  routerButton.disabled = false;
+  routerButton.textContent = cloud ? 'Загрузить каталог Cloud.ru' : 'Обновить список из OpenRouter';
   const yandex = preset?.service === 'yandex';
   const giga = preset?.service === 'giga';
   providerFolder.parentElement.hidden = !yandex;
   providerFolder.required = yandex;
   providerScope.parentElement.hidden = !giga;
-  document.getElementById('providerKeyLabel').textContent = giga ? 'Ключ авторизации GigaChat (Authorization Key)' : 'API-ключ';
-  providerApiFormat.disabled = giga || yandex;
+  document.getElementById('providerKeyLabel').textContent = giga ? 'Ключ авторизации GigaChat (Authorization Key)' : cloud ? 'Пользовательский ключ Cloud.ru (Key Secret)' : 'API-ключ';
+  providerApiFormat.disabled = giga || yandex || cloud;
+  if (cloud) providerApiFormat.value = 'chat-completions';
   providerTools.disabled = giga;
   if (giga || yandex) {
     providerApiFormat.value = 'chat-completions';
@@ -1860,6 +1846,7 @@ providerPreset.addEventListener('change', () => {
     document.getElementById('providerModel').value = preset.models[0] || '';
     document.getElementById('providerName').value = preset.name;
     providerApiFormat.value = preset.format || 'chat-completions';
+    if (preset.service === 'cloudru') providerTools.value = 'text';
     showProviderModels(preset);
     syncProviderAddressHint();
   }
@@ -1869,11 +1856,13 @@ providerPreset.addEventListener('change', () => {
 document.getElementById('providerUrl').addEventListener('input', () => {
   const url = document.getElementById('providerUrl').value.trim().replace(/(?:\/chat\/completions)?\/?$/, '');
   const preset = providerPresets.find(item => item.url === url);
+  if (preset?.service === 'cloudru' && providerPreset.value !== url) providerTools.value = 'text';
   providerPreset.value = preset?.url || 'custom';
   showProviderModels(preset);
   const key = document.getElementById('providerKey');
   key.value = '';
   key.placeholder = 'Ключ провайдера';
+  document.getElementById('providerStatus').textContent = '';
 });
 
 function syncProviderAddressHint() {
@@ -1939,6 +1928,8 @@ document.getElementById('externalProviderForm').addEventListener('submit', async
   const button = document.getElementById('providerSave');
   const status = document.getElementById('providerStatus');
   button.disabled = true;
+  ++catalogRequest;
+  routerButton.disabled = false;
   status.textContent = 'Проверяю ответ модели…';
   try {
     await window.schaiSystem.saveExternalProvider({
@@ -2025,6 +2016,7 @@ async function refreshSetup() {
   }
   const hosts = await window.schaiSystem.sshList();
   els.sshList.innerHTML = '';
+  void window.SchaiPanels?.refreshTargets?.();
   for (const host of hosts || []) {
     const row = document.createElement('div');
     row.className = 'ssh-item';
@@ -2055,6 +2047,29 @@ async function refreshSetup() {
     check.textContent = 'Проверить';
     check.addEventListener('click', () => void checkSsh(host.id, { quiet: false }));
     row.insertBefore(check, row.querySelector('button'));
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'btn-secondary btn-compact';
+    open.textContent = 'Открыть проект';
+    open.onclick = async () => {
+      open.disabled = true;
+      try {
+        const result = await checkSsh(host.id, { quiet: false });
+        if (!result?.ok) throw Error(result?.error || 'Дождитесь окончания проверки SSH');
+        const { projects } = await window.schaiSystem.listProjects();
+        const existing = projects.find(p => p.type === 'ssh' && p.hostId === host.id);
+        const project = existing
+          ? await window.schaiSystem.openProject(existing.id)
+          : await window.schaiSystem.addProjectSsh({hostId:host.id, name:host.name, remotePath:'.'});
+        await refreshProjectList();
+        await applyActiveProject(project);
+        await loadActiveChat();
+        setDrawerOpen(false);
+      } catch (err) {
+        document.getElementById('sshFormStatus').textContent = err.message;
+      } finally { open.disabled = false; }
+    };
+    row.insertBefore(open, check);
     els.sshList.appendChild(row);
   }
   if (!hosts?.length) {
@@ -2270,32 +2285,46 @@ els.saveMemoryBtn.addEventListener('click', async () => {
   });
   appendStatus('Память сохранена локально на этом ПК');
 });
+async function openSshSettings() {
+  await refreshSetup();
+  setDrawerOpen(true);
+  els.sshList.closest('section').scrollIntoView({block:'start'});
+}
+
+function showSshAuth() {
+  const fields = els.sshForm.elements;
+  const key = fields.namedItem('auth').value === 'key';
+  for (const name of ['privateKey', 'passphrase', 'password']) {
+    const input = fields.namedItem(name);
+    input.disabled = name === 'password' ? key : !key;
+    input.required = !input.disabled && name !== 'passphrase';
+    input.parentElement.hidden = input.disabled;
+    if (input.disabled) input.value = '';
+  }
+}
+els.sshForm.elements.namedItem('auth').addEventListener('change', showSshAuth);
+showSshAuth();
 els.sshForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const data = new FormData(els.sshForm);
-  const saved = await window.schaiSystem.sshUpsert({
-    name: String(data.get('name') || ''),
-    host: String(data.get('host') || ''),
-    port: Number(data.get('port') || 22),
-    username: String(data.get('username') || ''),
-    password: String(data.get('password') || ''),
-    privateKey: String(data.get('privateKey') || ''),
-  });
-  els.sshForm.reset();
-  const portInput = els.sshForm.elements.namedItem('port');
-  if (portInput) portInput.value = '22';
-  await refreshSetup();
-  if (window.SchaiExplorer) await window.SchaiExplorer.refresh();
-  // Сразу проверяем подключение: зелёный кружок — всё хорошо, красный — причина рядом.
-  await refreshSshHosts();
-  if (saved?.id) {
-    const r = await checkSsh(saved.id, { quiet: false });
-    appendStatus(
-      r?.ok
-        ? `SSH «${saved.name || saved.host}»: подключено (${saved.username}@${saved.host}).`
-        : `SSH «${saved.name || saved.host}»: не подключилось — ${r?.error || 'ошибка'}.`
-    );
-  }
+  const status = document.getElementById('sshFormStatus');
+  const submit = els.sshForm.querySelector('button[type=submit]');
+  const data = Object.fromEntries(new FormData(els.sshForm));
+  status.textContent = 'Проверяю SSH…';
+  submit.disabled = true;
+  try {
+    const saved = await window.schaiSystem.sshUpsert(data);
+    els.sshForm.reset();
+    showSshAuth();
+    await refreshSetup();
+    await refreshSshHosts();
+    await window.SchaiExplorer?.refresh();
+    const result = await checkSsh(saved.id, { quiet: false });
+    status.textContent = result?.ok
+      ? 'Подключено. Нажмите «Открыть проект» или выберите сервер в терминале.'
+      : 'Сервер сохранён. ' + (result?.error || 'Проверьте подключение ещё раз.');
+  } catch (error) {
+    status.textContent = String(error.message || error).replace(/^.*?Error: /, '');
+  } finally { submit.disabled = false; }
 });
 
 if (els.editorSaveBtn) {
@@ -2622,7 +2651,10 @@ function syncProjectName() {
     });
   });
   document.querySelectorAll('[data-open-setup]').forEach((btn) => {
-    btn.addEventListener('click', () => els.openSetupBtn?.click());
+    btn.addEventListener('click', () => {
+      if (btn.dataset.openSetup === 'ssh') void openSshSettings();
+      else els.openSetupBtn?.click();
+    });
   });
   document.getElementById('topSettingsBtn')?.addEventListener('click', () => els.openSetupBtn?.click());
   document.getElementById('topProjectBtn')?.addEventListener('click', () => document.getElementById('newProjectBtn')?.click());

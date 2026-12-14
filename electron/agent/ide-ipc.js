@@ -173,9 +173,13 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
   );
 
   ipcMain.handle('schai:ide-term-create', async (_e, payload) => {
-    const session = terminals.createSession({
-      cwd: payload?.cwd || workspaceOf(userData),
-    });
+    const session = payload?.hostId != null
+      ? await terminals.createSshSession({ userDataPath: userData(), hostId: payload.hostId, win: mainWindow() })
+      : terminals.createSession({ cwd: payload?.cwd || workspaceOf(userData) });
+    if (_e.sender.isDestroyed() || _e.senderFrame !== _e.sender.mainFrame) {
+      terminals.killSession(session.id);
+      throw Error('Вкладка закрыта');
+    }
     const s = terminals.getSession(session.id);
     if (s) {
       s.owner = _e.sender;
@@ -190,7 +194,8 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
         send({type:'exit',code});
       });
     }
-    return session;
+    if (!s) throw Error('Соединение закрыто');
+    return { ...session, initialOutput: s.buffer };
   });
   const owned = (e,id) => {
     if (terminals.getSession(id)?.owner !== e.sender) throw Error('Терминал недоступен');

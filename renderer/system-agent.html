@@ -246,13 +246,14 @@
           </div>
 
           <div class="panel-page active" data-panel="terminal">
-            <p class="section-hint">
-              Командная строка компьютера. Введите команду (например <code>dir</code> или
-              <code>git status</code>) и нажмите «Выполнить». Нужна только если помощник или вы
-              запускаете команды вручную.
-            </p>
+            <div class="panel-actions term-target">
+              <select id="termTarget" aria-label="Где выполнять команды"><option value="">Этот компьютер</option></select>
+              <button type="button" class="btn-ghost btn-compact" id="termConnect">Подключить</button>
+              <button type="button" class="btn-ghost btn-compact" data-open-setup="ssh">+ SSH</button>
+              <span id="termState" role="status" class="muted"></span>
+            </div>
             <div class="panel-actions">
-              <input id="termCommand" type="text" placeholder="Команда… например: dir" />
+              <input id="termCommand" type="text" placeholder="Команда для выбранного терминала" />
               <button type="button" class="btn-secondary btn-compact" id="termRunBtn">Выполнить</button>
             </div>
             <div id="termOutput" class="panel-scroll term-output"></div>
@@ -456,6 +457,11 @@
               <option value="GIGACHAT_API_CORP">Бизнес · оплата по факту</option>
             </select>
           </label>
+          <div id="cloudRuHelp" class="section-hint" hidden>
+            В Cloud.ru откройте AI Factory → Foundation Models → Доступ и подписки. Проверьте тариф и выберите модель из него.
+            В разделе «API-ключи» создайте пользовательский ключ того же проекта и скопируйте Key Secret.
+            <p>Каталог общий. Проверка отправит запрос. Вне тарифа и после исчерпания квоты возможна оплата по факту. Ограничьте бюджет в Cloud.ru.</p>
+          </div>
           <label>Модель <input id="providerModel" list="providerModels" type="text" placeholder="Идентификатор у провайдера" required></label>
           <datalist id="providerModels"></datalist>
           <button type="button" class="btn-ghost" id="loadRouterModels" hidden>Обновить список из OpenRouter</button>
@@ -512,20 +518,24 @@
       <section class="drawer-block">
         <h3>SSH-серверы</h3>
         <p class="section-hint">
-          Удалённые компьютеры по SSH. После добавления их можно выбрать в проводнике справа
-          (источник) и работать с файлами на сервере.
+          Для проекта Schai или другого сервера введите адрес и путь к ключу либо пароль. При первом подключении сверьте отпечаток ключа сервера.
         </p>
         <div class="ssh-list" id="sshList"></div>
-        <form class="ssh-form" id="sshForm">
+        <form class="ssh-form" id="sshForm" autocomplete="off">
+          <label>Название <input name="name" type="text" placeholder="Например, Schai" maxlength="80"></label>
+          <label>Адрес SSH <input name="host" type="text" placeholder="user@server или ssh user@server -p 22" required></label>
           <div class="ssh-grid">
-            <input name="name" type="text" placeholder="Название" required />
-            <input name="host" type="text" placeholder="host / IP" required />
-            <input name="port" type="number" placeholder="22" value="22" />
-            <input name="username" type="text" placeholder="user" required />
-            <input name="password" type="password" placeholder="пароль (опц.)" />
-            <input name="privateKey" type="text" placeholder="путь к ключу или PEM (опц.)" />
+            <label>Пользователь <input name="username" placeholder="Если нет в адресе"></label>
+            <label>Порт <input name="port" type="number" min="1" max="65535" value="22"></label>
           </div>
-          <button type="submit" class="btn-secondary">Добавить / обновить</button>
+          <label>Способ входа
+            <select name="auth"><option value="key">Файл ключа SSH</option><option value="password">Пароль</option></select>
+          </label>
+          <label>Путь к закрытому ключу <input name="privateKey" type="text" placeholder="~/.ssh/id_ed25519" required></label>
+          <label>Пароль ключа, если есть <input name="passphrase" type="password" autocomplete="new-password"></label>
+          <label hidden>Пароль SSH <input name="password" type="password" autocomplete="new-password" disabled></label>
+          <button type="submit" class="btn-secondary">Сохранить и проверить</button>
+          <p class="muted" role="status" id="sshFormStatus"></p>
         </form>
       </section>
     </aside>

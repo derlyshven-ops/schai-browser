@@ -144,7 +144,9 @@ async function test() {
     await sleep(1500);
     assert.equal(await agent('window.schaiSystem.platform'), 'win32');
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));
-    assert(await agent('document.querySelector("#providerPreset").options.length >= 10'));
+    assert(await agent('document.querySelector("#providerPreset").options.length >= 11'));
+    assert(await agent('Array.from(document.querySelector("#providerPreset").options).some(o=>o.value==="https://foundation-models.api.cloud.ru/v1")'));
+    assert(await agent('!!document.getElementById("termTarget") && !!document.getElementById("termConnect")'));
     assert(await agent('!!document.getElementById("cloudChats")'));
     assert(await agent('!!document.querySelector("#setupModelSelect option[value=gpt-astra]")'));
     await agent('document.getElementById("setupBots").click()');

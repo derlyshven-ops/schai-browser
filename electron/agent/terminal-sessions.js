@@ -1,22 +1,76 @@
 'use strict';
 
 const { spawn } = require('child_process');
-const path = require('path');
+const { StringDecoder } = require('node:string_decoder');
 const { EventEmitter } = require('events');
 
 let seq = 1;
 /** @type {Map<string, any>} */
 const sessions = new Map();
 
-function createSession({ cwd, shell } = {}) {
-  const id = `term-${seq++}`;
+function createSession({ cwd } = {}) {
   const workdir = cwd || process.env.USERPROFILE || process.cwd();
-  const child = require('./pty').interactive(workdir);
+  return registerSession(workdir, require('./pty').interactive(workdir));
+}
+
+async function createSshSession({ userDataPath, hostId, win }) {
+  const { getHost } = require('./ssh-store');
+  const host = getHost(userDataPath, hostId);
+  if (!host || !hostId || host.id !== hostId) throw Error('Выберите сохранённый SSH-сервер');
+  const projects = require('./projects').listProjects(userDataPath);
+  const matches = projects.projects.filter(p => p.type === 'ssh' && p.hostId === hostId);
+  const project = matches.find(p => p.id === projects.activeId) || (matches.length === 1 ? matches[0] : null);
+  const directory = project?.remotePath;
+  const conn = await require('./ssh-client').connect({ ...host, userDataPath, win });
+  const label = 'SSH · ' + host.username + '@' + host.host + ':' + host.port;
+  return new Promise((resolve, reject) => {
+    const decoder = new StringDecoder('utf8');
+    let stream, finished = false, onExit;
+    const timeout = setTimeout(() => finish(Error('Сервер не открыл SSH-терминал вовремя')), 15000);
+    function finish(err, code) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      conn.end();
+      if (onExit) onExit({ exitCode: code ?? 1 });
+      else reject(err || Error('Соединение SSH закрыто'));
+    }
+    conn.once('error', finish);
+    conn.once('close', () => finish());
+    conn.shell({ term: 'xterm-256color', cols: 100, rows: 26 }, (err, channel) => {
+      if (err) return finish(err);
+      if (finished) return channel.close();
+      clearTimeout(timeout);
+      stream = channel;
+      stream.on('error', finish);
+      stream.on('close', code => finish(null, code));
+      // Only absolute POSIX paths. Quote the path as one shell word and
+      // close the shell if its project directory is unavailable.
+      if (directory?.startsWith('/') && !/[\x00-\x1f\x7f]/.test(directory)) {
+        stream.write("cd '" + directory.replace(/'/g, "'\\''") + "' || exit\r");
+      }
+      resolve(registerSession(label, {
+        write: data => stream.write(data),
+        resize: (cols, rows) => stream.setWindow(rows, cols, 0, 0),
+        kill: () => { stream.close(); finish(null, 0); },
+        onData: fn => {
+          stream.on('data', chunk => fn(decoder.write(chunk)));
+          stream.stderr.setEncoding('utf8').on('data', fn);
+        },
+        onExit: fn => { onExit = fn; },
+      }, hostId));
+    });
+  });
+}
+
+function registerSession(workdir, child, hostId = null) {
+  const id = `term-${seq++}`;
   const bus = new EventEmitter();
   const session = {
     id,
     cwd: workdir,
     child,
+    hostId,
     bus,
     alive: true,
     buffer: '',
@@ -55,6 +109,21 @@ function killSession(id) {
   }
   sessions.delete(id);
   return { ok: true };
+}
+
+// Let native PTY exit events run before Electron tears down its JS environment.
+async function closeAllSessions() {
+  const exits = [...sessions.values()].map(s => new Promise(resolve => {
+    s.bus.once('exit', resolve);
+    killSession(s.id);
+  }));
+  let timer;
+  try {
+    await Promise.race([
+      Promise.all(exits),
+      new Promise(resolve => { timer = setTimeout(resolve, 1500); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 function getSession(id) {
@@ -101,9 +170,11 @@ module.exports = {
       sessions.get(id)?.child.resize(cols,rows);
   },
   createSession,
+  createSshSession,
   writeSession,
   runCommand,
   killSession,
+  closeAllSessions,
   getSession,
   listSessions,
   runDetached,

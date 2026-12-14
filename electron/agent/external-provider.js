@@ -11,6 +11,22 @@ const { readNativeCalls, nativeAssistantMessage } = require('./native-tool-calls
 const giga = require('./gigachat');
 const YANDEX = 'https://ai.api.cloud.yandex.net/v1/chat/completions';
 
+const CLOUD_RU = 'https://foundation-models.api.cloud.ru/v1';
+
+async function cloudRuModels() {
+  // Public catalogue. Never send a profile key or use a URL from the renderer.
+  const response = await fetch(CLOUD_RU + '/models', { redirect: 'error', signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw Error('Не удалось получить каталог Cloud.ru');
+  const { data } = await response.json();
+  const ids = (Array.isArray(data) ? data : []).filter(m =>
+    m?.metadata?.endpoints?.some(e => e.path === '/v1/chat/completions') &&
+    m.metadata.output_modalities?.includes('text') &&
+    typeof m.id === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(m.id)
+  ).map(m => m.id);
+  if (!ids.length) throw Error('В каталоге Cloud.ru нет моделей для чата');
+  return [...new Set(ids)].sort().slice(0, 3000);
+}
+
 const MODEL_ID = 'external-api';
 const externalModel = { id: MODEL_ID, label: 'Свой API', kind: 'external', modality: 'text' };
 
@@ -83,6 +99,9 @@ function normalizeProvider({ url, model, apiKey, toolProtocol, apiFormat, folder
   const modelId = String(model || '').trim();
   const options = {};
   let key = String(apiKey || '').trim() || (base.href === previous?.url ? previous.apiKey : '');
+  if (base.href === CLOUD_RU + '/chat/completions') {
+    key = key.replace(/^Bearer\s+/i, '');
+  }
   if (base.href === YANDEX) {
     const folder = String(folderId ?? previous?.folderId ?? '').trim();
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(folder)) throw new Error('Укажите ID каталога Яндекс AI Studio.');
@@ -219,6 +238,7 @@ function publicProvider(provider) {
 }
 
 module.exports = {
+  cloudRuModels,
   MODEL_ID,
   externalModel,
   loadExternalProvider,

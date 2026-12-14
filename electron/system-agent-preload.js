@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('schaiSystem', {
     ipcRenderer.on('schai:chrome-theme', listener);
     return () => ipcRenderer.removeListener('schai:chrome-theme', listener);
   },
+  cloudRuModels: () => ipcRenderer.invoke('schai:system-cloudru-models'),
   routerModels: () => ipcRenderer.invoke('schai:system-router-models'),
   saveExternalProvider: (form) => ipcRenderer.invoke('schai:system-external-provider-save', form),
   changeExternalProvider: (payload) => ipcRenderer.invoke('schai:system-external-provider-change', payload),

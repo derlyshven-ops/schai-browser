@@ -63,6 +63,7 @@ function normalizeHostFields(host) {
   const portFlag = /\s-p\s*(\d{1,5})\b/.exec(addr);
   if (portFlag) {
     out.port = Number(portFlag[1]);
+    if (!out.port) throw Error('Неверный порт SSH');
     addr = addr.replace(portFlag[0], ' ').trim();
   }
   addr = addr.split(/\s+/)[0] || '';
@@ -77,15 +78,23 @@ function normalizeHostFields(host) {
   if (hostPort) {
     addr = hostPort[1];
     out.port = Number(hostPort[2]);
+    if (!out.port) throw Error('Неверный порт SSH');
   }
   out.host = addr;
   out.username = String(out.username || '').trim();
-  out.port = Number(out.port) > 0 ? Number(out.port) : 22;
+  out.port = Number(out.port ?? 22);
   return out;
 }
 
 function upsertHost(userDataPath, rawHost) {
   const host = normalizeHostFields(rawHost || {});
+  if (!host.host || !host.username || /[\s/\0]/.test(host.username) || /[\s/@\0]/.test(host.host)) {
+    throw Error('Укажите адрес сервера и пользователя SSH');
+  }
+  if (!Number.isInteger(host.port) || host.port > 65535 || host.port < 1) {
+    throw Error('Порт SSH должен быть от 1 до 65535');
+  }
+  if (!host.password && !host.privateKey) throw Error('Укажите пароль SSH или путь к ключу');
   const data = loadHosts(userDataPath);
   const id = host.id || `${host.host}:${host.port || 22}:${host.username}`;
   const next = {
@@ -102,11 +111,11 @@ function upsertHost(userDataPath, rawHost) {
   if (idx >= 0) data.hosts[idx] = { ...data.hosts[idx], ...next };
   else data.hosts.push(next);
   saveHosts(userDataPath, data);
-  return { ...next, password: next.password ? '***' : '', privateKey: next.privateKey ? '***' : '' };
+  return publicHost(next);
 }
 
-function listHostsPublic(userDataPath) {
-  return loadHosts(userDataPath).hosts.map((h) => ({
+function publicHost(h) {
+  return {
     id: h.id,
     name: h.name,
     host: h.host,
@@ -114,7 +123,11 @@ function listHostsPublic(userDataPath) {
     username: h.username,
     hasPassword: !!h.password,
     hasKey: !!h.privateKey,
-  }));
+  };
+}
+
+function listHostsPublic(userDataPath) {
+  return loadHosts(userDataPath).hosts.map(publicHost);
 }
 
 function getHost(userDataPath, idOrHost) {

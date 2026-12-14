@@ -286,6 +286,7 @@ async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
 }
 
 module.exports = {
+  connect,
   sshExec,
   sftpList,
   sftpRead,

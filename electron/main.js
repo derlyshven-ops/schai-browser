@@ -9961,6 +9961,7 @@ function registerIpc() {
     'schai:usage',
     'schai:system-set-model',
     'schai:system-router-models',
+    'schai:system-cloudru-models',
     'schai:system-external-provider-save',
     'schai:system-external-provider-change',
     'schai:system-set-approval',
@@ -10569,6 +10570,10 @@ function registerIpc() {
     return abortAllAgentWork();
   });
   const externalProvider = require('./agent/external-provider');
+  ipcMain.handle('schai:system-cloudru-models', async (event) => {
+    if (!senderTab(event)?.isSystemAgent || event.senderFrame !== event.sender.mainFrame) throw Error('Откройте Schai GPT');
+    return externalProvider.cloudRuModels();
+  });
   ipcMain.handle('schai:system-router-models', async (event) => {
     if (!senderTab(event)?.isSystemAgent || event.senderFrame !== event.sender.mainFrame) throw Error('Откройте Schai GPT');
     // Public endpoint only. No API keys, cookies or custom provider URLs.
@@ -10759,9 +10764,9 @@ function registerIpc() {
   ipcMain.handle('schai:system-project-add-ssh', async (_e, payload) => {
     const { listHostsPublic: listHosts } = require('./agent/ssh-store');
     const hosts = listHosts(userData());
-    const hostId = payload?.hostId || hosts[0]?.id;
-    if (!hostId) throw new Error('Сначала добавьте SSH-хост в настройках');
-    const host = hosts.find((h) => h.id === hostId) || hosts[0];
+    const hostId = payload?.hostId;
+    const host = hosts.find(h => h.id === hostId);
+    if (!host) throw new Error('Выберите сохранённый SSH-сервер');
     const proj = projects.addSshProject(userData(), {
       hostId,
       name: payload?.name || host?.name || host?.host || `SSH ${hostId}`,
@@ -13027,9 +13032,19 @@ if (gotTheLock) app.whenReady().then(async () => {
 
 app.on('will-quit', () => { void updater.installStagedOnQuit(); });
 
-app.on('before-quit', () => {
+let closingTerminals = false;
+app.on('before-quit', event => {
   try { require('./agent/automation').get(userData()).stop(); } catch {}
   isQuitting = true;
+  const terminals = require('./agent/terminal-sessions');
+  if (closingTerminals) return event.preventDefault();
+  if (!terminals.listSessions().length) return;
+  event.preventDefault();
+  closingTerminals = true;
+  void terminals.closeAllSessions().finally(() => {
+    closingTerminals = false;
+    setImmediate(() => app.quit());
+  });
 });
 
 app.on('login', (event, webContents, _request, authInfo, callback) => {

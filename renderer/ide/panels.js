@@ -3,7 +3,7 @@
 (function () {
   const state = {
     tab: 'composer',
-    termId: null,
+    target: '',
     preview: [],
     mentions: [],
   };
@@ -21,39 +21,107 @@
       page.classList.toggle('active', page.dataset.panel === name);
     });
     if (name === 'git') void refreshGit();
-    if (name === 'terminal') void ensureTerminal();
+    if (name === 'terminal') {
+      void refreshTargets();
+      displayTerminal();
+      if (projectSelected && !state.target && !sessions.has('')) void ensureTerminal();
+    }
     if (name === 'checkpoints') void refreshCheckpoints();
     if (name === 'mcp') void refreshMcp();
     if (name === 'jobs') void refreshJobs();
     if (name === 'rules') void refreshRules();
   }
 
-  let terminal, fit, opening;
-  async function ensureTerminal() {
-    const out = $('termOutput');
-    if (!out || state.termId) return;
-    if (opening) return opening;
-    if (!terminal) {
-      terminal = new window.Terminal({fontSize:13,scrollback:5000,cursorBlink:true,theme:{background:'#121721'}});
-      fit = new window.FitAddon.FitAddon();
-      terminal.loadAddon(fit);
-      terminal.open(out);
-      terminal.onData(data => {
-        if (state.termId) void window.schaiSystem.termWrite(state.termId,data).catch(()=>{});
-        else if (data==='\r') void ensureTerminal();
-      });
-      terminal.onResize(({cols,rows})=>{
-        if (state.termId) void window.schaiSystem.termResize(state.termId,cols,rows).catch(()=>{});
-      });
-      new ResizeObserver(()=>{ if (out.clientWidth && out.clientHeight) fit.fit(); }).observe(out);
+  // Keep a separate PTY and xterm instance for each target. Switching projects
+  // must never deliver keystrokes or delayed connection results to another host.
+  const sessions = new Map();
+  let refreshSeq = 0;
+  let projectSelected = false;
+  function displayTerminal() {
+    const current = sessions.get(state.target);
+    for (const session of sessions.values()) session.node.hidden = session !== current;
+    $('termCommand').disabled = $('termRunBtn').disabled = !current?.id;
+    $('termConnect').disabled = !!current?.opening;
+    $('termConnect').textContent = current?.id ? 'Отключить' : 'Подключить';
+    $('termState').textContent = current?.opening ? 'Подключение…' : current?.id
+      ? (state.target ? 'SSH подключён' : 'Локальный сеанс') : 'Нет подключения';
+    if (current && current.node.clientWidth && current.node.clientHeight) current.fit.fit();
+  }
+
+  function disconnect(target) {
+    const session = sessions.get(target);
+    if (!session) return;
+    sessions.delete(target);
+    if (session.id) void window.schaiSystem.termKill(session.id).catch(()=>{});
+    session.observer.disconnect();
+    session.term.dispose();
+    session.node.remove();
+    if (state.target === target) $('termCommand').value = '';
+    displayTerminal();
+  }
+
+  async function refreshTargets() {
+    const select = $('termTarget');
+    const seq = ++refreshSeq;
+    const hosts = await window.schaiSystem.sshList().catch(() => null);
+    if (!hosts || seq !== refreshSeq) return;
+    for (const key of sessions.keys()) {
+      if (key && !hosts.some(h=>h.id===key)) disconnect(key);
     }
-    opening = window.schaiSystem.termCreate({}).then(s=>{
-      state.termId = s.id;
-      fit.fit();
-      terminal.focus();
-      return window.schaiSystem.termResize(s.id,terminal.cols,terminal.rows);
-    }).catch(err=>terminal.writeln(String(err.message))).finally(()=>{opening=null;});
-    return opening;
+    const options = hosts.map(h => new Option('SSH · ' + (h.name || h.host) + ' · ' + h.username + '@' + h.host + ':' + h.port, h.id));
+    if (state.target && !hosts.some(h => h.id === state.target)) {
+      options.push(new Option('SSH · сервер удалён', state.target));
+    }
+    select.replaceChildren(new Option('Этот компьютер', ''), ...options);
+    select.value = state.target;
+  }
+
+  function selectTarget(target) {
+    if (state.target !== target) $('termCommand').value = '';
+    state.target = target;
+    const select = $('termTarget');
+    if (![...select.options].some(o => o.value === target)) select.add(new Option('SSH · проект', target));
+    select.value = target;
+    displayTerminal();
+    if (!target && state.tab === 'terminal' && !sessions.has(target)) void ensureTerminal();
+  }
+
+  async function ensureTerminal() {
+    const target = state.target;
+    const old = sessions.get(target);
+    if (old?.id || old?.opening) return;
+    if (old) disconnect(target);
+    const node = document.createElement('div');
+    node.className = 'terminal-session';
+    $('termOutput').appendChild(node);
+    const term = new window.Terminal({fontSize:13,scrollback:5000,cursorBlink:true,theme:{background:'#121721'}});
+    const fit = new window.FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(node);
+    const observer = new ResizeObserver(()=>{ if (node.clientWidth && node.clientHeight) fit.fit(); });
+    observer.observe(node);
+    const session = { node, term, fit, observer, id:null, opening:true };
+    sessions.set(target, session);
+    term.onData(data => {
+      if (session.id && target === state.target) void window.schaiSystem.termWrite(session.id,data).catch(()=>{});
+    });
+    term.onResize(({cols, rows})=>{
+      if (session.id) void window.schaiSystem.termResize(session.id,cols,rows).catch(()=>{});
+    });
+    displayTerminal();
+    try {
+      const s = await window.schaiSystem.termCreate(target ? {hostId:target} : {});
+      if (sessions.get(target) !== session) return void window.schaiSystem.termKill(s.id).catch(()=>{});
+      session.id = s.id;
+      if (s.initialOutput) term.write(s.initialOutput);
+      if (state.target === target) term.focus();
+      await window.schaiSystem.termResize(s.id,term.cols,term.rows).catch(()=>{});
+    } catch (err) {
+      if (sessions.get(target) === session) term.writeln(String(err.message).replace(/^.*?Error: /, ''));
+    } finally {
+      session.opening = false;
+      displayTerminal();
+    }
   }
 
   async function refreshGit() {
@@ -203,11 +271,17 @@
       const res = await window.schaiSystem.gitPr({ title, body: 'Created from Schai IDE' });
       $('gitCommitResult').textContent = res.ok ? res.url : res.error;
     });
+    $('termTarget')?.addEventListener('change', () => selectTarget($('termTarget').value));
+    $('termConnect')?.addEventListener('click', () => {
+      if (sessions.get(state.target)?.id) disconnect(state.target);
+      else void ensureTerminal();
+    });
     $('termRunBtn')?.addEventListener('click', async () => {
-      await ensureTerminal();
-      const cmd = $('termCommand')?.value || '';
-      await window.schaiSystem.termRun(state.termId, cmd);
+      const session = sessions.get(state.target);
+      if (!session?.id) return;
+      const cmd = $('termCommand').value;
       $('termCommand').value = '';
+      await window.schaiSystem.termRun(session.id, cmd).catch(err => session.term.writeln(String(err.message)));
     });
     $('termCommand')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -318,11 +392,14 @@
     });
 
     window.schaiSystem.onTermEvent?.((ev) => {
-      if (ev.id !== state.termId) return;
-      if (ev.type === 'data') terminal.write(ev.text);
+      const session = [...sessions.values()].find(s => s.id === ev.id);
+      if (!session) return;
+      if (ev.type === 'data') session.term.write(ev.text);
       if (ev.type === 'exit') {
-        state.termId = null;
-        terminal.writeln('\r\nСеанс завершён. Enter — открыть новый.');
+        session.id = null;
+        if (session === sessions.get(state.target)) $('termCommand').value = '';
+        session.term.writeln('\r\nСеанс завершён.');
+        displayTerminal();
       }
     });
     window.schaiSystem.onBgEvent?.(() => void refreshJobs());
@@ -334,6 +411,12 @@
       if ($('termOutput')?.getClientRects().length) setTab('terminal');
     },
     setTab,
+    refreshTargets,
+    projectTarget(hostId) {
+      projectSelected = true;
+      selectTarget(hostId);
+      void refreshTargets();
+    },
     getMentions: () => state.mentions.slice(),
     setMentions(list) {
       state.mentions = list || [];
