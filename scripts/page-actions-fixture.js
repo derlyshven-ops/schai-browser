@@ -3,10 +3,10 @@ const assert=require('node:assert/strict');
 
 function createScenario() {
   let count=0;
-  const html='<!doctype html><meta charset=utf-8><title>Form</title>'+
+  const html='<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="style-src-elem &apos;none&apos;"><title>Form</title>'+
     '<input aria-label="Имя"><select aria-label="Город"><option>Омск</option><option>Москва</option></select>'+
     '<label><input type="checkbox">Новости</label><textarea placeholder="Комментарий"></textarea>'+
-    '<button onmouseover="document.body.dataset.over=1" onclick="event.preventDefault()">Справка</button>'+
+    '<button onmouseover="document.body.dataset.over=1;window.overlaySize=document.getElementById(&apos;schai-agent-overlay&apos;)?.shadowRoot?.querySelector(&apos;.cursor svg&apos;)?.getBoundingClientRect().width" onclick="event.preventDefault()">Справка</button>'+
     '<button onclick="history.pushState({}, \'\', \'/state\')">Шаг</button>'+
     '<a target="_blank" href="/popup">Сведения</a><div style="height:2400px"></div>'+
     '<script>window.keys=[];addEventListener("keydown",e=>keys.push(e.key))</script>';
@@ -58,6 +58,8 @@ function createScenario() {
     await agent('window.schaiSystem.ask('+js({text:'На этой странице заполни форму и проверь переходы, затем открой сведения.',tabId:id})+')');
     assert.equal(count,13);
     assert.deepEqual(await tab('[document.querySelector("input").value,document.querySelector("select").value,document.querySelectorAll("input")[1].checked,document.querySelector("textarea").value,keys.includes("Escape"),document.body.dataset.over]'),['Анна','Москва',true,'Тест 42',true,'1']);
+    assert(Math.abs((await tab('window.overlaySize'))-28)<0.05,'Agent cursor must remain 28px on a strict page');
+    console.log('PASS bounded cursor under strict style policy');
     console.log('PASS browser fill, select, checkbox, typing, key, hover, scroll, back, forward, popup, switch and reload');
   }
   return {exercise,reply,html,popup:'<!doctype html><meta charset=utf-8><title>Новая страница</title><h1>Новая страница</h1>'};

@@ -340,20 +340,29 @@ const OVERLAY_ENSURE_SCRIPT = `(() => {
   if (!host) {
     host = document.createElement('div');
     host.id = HOST_ID;
-    host.style.cssText = 'all:initial;position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483646;';
+    host.setAttribute('aria-hidden', 'true');
+    host.inert = true;
     const shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = \`
-      <style>
-        :host { all: initial; }
+    // A page's style-src can reject a <style> even in a shadow tree. Keep
+    // styles local to this root and build the nodes without any HTML sinks.
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(\`
+        :host {
+          all: initial !important; display: block !important; position: fixed !important;
+          inset: 0 !important; z-index: 2147483646 !important; pointer-events: none !important;
+          overflow: clip !important;
+        }
+        .surface[hidden] { display: block !important; }
+        .surface, .surface * { pointer-events: none !important; }
         .bar {
           position: fixed; top: 0; left: 0; right: 0; height: 3px;
           background: linear-gradient(90deg, \${WARM}, \${COOL}, \${WARM});
           background-size: 200% 100%;
-          animation: schaiBar 1.1s linear infinite;
+          animation: none;
           opacity: 0; transition: opacity 160ms ease;
           z-index: 2;
         }
-        .bar.on { opacity: 0.95; }
+        .bar.on { opacity: 0.95; animation: schaiBar 1.1s linear infinite; }
         .fog {
           position: fixed; inset: 0; width: 100vw; height: 100vh;
           min-width: 100%; min-height: 100%;
@@ -363,56 +372,11 @@ const OVERLAY_ENSURE_SCRIPT = `(() => {
           overflow: hidden;
         }
         .fog.on { opacity: 1; }
-        .fog-edge, .fog-wave, .fog-scan {
-          position: absolute; inset: 0;
-          width: 100%; height: 100%;
-        }
-        .fog-edge {
-          background:
-            radial-gradient(120% 90% at 50% 50%,
-              rgba(8,14,32,0.04) 0%,
-              rgba(10,18,42,0.12) 42%,
-              rgba(12,22,58,0.28) 100%);
-          box-shadow:
-            inset 0 0 18vw rgba(79,140,255,0.16),
-            inset 0 0 28vw rgba(255,77,109,0.10);
-        }
-        .fog-wave {
-          background: linear-gradient(118deg,
-            rgba(79,140,255,0.16) 0%,
-            transparent 26%,
-            rgba(255,77,109,0.12) 50%,
-            transparent 74%,
-            rgba(79,140,255,0.14) 100%);
-          background-size: 240% 240%;
-          animation: schaiShimmer 18s ease-in-out infinite;
-          mix-blend-mode: screen;
-        }
-        .fog-scan {
-          background: linear-gradient(90deg,
-            transparent 0%,
-            rgba(79,140,255,0.08) 38%,
-            rgba(255,255,255,0.05) 50%,
-            rgba(255,77,109,0.08) 62%,
-            transparent 100%);
-          background-size: 220% 100%;
-          animation: schaiFlow 24s ease-in-out infinite;
-          filter: blur(22px);
-        }
-        @keyframes schaiShimmer {
-          0%, 100% { background-position: 8% 42%; opacity: 0.5; }
-          50% { background-position: 92% 58%; opacity: 0.82; }
-        }
-        @keyframes schaiFlow {
-          0%, 100% { background-position: 0% 50%; }
-          50% { background-position: 100% 50%; }
-        }
+        .fog { box-shadow: inset 0 0 22px rgba(79,140,255,.14); }
         .ring {
           position: fixed; box-sizing: border-box; border-radius: 10px;
-          border: 2px solid transparent;
-          background:
-            linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0)) padding-box,
-            linear-gradient(135deg, \${WARM}, \${COOL}) border-box;
+          border: 2px solid #ff4d6d;
+          background: transparent;
           box-shadow:
             0 0 0 1px rgba(79,140,255,0.25),
             0 0 18px rgba(255,77,109,0.35),
@@ -447,6 +411,7 @@ const OVERLAY_ENSURE_SCRIPT = `(() => {
           position: fixed; width: 28px; height: 28px; margin: 0;
           opacity: 0; z-index: 5; pointer-events: none;
           filter: drop-shadow(0 3px 8px rgba(0,0,0,0.45));
+          transform: translate(-4.78px, -3.15px);
           will-change: left, top, transform;
         }
         .cursor.on { opacity: 1; }
@@ -471,23 +436,62 @@ const OVERLAY_ENSURE_SCRIPT = `(() => {
           0% { background-position: 0% 0; }
           100% { background-position: 200% 0; }
         }
-      </style>
-      <div class="fog" part="fog">
-        <div class="fog-edge"></div>
-        <div class="fog-wave"></div>
-        <div class="fog-scan"></div>
-      </div>
-      <div class="bar" part="bar"></div>
-      <div class="ring" part="ring"></div>
-      <div class="badge" part="badge"><span class="dot"></span>Schai</div>
-      <div class="cursor" part="cursor">
-        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path fill="#fff" stroke="#1a1a1e" stroke-width="1.15"
-            d="M4.1 2.7 19.2 11.4l-7.2 1.3 2.9 7.6-2.9 1.1-2.9-7.5L4.1 2.7z"/>
-        </svg>
-      </div>
-      <div class="ripple" part="ripple"></div>
-    \`;
+        .edge { position: fixed; inset: 0; pointer-events: none; z-index: 1; opacity: 0;
+          transition: opacity 260ms ease;
+          box-shadow: inset 0 0 0 2px rgba(255,77,109,.9), inset 0 0 22px 2px rgba(255,77,109,.35); }
+        .edge.on { opacity: 1; animation: schaiEdgeGlow 2.4s ease-in-out infinite; }
+        @keyframes schaiEdgeGlow {
+          0%, 100% { box-shadow: inset 0 0 0 2px rgba(255,77,109,.9), inset 0 0 18px 2px rgba(255,77,109,.30); }
+          50% { box-shadow: inset 0 0 0 2px rgba(255,77,109,1), inset 0 0 30px 6px rgba(255,77,109,.45); }
+        }
+        .tag { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3;
+          pointer-events: none; opacity: 0; transition: opacity 260ms ease;
+          display: flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+          font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          color: #fff; background: rgba(28,28,31,.92); border: 1px solid rgba(255,77,109,.7);
+          box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+        .tag.on { opacity: 1; }
+        .tag.on .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4d6d;
+          animation: schaiEdgeDot 1.2s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .surface * { animation: none !important; transition: none !important; }
+        }
+        @keyframes schaiEdgeDot { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+    \`);
+    shadow.adoptedStyleSheets = [sheet];
+    const layer = (parent, name) => {
+      const node = document.createElement('div');
+      node.className = name;
+      parent.appendChild(node);
+      return node;
+    };
+    // If the sheet is missing, even momentarily, hide the entire overlay.
+    const surface = layer(shadow, 'surface');
+    surface.hidden = true;
+    layer(surface, 'fog');
+    layer(surface, 'bar');
+    layer(surface, 'ring');
+    const badge = layer(surface, 'badge');
+    layer(badge, 'dot');
+    badge.append('Schai');
+    const cursor = layer(surface, 'cursor');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '28');
+    svg.setAttribute('height', '28');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const arrow = document.createElementNS(ns, 'path');
+    arrow.setAttribute('fill', '#fff');
+    arrow.setAttribute('stroke', '#1a1a1e');
+    arrow.setAttribute('stroke-width', '1.15');
+    arrow.setAttribute('d', 'M4.1 2.7 19.2 11.4l-7.2 1.3 2.9 7.6-2.9 1.1-2.9-7.5L4.1 2.7z');
+    svg.appendChild(arrow);
+    cursor.appendChild(svg);
+    layer(surface, 'ripple');
+    layer(surface, 'edge');
+    const tag = layer(surface, 'tag');
+    layer(tag, 'dot');
+    tag.append('Агент Schai работает с этой страницей');
     document.documentElement.appendChild(host);
   }
   return true;
@@ -576,35 +580,6 @@ async function setAgentAttached(webContents, on) {
         const host = document.getElementById(${JSON.stringify(OVERLAY_HOST_ID)});
         const root = host?.shadowRoot;
         if (!root) return false;
-        if (!root.querySelector('.edge')) {
-          const style = document.createElement('style');
-          style.textContent = \`
-            .edge { position: fixed; inset: 0; pointer-events: none; z-index: 1; opacity: 0;
-              transition: opacity 260ms ease;
-              box-shadow: inset 0 0 0 2px rgba(255,77,109,.9), inset 0 0 22px 2px rgba(255,77,109,.35); }
-            .edge.on { opacity: 1; animation: schaiEdgeGlow 2.4s ease-in-out infinite; }
-            @keyframes schaiEdgeGlow {
-              0%, 100% { box-shadow: inset 0 0 0 2px rgba(255,77,109,.9), inset 0 0 18px 2px rgba(255,77,109,.30); }
-              50% { box-shadow: inset 0 0 0 2px rgba(255,77,109,1), inset 0 0 30px 6px rgba(255,77,109,.45); }
-            }
-            .tag { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3;
-              pointer-events: none; opacity: 0; transition: opacity 260ms ease;
-              display: flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
-              font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-              color: #fff; background: rgba(28,28,31,.92); border: 1px solid rgba(255,77,109,.7);
-              box-shadow: 0 4px 16px rgba(0,0,0,.35); }
-            .tag.on { opacity: 1; }
-            .tag .dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4d6d;
-              animation: schaiEdgeDot 1.2s ease-in-out infinite; }
-            @keyframes schaiEdgeDot { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
-          \`;
-          const edge = document.createElement('div');
-          edge.className = 'edge';
-          const tag = document.createElement('div');
-          tag.className = 'tag';
-          tag.innerHTML = '<span class="dot"></span>Агент Schai работает с этой страницей';
-          root.append(style, edge, tag);
-        }
         const on = ${on ? 'true' : 'false'};
         root.querySelector('.edge').classList.toggle('on', on);
         root.querySelector('.tag').classList.toggle('on', on);
@@ -652,6 +627,10 @@ async function setAgentVisionLive(webContents, on) {
           bar?.classList.remove('on');
           root.querySelector('.ring')?.classList.remove('on');
           root.querySelector('.badge')?.classList.remove('on');
+          root.querySelector('.cursor')?.classList.remove('on');
+          root.querySelector('.ripple')?.classList.remove('pop');
+          host._schaiRun = (host._schaiRun || 0) + 1;
+          clearTimeout(host._schaiCursorHide);
         }
         return true;
       })()`,
@@ -776,7 +755,11 @@ async function clearAgentOverlay(webContents) {
         root?.querySelector('.fog')?.classList.remove('on');
         root?.querySelector('.cursor')?.classList.remove('on');
         root?.querySelector('.ripple')?.classList.remove('pop');
-        if (host) host._schaiLive = false;
+        host._schaiLive = false;
+        host._schaiRun = (host._schaiRun || 0) + 1;
+        clearTimeout(host._schaiFocusTimer);
+        clearTimeout(host._schaiBarTimer);
+        clearTimeout(host._schaiCursorHide);
         return true;
       })()`,
       true
@@ -818,10 +801,11 @@ async function moveOverlayCursor(webContents, x, y, { click = false, ms = 420 } 
             cursor.style.top = from.y + 'px';
           }
         }
-        host._schaiRun = host._schaiRun || 0;
+        clearTimeout(host._schaiCursorHide);
+        host._schaiRun = (host._schaiRun || 0) + 1;
         const run = host._schaiRun;
         const start = performance.now();
-        const dur = ${dur};
+        const dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : ${dur};
         return new Promise((resolve) => {
           function frame(now) {
             if (host._schaiRun !== run) {
@@ -848,7 +832,7 @@ async function moveOverlayCursor(webContents, x, y, { click = false, ms = 420 } 
               clearTimeout(host._schaiCursorHide);
               host._schaiCursorHide = setTimeout(() => {
                 cursor?.classList.remove('on');
-                bar?.classList.remove('on');
+                if (!host._schaiLive) bar?.classList.remove('on');
               }, 900);
               resolve({ ok: true, x: to.x, y: to.y });
             }
