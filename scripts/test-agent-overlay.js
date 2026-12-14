@@ -54,7 +54,19 @@ async function test(){
       await agent.setAgentAttached(wc,true);
       await wait(180);
       const initial=await inspect();
-      if(mode==='strict')await capture('idle');
+      if(mode==='strict'){
+        await capture('idle');
+        const target={isDestroyed:()=>false,getURL:()=>wc.getURL(),debugger:wc.debugger,
+          capturePage:async()=>{throw Error('UnknownVizError');}};
+        const wasAttached=wc.debugger.isAttached();
+        const frame=await agent.browserScreenshot(target);
+        assert.equal(wc.debugger.isAttached(),wasAttached);
+        assert(frame.width>100 && frame.width<=1280 && frame.height>100 && frame.bytes>1000);
+        assert.equal(frame.mime,'image/jpeg');
+        let calls=0;
+        await assert.rejects(agent.browserScreenshot({...target,getURL:()=>String(calls++)}),/изменилась/);
+        console.log('PASS isolated viewport recovery and navigation guard');
+      }
       console.log(mode,initial);
       assert(initial);
       assert.equal(initial.width,28);
@@ -67,7 +79,13 @@ async function test(){
         await wait(60);
         const point=await wc.executeJavaScript('(()=>{const b=document.querySelector("button").getBoundingClientRect();return [b.x+10,b.y+10]})()');
         await agent.moveOverlayCursor(wc,...point,{click:true,ms:160});
-        const moving=await inspect();
+        let moving=await inspect();
+        // A hidden window may miss the last animation frame under load.
+        for(let i=0;i<12 && (Math.abs(moving.x+4.78-point[0])>=0.1 ||
+            Math.abs(moving.y+3.15-point[1])>=0.1);i++){
+          await wait(25);
+          moving=await inspect();
+        }
         if(mode==='strict'&&zoom===1)await capture('working');
         assert(Math.abs(moving.width-28)<0.05);
         assert(Math.abs(moving.height-28)<0.05);

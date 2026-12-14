@@ -1576,7 +1576,36 @@ async function browserScreenshot(webContents, { maxWidth = 1280, quality = 72 } 
   if (!webContents || webContents.isDestroyed?.()) {
     throw new Error('Нет активной вкладки');
   }
-  const image = await webContents.capturePage();
+  const url = webContents.getURL();
+  let image;
+  try { image = await webContents.capturePage(); } catch { /* no compositor surface behind the chat */ }
+  if (!image || image.isEmpty()) {
+    // Request a paint of just this tab's visible viewport, even behind the chat.
+    // Never substitute the desktop or a different foreground tab.
+    const dbg = webContents.debugger;
+    const attached = dbg.isAttached();
+    let timeout;
+    try {
+      if (!attached) dbg.attach('1.3');
+      const capture = async () => {
+        const {cssVisualViewport: view} = await dbg.sendCommand('Page.getLayoutMetrics');
+        const width = Math.min(4096, Math.max(1, view.clientWidth));
+        const height = Math.min(4096, Math.max(1, view.clientHeight));
+        return dbg.sendCommand('Page.captureScreenshot', {
+          format: 'jpeg', quality, fromSurface: true, captureBeyondViewport: true,
+          clip: {x:view.pageX, y:view.pageY, width, height, scale: Math.min(1, maxWidth / width)},
+        });
+      };
+      const {data} = await Promise.race([capture(), new Promise((_,reject)=>{
+        timeout=setTimeout(()=>reject(Error('Не удалось получить снимок вкладки вовремя.')),8000);
+      })]);
+      image = require('electron').nativeImage.createFromBuffer(Buffer.from(data,'base64'));
+    } finally {
+      clearTimeout(timeout);
+      if (!attached && !webContents.isDestroyed() && dbg.isAttached()) dbg.detach();
+    }
+  }
+  if (webContents.isDestroyed() || webContents.getURL() !== url) throw Error('Вкладка изменилась во время снимка. Проверьте адрес.');
   if (!image || image.isEmpty()) throw new Error('Пустой скриншот страницы');
   let out = image;
   const size = image.getSize();
