@@ -2438,3 +2438,9 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 #sourceGroups .manageAccount { font-size:12px; color:var(--muted); border-top:1px solid var(--line); margin-top:4px; }
 #sourceGroups section[data-source=codex] { max-height:324px; overflow-y:auto; }
 #sourceGroups section .manageAccount { color:color-mix(in srgb,var(--source) 72%,var(--text)); }
+
+.project-progress { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px; }
+.project-progress::before { content:""; width:12px; height:12px; flex:none; border-radius:50%; border:2px solid var(--line-strong); border-top-color:var(--accent,#fa4272); animation:project-spin .85s linear infinite; }
+.explorer-tree .project-progress { padding:12px 6px; }
+@keyframes project-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce){.project-progress::before { animation:none; }}

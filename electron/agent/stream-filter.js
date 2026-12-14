@@ -1,4 +1,5 @@
 'use strict';
+const {protectAnswer}=require('./answer-blocks');
 
 /**
  * Detect model replies that are (or are becoming) internal tool calls.
@@ -21,7 +22,7 @@ function tryParseJsonTool(s) {
     if (obj && typeof obj.tool === 'string') {
       return { tool: obj.tool, args: obj.args && typeof obj.args === 'object' ? obj.args : {} };
     }
-    if (obj && typeof obj.name === 'string') {
+    if (obj && typeof obj.name === 'string' && ('args' in obj || 'arguments' in obj)) {
       return { tool: obj.name, args: obj.arguments || obj.args || {} };
     }
   } catch {
@@ -457,7 +458,7 @@ function parseToolCall(content, userText = '') {
 }
 
 function looksLikeToolStream(full) {
-  const t = String(full || '').trim();
+  const t = protectAnswer(String(full || '')).masked.trim();
   if (!t) return false;
   if (looksLikeInternalToolJunk(t)) return true;
   if (parseToolCall(t)) return true;
@@ -498,6 +499,8 @@ function looksLikeCodeDump(text) {
 function publicAssistantText(content) {
   let text = String(content || '').trim();
   if (!text) return '';
+  const {masked,restore}=protectAnswer(text);
+  text=masked;
   if (looksLikeCodeDump(text)) return '';
 
   // Cut everything from the first junk marker onward (often glued to a Russian sentence).
@@ -522,7 +525,7 @@ function publicAssistantText(content) {
   // Pure tool JSON → hide
   if (parseToolCall(text) && !/[.!?…]\s|[а-яА-Я]{8,}/.test(text.slice(0, 160))) return '';
 
-  return text;
+  return restore(text);
 }
 
 /** Short Cursor-style status from mixed model output. */

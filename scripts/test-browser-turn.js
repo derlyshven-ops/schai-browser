@@ -118,3 +118,39 @@ test('premium chat retains the browser protocol and latest observation after man
   await chatPremium({accessToken:'fixture',messages:history});
   assert.deepEqual(payload.messages,history.slice(-28));
 });
+test('VK Cloud task reuses a verified host or opens a new tab before inference',async()=>{
+  const goal='можешь зайти на вк клауд и посчитать на сколько мне денег хватит до какого числа? т е когда оплачивать тариф';
+  const cloud={id:'vk',url:'https://msk.cloud.vk.ru/app/billing'};
+  assert.equal(planPage(ctx(goal,[other,cloud])).target.id,'vk');
+  assert.equal(planPage(ctx(goal,[{...cloud,url:'https://msk.cloud.vk.ru.example.org/'}])).target,null);
+  assert.equal(planPage(ctx('Не заходи на сайт и не открывай VK Cloud'))?.openUrl||'','');
+  const c=ctx(goal,[other]);
+  c.helpers.getActiveTab=()=>cloud;
+  c.pagePlan=planPage(c);
+  const seen=[];
+  await runAgentLoop(c,{classic:false,modelInfo:{id:'subscription:codex'},config:{},systemPrompt:pagePrompt(defs,false),userText:goal,maxRounds:2},{
+    toolDefs:()=>defs,
+    async runToolStep({step}){
+      seen.push(step.tool);
+      if(step.tool==='browser_navigate')assert.deepEqual(step.args,{url:'https://msk.cloud.vk.ru/app/',newTab:true});
+      return {tool:step.tool,result:step.tool==='browser_snapshot'?{items:[],text:'Баланс 100, расход 10 в день'}:cloud};
+    },
+    async askModel({messages}){
+      assert.deepEqual(seen,['browser_navigate','browser_snapshot']);
+      assert.match(messages.at(-1).content,/Баланс/);
+      return {content:'Денег хватит на 10 дней.'};
+    },
+  });
+  assert.equal(seen.length,2);
+});
+test('all registered tools are discoverable without a keyword, unavailable tools stay hidden',()=>{
+  const {catalog,describe,guidance}=require('../electron/agent/tool-catalog');
+  const tools=toolDefs(),index=catalog(tools);
+  const registry=new Map(tools.map(d=>[d.name,d]));
+  for(const d of tools){
+    assert(index.split('\n').some(line=>line.startsWith(d.name+'(')),d.name);
+    assert.deepEqual(describe(registry,{names:[d.name]}).tools[0].parameters,d.parameters);
+  }
+  assert(!guidance([],false).includes('browser'));
+  assert(describe(new Map(),{names:['run_terminal']}).tools[0].error);
+});

@@ -864,7 +864,7 @@ function renderProfileChip(state) {
 
 function looksLikeToolJson(text) {
   const t = String(text || '').trim();
-  return /^\{[\s\S]*"(?:tool|name)"\s*:/.test(t) || /^```(?:json)?\s*\{[\s\S]*"(?:tool|name)"\s*:/i.test(t);
+  return /^<tool_call>/i.test(t) || /^\{\s*"(?:tool|name)"\s*:\s*"[^"]+"\s*,\s*"(?:args|arguments|input|parameters)"\s*:/.test(t);
 }
 
 let thinkingEl = null;

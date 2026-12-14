@@ -1,333 +1,257 @@
 'use strict';
-
-/**
- * Safe markdown → DOM for agent chat.
- * Model HTML/script is never interpreted. Links open as browser tabs.
- */
-
-function isHttpUrl(value) {
+(()=>{
+const md=window.markdownit({html:false,linkify:true,breaks:true,maxNesting:40});
+const {partsFor}=window.SchaiParts;
+function add(parent,tag,cls,text) {
+  const el=document.createElement(tag);
+  if(cls)el.className=cls;
+  if(text!=null)el.textContent=text;
+  if(parent)parent.append(el);
+  return el;
+}
+function button(parent,label,handler) {
+  const el=add(parent,'button','rich-action',label);
+  el.type='button';
+  el.onclick=e=>{e.stopPropagation();handler(el);};
+  return el;
+}
+function copyButton(parent,get,label='Копировать') {
+  return button(parent,label,async el=>{
+    try { await navigator.clipboard.writeText(get()); el.textContent='Скопировано ✓'; }
+    catch { el.textContent='Нет доступа к буферу'; }
+    setTimeout(()=>{el.textContent=label;},1800);
+  });
+}
+function frame(parent,title,cls=''){
+  const box=add(parent,'section','rich-card '+cls);
+  const head=add(box,'header','rich-header');
+  add(head,'strong','',title);
+  return {box,head};
+}
+function urlOf(raw) {
   try {
-    const protocol = new URL(String(value || '')).protocol;
-    return protocol === 'https:' || protocol === 'http:';
-  } catch {
-    return false;
-  }
+    const u=new URL(raw);
+    if(['https:','http:'].includes(u.protocol) && !u.username && !u.password)return u.href;
+  } catch {}
 }
-
-function isHttpsUrl(value) {
-  try {
-    return new URL(String(value || '')).protocol === 'https:';
-  } catch {
-    return false;
-  }
+function openSafeUrl(value) {
+  const url=urlOf(value);
+  if(!url)return;
+  if(window.schaiSystem?.openInBrowser)void window.schaiSystem.openInBrowser({url});
+  else void window.schai?.createTab(url);
 }
-
-function openSafeUrl(url) {
-  if (!isHttpUrl(url)) return;
-  if (window.schaiSystem?.openInBrowser) void window.schaiSystem.openInBrowser({ url });
-  else if (window.schai?.createTab) void window.schai.createTab(url);
-}
-
-function stripTrailingPunct(url) {
-  const clean = String(url || '').replace(/[.,;:!?)]+$/, '');
-  return { url: clean, trail: String(url || '').slice(clean.length) };
-}
-
-function appendHttpLink(parent, url, linkText) {
-  const a = document.createElement('a');
-  a.href = url;
-  a.textContent = linkText || url;
-  a.className = 'msg-link';
-  a.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    openSafeUrl(url);
-  });
-  parent.appendChild(a);
-}
-
-function appendMediaIfAny(parent, url) {
-  const lower = url.toLowerCase();
-  const isVideo =
-    /\.(mp4|webm|mov)(\?|$)/i.test(lower) || /skills-videos|skills-vid/i.test(lower);
-  const isImage =
-    !isVideo &&
-    (/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(lower) ||
-      /article-images|skills-ima/i.test(lower));
-  if (isVideo) {
-    const video = document.createElement('video');
-    video.src = url;
-    video.controls = true;
-    video.playsInline = true;
-    video.className = 'msg-media';
-    parent.appendChild(video);
-    return true;
-  }
-  if (isImage) {
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = 'Сгенерировано';
-    img.className = 'msg-media';
-    img.loading = 'lazy';
-    parent.appendChild(img);
-    return true;
-  }
-  return false;
-}
-
-function renderInline(parent, text) {
-  const raw = String(text || '');
-  const re =
-    /(`+)([^`]+?)\1|\*\*(.+?)\*\*|(?<!\*)\*(?!\*)([^*\n]+?)\*(?!\*)|\[([^\]]+)\]\((https:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>"']+)/g;
-  let last = 0;
-  let match;
-  while ((match = re.exec(raw))) {
-    if (match.index > last) {
-      parent.appendChild(document.createTextNode(raw.slice(last, match.index)));
-    }
-    if (match[2] != null) {
-      const code = document.createElement('code');
-      code.textContent = match[2];
-      parent.appendChild(code);
-    } else if (match[3] != null) {
-      const strong = document.createElement('strong');
-      renderInline(strong, match[3]);
-      parent.appendChild(strong);
-    } else if (match[4] != null) {
-      const em = document.createElement('em');
-      renderInline(em, match[4]);
-      parent.appendChild(em);
-    } else if (match[5] != null && match[6]) {
-      if (isHttpsUrl(match[6])) {
-        appendMediaIfAny(parent, match[6]);
-        appendHttpLink(parent, match[6], match[5]);
-      } else {
-        parent.appendChild(document.createTextNode(match[0]));
-      }
-    } else if (match[7]) {
-      const { url, trail } = stripTrailingPunct(match[7]);
-      if (isHttpUrl(url)) {
-        appendMediaIfAny(parent, url);
-        appendHttpLink(parent, url);
-        if (trail) parent.appendChild(document.createTextNode(trail));
-      } else {
-        parent.appendChild(document.createTextNode(match[0]));
-      }
-    }
-    last = match.index + match[0].length;
-  }
-  if (last < raw.length) parent.appendChild(document.createTextNode(raw.slice(last)));
-}
-
-function splitFences(text, streaming) {
-  const parts = [];
-  const src = String(text || '');
-  const re = /```([^\n`]*)\n?([\s\S]*?)```/g;
-  let last = 0;
-  let match;
-  while ((match = re.exec(src))) {
-    if (match.index > last) parts.push({ type: 'text', text: src.slice(last, match.index) });
-    parts.push({
-      type: 'code',
-      lang: String(match[1] || '').trim(),
-      code: match[2].replace(/\n$/, ''),
+function link(parent,href,text) {
+  const url=urlOf(href);
+  if(!url && /^mailto:[^?\s@]+@[^?\s@]+/i.test(href)) {
+    const address=href.slice(7).split('?')[0];
+    const btn=button(parent,text??address,()=>{
+      let draft=btn.nextElementSibling;
+      if(draft?.classList.contains('mail-inline'))return draft.remove();
+      draft=add(null,'div','mail-inline');
+      btn.after(draft);
+      window.RichCards.mail(draft,{to:address});
     });
-    last = match.index + match[0].length;
+    btn.classList.add('msg-link');
+    btn.title='Подготовить письмо для '+address;
+    return btn;
   }
-  const rest = src.slice(last);
-  const open = /^```([^\n`]*)\n?([\s\S]*)$/.exec(rest);
-  if (streaming && open) {
-    parts.push({
-      type: 'code',
-      lang: String(open[1] || '').trim(),
-      code: open[2],
-      pending: true,
-    });
-  } else if (rest) {
-    parts.push({ type: 'text', text: rest });
-  }
-  return parts;
+  if(!url)return add(parent,'span','',text);
+  const a=add(parent,'a','msg-link',text);
+  a.href=url;
+  a.title=url;
+  a.rel='noreferrer noopener';
+  a.onclick=e=>{e.preventDefault();e.stopPropagation();openSafeUrl(url);};
+  a.onauxclick=e=>{e.preventDefault();if(e.button===1)openSafeUrl(url);};
+  return a;
 }
-
-function appendCode(parent, lang, code) {
-  const pre = document.createElement('pre');
-  const el = document.createElement('code');
-  if (lang) el.setAttribute('data-lang', lang);
-  el.textContent = code;
-  pre.appendChild(el);
-  parent.appendChild(pre);
-}
-
-function flushParagraph(parent, lines) {
-  if (!lines.length) return;
-  const p = document.createElement('p');
-  renderInline(p, lines.join('\n'));
-  parent.appendChild(p);
-  lines.length = 0;
-}
-
-// Таблицы GFM (17.10.2026): ответы ИИ и Делегата с «| a | b |» раньше показывались строками с чёрточками.
-const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-
-function splitTableRow(line) {
-  let row = String(line || '').trim();
-  if (row.startsWith('|')) row = row.slice(1);
-  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1);
-  const cells = [];
-  let cur = '';
-  let inCode = false;
-  for (let k = 0; k < row.length; k += 1) {
-    const ch = row[k];
-    if (ch === '\\' && row[k + 1] === '|') {
-      cur += '|';
-      k += 1;
-      continue;
-    }
-    if (ch === '`') inCode = !inCode;
-    if (ch === '|' && !inCode) {
-      cells.push(cur.trim());
-      cur = '';
-      continue;
-    }
-    cur += ch;
-  }
-  cells.push(cur.trim());
-  return cells;
-}
-
-function isTableStart(lines, i) {
-  const head = lines[i];
-  const sep = lines[i + 1];
-  if (!head || sep == null || !head.includes('|') || !TABLE_SEP.test(sep) || !sep.includes('-')) return false;
-  // Строка разделителя без «|» допустима только для таблицы из одной колонки с «|» в шапке.
-  return splitTableRow(head).length >= 1 && (sep.includes('|') || splitTableRow(head).length === 1);
-}
-
-function appendTable(parent, lines, start) {
-  const header = splitTableRow(lines[start]);
-  const aligns = splitTableRow(lines[start + 1]).map((c) => {
-    const left = c.startsWith(':');
-    const right = c.endsWith(':');
-    return left && right ? 'center' : right ? 'right' : left ? 'left' : '';
+function media(parent,kind,raw,title) {
+  const url=urlOf(raw);
+  if(!url)return add(parent,'span','',title||'Файл недоступен');
+  const type=({image:'img',video:'video',audio:'audio'})[kind];
+  const box=add(parent,'span','rich-media');
+  const label=title||({image:'Изображение',video:'Видео',audio:'Аудио'})[kind];
+  link(box,url,label);
+  if(!type||!url.startsWith('https:'))return;
+  // No remote requests (including mail tracking pixels) until explicit interaction.
+  button(box,'Показать',btn=>{
+    btn.remove();
+    const el=add(box,type,'msg-media');
+    el.referrerPolicy='no-referrer';
+    el.controls=true;
+    el.alt=label;
+    el.onerror=()=>{el.remove();add(box,'small','','Откройте файл по ссылке');};
+    el.src=url;
   });
-  const wrap = document.createElement('div');
-  wrap.className = 'md-table-wrap';
-  const table = document.createElement('table');
-  table.className = 'md-table';
-  const thead = document.createElement('thead');
-  const htr = document.createElement('tr');
-  header.forEach((cell, c) => {
-    const th = document.createElement('th');
-    if (aligns[c]) th.style.textAlign = aligns[c];
-    renderInline(th, cell);
-    htr.appendChild(th);
-  });
-  thead.appendChild(htr);
-  table.appendChild(thead);
-  const tbody = document.createElement('tbody');
-  let i = start + 2;
-  while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
-    const cells = splitTableRow(lines[i]);
-    const tr = document.createElement('tr');
-    for (let c = 0; c < Math.max(header.length, 1); c += 1) {
-      const td = document.createElement('td');
-      if (aligns[c]) td.style.textAlign = aligns[c];
-      // Лишние ячейки (больше, чем в шапке) склеиваем в последнюю, чтобы не терять текст.
-      const value = c === header.length - 1 && cells.length > header.length ? cells.slice(c).join(' | ') : cells[c] || '';
-      renderInline(td, value);
-      tr.appendChild(td);
-    }
-    tbody.appendChild(tr);
-    i += 1;
-  }
-  table.appendChild(tbody);
-  wrap.appendChild(table);
-  parent.appendChild(wrap);
-  return i;
 }
-
-function renderBlocks(parent, text) {
-  const lines = String(text || '').split('\n');
-  let i = 0;
-  const para = [];
-  while (i < lines.length) {
-    const line = lines[i];
-    if (isTableStart(lines, i)) {
-      flushParagraph(parent, para);
-      i = appendTable(parent, lines, i);
+function mediaKind(href) {
+  const path=String(href).split(/[?#]/)[0];
+  if(/\.(?:png|jpe?g|gif|webp|avif)$|\/skills-images\//i.test(path))return 'image';
+  if(/\.(?:mp4|webm|mov)$|\/skills-videos\//i.test(path))return 'video';
+  if(/\.(?:mp3|m4a|ogg|wav|flac)$/i.test(path))return 'audio';
+}
+function codeBlock(parent,language,raw,pending=false) {
+  const code=raw.replace(/\n$/,'');
+  const names={js:'JavaScript',ts:'TypeScript',jsx:'JSX',tsx:'TSX',py:'Python',sh:'Shell',html:'HTML',css:'CSS',json:'JSON',sql:'SQL',md:'Markdown',cpp:'C++',yaml:'YAML'};
+  const title=Object.hasOwn(names,language)?names[language]:language||'Код';
+  const {box,head}=frame(parent,title,'rich-code');
+  if(!pending)copyButton(head,()=>code);
+  const node=add(add(box,'pre'),'code');
+  node.dataset.lang=language;
+  if(!language||pending||code.length>50000){node.textContent=code;return;}
+  let last=0;
+  const re=/(\/\/[^\n]*|#[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(\b(?:const|let|var|return|if|else|for|def|function|class|import|from|export|async|await|try|throw|while|select|where|order|by|as|true|false|null|none)\b)|(\b\d+(?:\.\d+)?\b)/gi;
+  for(const m of code.matchAll(re)){
+    node.append(code.slice(last,m.index));
+    add(node,'span',m[1]?'syn-comment':m[2]?'syn-string':m[3]?'syn-word':'syn-number',m[0]);
+    last=m.index+m[0].length;
+  }
+  node.append(code.slice(last));
+}
+function table(parent) {
+  const {box,head}=frame(parent,'Таблица','rich-table');
+  const wrap=add(box,'div','md-table-wrap');
+  wrap.tabIndex=0;
+  const el=add(wrap,'table','md-table');
+  copyButton(head,()=>Array.from(el.rows,r=>Array.from(r.cells,c=>{
+    const value=c.textContent.replace(/[\t\r\n]+/g,' ');
+    return /^\s*[=+@-]/.test(value)&&!/^[-+]\d+(?:[.,]\d+)?$/.test(value)?"'"+value:value;
+  }).join('\t')).join('\n'));
+  return el;
+}
+function prepare(text) {
+  const lines=text.split('\n');
+  let fence='',inTable=false;
+  const result=[];
+  // Schai web also accepts two pipe rows without a markdown separator.
+  const cells=line=>line?.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/)||[];
+  const sep=line=>line && line.includes('-') && /^[\s:|\-]+$/.test(line);
+  const escapePipes=line=>line.replace(/`[^`]+`/g,s=>s.replace(/(?<!\\)\|/g,'\\|'));
+  for(let i=0;i<lines.length;i++){
+    let line=lines[i];
+    const mark=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if(mark||fence){
+      if(!fence)fence=mark[1];else if(mark&&mark[1].startsWith(fence)&&!mark[2].trim())fence='';
+      inTable=false;
+      result.push(line);
       continue;
     }
-    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line) && !para.length) {
-      parent.appendChild(document.createElement('hr'));
-      i += 1;
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
-    const quote = /^>\s?(.*)$/.exec(line);
-    const ul = /^\s*[-*+]\s+(.+)$/.exec(line);
-    const ol = /^\s*\d+\.\s+(.+)$/.exec(line);
-    if (heading) {
-      flushParagraph(parent, para);
-      const node = document.createElement(`h${Math.min(heading[1].length, 4)}`);
-      renderInline(node, heading[2]);
-      parent.appendChild(node);
-      i += 1;
-      continue;
-    }
-    if (quote) {
-      flushParagraph(parent, para);
-      const block = document.createElement('blockquote');
-      const quoted = [];
-      while (i < lines.length) {
-        const next = /^>\s?(.*)$/.exec(lines[i]);
-        if (!next) break;
-        quoted.push(next[1]);
-        i += 1;
+    line=line.replace(/^(\s*)•\s+/,'$1- ');
+    if(!line.includes('|'))inTable=false;
+    if(line.includes('|') && !/^(?: {4}|\t)/.test(line)) {
+      const row=escapePipes(line);
+      const next=escapePipes(lines[i+1]||'');
+      const n=cells(row).length;
+      if(!inTable && n>=2 && n<=60 && !sep(row) && cells(next).length===n &&
+         (sep(next)|| (cells(next).filter(v=>v.trim()).length>1 && !row.includes('||') && !next.includes('||')))) {
+        if(result.at(-1)?.trim())result.push('');
+        result.push(row);
+        if(!sep(next))result.push('|'+Array(n).fill('---').join('|')+'|');
+        inTable=true;
+        continue;
       }
-      renderBlocks(block, quoted.join('\n'));
-      parent.appendChild(block);
-      continue;
+      if(inTable)line=row;
     }
-    if (ul || ol) {
-      flushParagraph(parent, para);
-      const ordered = !!ol;
-      const list = document.createElement(ordered ? 'ol' : 'ul');
-      while (i < lines.length) {
-        const item = ordered
-          ? /^\s*\d+\.\s+(.+)$/.exec(lines[i])
-          : /^\s*[-*+]\s+(.+)$/.exec(lines[i]);
-        if (!item) break;
-        const li = document.createElement('li');
-        renderInline(li, item[1]);
-        list.appendChild(li);
-        i += 1;
+    result.push(line);
+  }
+  return result.join('\n');
+}
+function markdown(parent,text,streaming=false){
+  const tokens=md.parse(prepare(text),{});
+  // Create only known DOM tags. No raw HTML, markup handlers or arbitrary attributes.
+  const stack=[parent];
+  const walk=tokens=>{
+    for(const t of tokens) {
+      const top=stack.at(-1);
+      if(t.hidden)continue;
+      if(t.type==='inline'){walk(t.children);continue;}
+      if(t.type==='fence'||t.type==='code_block'){
+        if(/^(email|mail)$/i.test(t.info.trim())){
+          const draft=window.SchaiParts.mail(t.content.trim());
+          if(draft){window.RichCards.mail(top,draft);continue;}
+        }
+        codeBlock(top,t.info.trim().split(/\s+/)[0],t.content,streaming);
+        continue;
       }
-      parent.appendChild(list);
-      continue;
+      if(t.type==='text'){
+        if(top.tagName==='LI' && !top.childNodes.length && /^\[[ xX]\] /.test(t.content)){
+          const check=add(top,'input','rich-check');check.type='checkbox';check.disabled=true;check.checked=t.content[1]!==' ';
+          top.append(t.content.slice(4));
+        }else top.append(t.content);
+        continue;
+      }
+      if(t.type==='code_inline'){add(top,'code','',t.content);continue;}
+      if(t.type==='image'){media(top,'image',t.attrGet('src'),t.content);continue;}
+      if(t.type==='hardbreak'||t.type==='softbreak'){add(top,'br');continue;}
+      if(t.type==='hr'){add(top,'hr');continue;}
+      if(t.nesting===-1){
+        const closed=stack.pop();
+        if(closed.tagName==='TD' && !closed.style.textAlign && /^[−+-]?[\d\s.,]+\s*(?:%|₽|шт|мин|сек|мс)?$/i.test(closed.textContent))closed.classList.add('numeric');
+        if(closed.tagName==='A'){
+          const kind=mediaKind(closed.href);
+          if(kind) {const p=closed.parentNode;closed.remove();media(p,kind,closed.href,closed.textContent);}
+        }
+      }else if(t.nesting===1){
+        let el;
+        if(t.type==='link_open')el=link(top,t.attrGet('href'),'');
+        else if(t.tag==='table')el=table(top);
+        else if(/^(?:h[1-6]|p|strong|em|s|ul|ol|li|blockquote|thead|tbody|tr|th|td)$/.test(t.tag))el=add(top,t.tag);
+        else el=add(top,'span');
+        if(t.tag==='ol' && t.attrGet('start'))el.start=Number(t.attrGet('start'));
+        if(t.tag==='th'||t.tag==='td'){
+          const align=t.attrGet('style')?.match(/^text-align:(left|center|right)$/)?.[1];
+          if(align)el.style.textAlign=align;
+          if(t.tag==='th')el.scope='col';
+        }
+        stack.push(el);
+      }
     }
-    if (!String(line).trim()) {
-      flushParagraph(parent, para);
-      i += 1;
-      continue;
+  };
+  walk(tokens);
+}
+function renderPart(el,part,{streaming=false}={}) {
+  el.classList.add('md','msg-md');
+  if(part.type==='hidden')return;
+  if(part.type==='text') {
+    const text=part.text;
+    if(/^\s*[{[]/.test(text)){
+      try{JSON.parse(text);return codeBlock(el,'json',text,streaming);}catch{}
     }
-    para.push(line);
-    i += 1;
+    if(/^\s*<(?:html|head|!doctype|div|style|section|main|body)\b/i.test(text))return codeBlock(el,'html',text,streaming);
+    return markdown(el,text,streaming);
   }
-  flushParagraph(parent, para);
-}
-
-function render(el, text, { streaming = false } = {}) {
-  if (!el) return;
-  el.textContent = '';
-  el.classList.add('md', 'msg-md');
-  const raw = String(text || '');
-  if (!raw) return;
-  for (const part of splitFences(raw, streaming)) {
-    if (part.type === 'code') appendCode(el, part.lang, part.code);
-    else renderBlocks(el, part.text);
+  if(part.type==='media')return media(el,part.kind,part.url);
+  if(part.type==='mail')return window.RichCards.mail(el,part);
+  if(part.type==='chart')return window.RichCards.chart(el,part);
+  if(part.type==='shop')return window.RichCards.shop(el,part);
+  if(part.type==='search')return window.RichCards.search(el,part);
+  const {box,head}=frame(el,part.title);
+  if(part.type==='plan'){
+    add(head,'small','',part.status+' · '+part.steps.filter(s=>s.status==='done').length+'/'+part.steps.length);
+    const list=add(box,'ol','rich-list');
+    const states={done:'✓',pending:'○',running:'◉',failed:'×',skipped:'–'};
+    for(const step of part.steps){
+      const li=add(list,'li',step.status);
+      add(li,'span','',states[step.status]||'○');
+      li.append(step.label);
+      if(step.detail)add(li,'small','',step.detail);
+    }
+    if(part.summary)markdown(add(box,'div','rich-body'),part.summary);
+    return;
   }
+  if(part.type==='ssh'){
+    add(head,'small','',part.status);
+    codeBlock(box,'Shell',part.command);
+    if(part.text)add(box,'pre','',part.text);
+    return;
+  }
+  if(part.text)markdown(add(box,'div','rich-body'),part.text);
+  if(part.type==='draft')copyButton(head,()=>part.text);
+  if(part.type==='card')link(add(box,'footer','rich-body'),'https://schai.ru/persona-gpt','Открыть Schai.ru ↗');
 }
-
+function render(el,text,opts={}) {
+  el.replaceChildren();
+  for(const part of partsFor({role:'assistant',content:text}))renderPart(el,part,opts);
+}
 function usageFooter(usage, model) {
   if (!usage) return 'токены: —';
   const name = model?.label || 'Schai GPT';
@@ -357,5 +281,5 @@ function usageFooter(usage, model) {
     .replace(/^Токены:\s*/i, '');
   return rest && rest !== usage.label ? `${name}: ${rest}` : head;
 }
-
-window.SchaiMarkdown = { render, usageFooter, openSafeUrl };
+window.SchaiMarkdown={render,renderPart,usageFooter,openSafeUrl,frame,button,copyButton,link,markdown,table,media,add,urlOf};
+})();

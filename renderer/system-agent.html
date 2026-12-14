@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob: data:; img-src 'self' data: blob: file:; media-src 'self' blob: file:; frame-src 'self' file: blob:; font-src 'self' data:;"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob: data:; img-src 'self' data: blob: file: https:; media-src 'self' blob: file: https:; frame-src 'self' file: blob:; font-src 'self' data:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Schai GPT</title>
@@ -14,6 +14,7 @@
       data-name="vs/editor/editor.main"
       href="../node_modules/monaco-editor/min/vs/editor/editor.main.css"
     />
+    <link rel="stylesheet" href="rich-chat.css" />
   </head>
   <body>
     <header class="topbar" aria-label="Верхняя панель">
@@ -558,6 +559,7 @@
     <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+    <script src="../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
     <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
     <script src="ide/editor-host.js"></script>
     <script src="ide/lsp-bridge.js"></script>
@@ -592,7 +594,9 @@
     <script src="ide/layout.js"></script>
     <script src="ide/at-mentions.js"></script>
     <script src="ide/inline-edit.js"></script>
+    <script src="chat-parts.js"></script>
     <script src="markdown.js"></script>
+    <script src="rich-cards.js"></script>
     <dialog id="automation">
       <header><strong>Автоматизация</strong><button type="button" id="autoClose" aria-label="Закрыть">×</button></header>
       <nav><button data-pane="jobs">Расписание</button><button data-pane="skills">Навыки</button>

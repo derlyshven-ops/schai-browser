@@ -39,6 +39,7 @@ function loadStore(userDataPath) {
     return {
       version: 1,
       activeId: data.activeId || null,
+      activeByProject: data.activeByProject || {},
       conversations: data.conversations,
     };
   } catch {
@@ -52,6 +53,9 @@ function saveStore(userDataPath, store) {
     activeId: store.activeId || null,
     conversations: (store.conversations || []).slice(0, MAX_CONVERSATIONS),
   };
+  next.activeByProject=Object.fromEntries(next.conversations.filter(c=>c.projectId && store.activeByProject?.[c.projectId]===c.id).map(c=>[c.projectId,c.id]));
+  const active=next.conversations.find(c=>c.id===next.activeId);
+  if(active?.projectId)next.activeByProject[active.projectId]=active.id;
   fs.mkdirSync(userDataPath, { recursive: true });
   fs.writeFileSync(storePath(userDataPath), JSON.stringify(next, null, 2), 'utf8');
   return next;
@@ -97,12 +101,16 @@ function getConversation(userDataPath, id) {
 function ensureActiveConversation(userDataPath, { projectId } = {}) {
   const store = loadStore(userDataPath);
   let conv = store.conversations.find((c) => c.id === store.activeId);
-  if (conv && projectId && conv.projectId && conv.projectId !== projectId) {
+  if(conv && (!projectId || (conv.projectId===projectId && store.activeByProject?.[projectId]===conv.id)))
+    return publicConversation(conv,{withMessages:true});
+  if (conv && projectId && conv.projectId !== projectId) {
     conv = null;
   }
   if (!conv && projectId) {
     conv =
-      store.conversations.find((c) => !c.projectId || c.projectId === projectId) || null;
+      store.conversations.find(c=>c.projectId===projectId && c.id===store.activeByProject?.[projectId]) ||
+      store.conversations.find(c=>c.projectId===projectId) ||
+      store.conversations.find(c=>!c.projectId) || null;
   }
   if (!conv) {
     conv = {

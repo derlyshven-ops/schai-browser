@@ -1,4 +1,6 @@
 'use strict';
+const {protectAnswer}=require('./answer-blocks');
+const toolCatalog=require('./tool-catalog');
 
 /**
  * Claude-Code-style agent loop.
@@ -136,7 +138,7 @@ function repairJson(s) {
 
 /** Looks like the model tried to call a tool but the JSON did not parse. */
 function looksLikeBrokenToolJson(text) {
-  const t = String(text || '').trim();
+  const t = protectAnswer(String(text || '')).masked.trim();
   if (!t) return false;
   if (/<tool_call>|<invoke\b|<parameter\s+name=|<function_call>|<function=|<tool_name>/i.test(t)) return true;
   return /\{\s*"(?:name|tool)"\s*:\s*"[^"]+"\s*,\s*"(?:arguments|args)"\s*:/.test(t);
@@ -170,11 +172,12 @@ function tryParseObject(s) {
   return null;
 }
 
-function toCall(obj) {
+function toCall(obj, explicit=false) {
   if (!obj || typeof obj !== 'object') return null;
   let name = null;
   let args = null;
   if (typeof obj.name === 'string') {
+    if(!explicit && !['args','arguments','input','parameters'].some(k=>Object.hasOwn(obj,k)))return null;
     name = obj.name;
     args = obj.arguments ?? obj.args ?? obj.parameters ?? obj.input ?? {};
   } else if (typeof obj.tool === 'string') {
@@ -324,7 +327,7 @@ function parseXmlishCalls(text) {
  * @returns {{ prose: string, calls: Array<{name:string,args:object}> }}
  */
 function parseToolCalls(content) {
-  const text = String(content || '');
+  const {masked:text,restore}=protectAnswer(String(content || ''));
   if (!text.trim()) return { prose: '', calls: [] };
   const calls = [];
   const spans = [];
@@ -333,7 +336,7 @@ function parseToolCalls(content) {
   const tagRe = /<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/gi;
   let m;
   while ((m = tagRe.exec(text))) {
-    const call = toCall(tryParseObject(m[1]));
+    const call = toCall(tryParseObject(m[1]),true);
     if (call) {
       calls.push(call);
       spans.push([m.index, m.index + m[0].length]);
@@ -387,12 +390,13 @@ function parseToolCalls(content) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  return { prose, calls };
+  return { prose:restore(prose), calls };
 }
 
 /** Text safe to stream to the user while the model is still writing. */
 function visibleProse(full) {
-  const text = String(full || '');
+  const raw=String(full||'');
+  const text=protectAnswer(raw).aligned();
   const markers = [
     text.search(/<tool_call/i),
     text.search(/```(?:json|tool|tool_call|html)?\s*\n?\s*\{\s*"(?:name|tool)"/i),
@@ -400,7 +404,7 @@ function visibleProse(full) {
     text.search(/<(?:invoke|function_call|function=|code>|parameter\s+name=|tool_name>)/i),
   ].filter((i) => i >= 0);
   let cut = markers.length ? Math.min(...markers) : text.length;
-  let visible = text.slice(0, cut);
+  let visible = raw.slice(0, cut);
   // hide a half-typed opening tag / fence
   visible = visible.replace(/<(?:t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?)?$/i, '');
   visible = visible.replace(/```[a-zA-Z_-]*\s*$/, '');
@@ -459,8 +463,8 @@ function groupedToolList(toolDefs) {
   return out.join('\n');
 }
 
-function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = [], native = false }) {
-  const tools = groupedToolList(toolDefs);
+function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = [], native = false, compact = false }) {
+  const tools = compact ? toolCatalog.catalog(toolDefs) : groupedToolList(toolDefs);
   const env = [
     `ОС: ${environment.os || osLabel()}`,
     `Дата: ${environment.date || new Date().toISOString().slice(0, 10)}`,
@@ -480,6 +484,8 @@ function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = 
 
   return [
     roleLine,
+    toolCatalog.guidance(toolDefs,native),
+    'Таблицы оформляй в Markdown, примеры кода в блоке с языком. Для черновика письма используй блок email со строками «Кому:», «Тема:», пустой строкой и текстом.',
     '',
     '# Окружение',
     env,
@@ -712,13 +718,15 @@ async function runAgentLoop(ctx, opts, deps) {
   const taskLedger = [];
   const browserGoal = ctx.pagePlan?.task || ctx.text;
   let refreshed = false;
+  let reminded = false;
   const pageClicks = new Set();
   let currentView = '';
-  const observe = async name => {
-    const step = {tool:name,args:{}};
+  const observe = async (name,args={}) => {
+    const step = {tool:name,args};
     const out = await runToolStep({step,ctx,onEvent:ctx.onEvent});
     if (aborted()) return '';
     const payload = out.error ? {error:out.error} : out.result;
+    if(name==='browser_navigate' && (out.error||payload?.error))throw Error(out.error||payload.error);
     if (name==='browser_snapshot' && !out.error) currentView = clampResult(name,payload);
     runState.toolCalls++;
     taskLedger.push({tool:name, target:toolExecutionTarget(name) || 'external',
@@ -726,7 +734,13 @@ async function runAgentLoop(ctx, opts, deps) {
     return serializeResult(name, 'view'+runState.toolCalls, payload);
   };
   if (ctx.pagePlan) {
-    const first = await observe(ctx.pagePlan.target ? 'browser_snapshot' : 'browser_tabs');
+    if(ctx.pagePlan.openUrl) {
+      if(ctx.canControlPage?.()===false || !defsByName.has('browser_navigate'))throw Error('Управление вкладкой недоступно.');
+      await observe('browser_navigate',{url:ctx.pagePlan.openUrl,newTab:true});
+      if(aborted())return;
+      if(!ctx.helpers?.getActiveTab?.())throw Error('Не удалось выбрать открытую вкладку.');
+    }
+    const first = await observe(ctx.pagePlan.target || ctx.pagePlan.openUrl ? 'browser_snapshot' : 'browser_tabs');
     if (aborted()) return;
     messages[messages.length-1].content += '\n\n' + first + '\nЦель: ' + browserGoal +
       '\nИспользуй доступные функции Schai. Действуй по результату, не повторяй уже выполненное.';
@@ -911,15 +925,24 @@ async function runAgentLoop(ctx, opts, deps) {
           (runState.toolCalls ? 'Готово.' : 'Не удалось выполнить действие — попробуйте переформулировать задачу.');
       }
       // Distinguish a genuine handoff (sign-in, consent) from a model denying tools it has.
-      if (ctx.pagePlan && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
+      if ((ctx.pagePlan || ctx.helpers?.listTabs) && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
           && deniesControl(finalText) && !/(?:парол|код подтверждения|captcha|капч|войдите|отказал|запрещено)/iu.test(finalText)
           && !taskLedger.some(e=>!e.ok || /^(browser_click|browser_fill|browser_type)$/.test(e.tool))) {
         refreshed = true;
         emit({type:'stream_clear'});
-        const snapshot = await observe(ctx.helpers?.getActiveTab?.() ? 'browser_snapshot':'browser_tabs');
+        const snapshot = await observe(ctx.pagePlan && ctx.helpers?.getActiveTab?.() ? 'browser_snapshot':'browser_tabs');
         if(aborted()) return;
         messages.push({role:'user',content:snapshot+'\nИсходная просьба: '+browserGoal+
           '\nФункции browser_click и browser_switch доступны в Schai. Выбери подходящий ref на свежем снимке и вызови функцию. Не выдумывай элементы.'});
+        continue;
+      }
+      // Recover once from an unsupported refusal, never from an actual denial or failed action.
+      if(!reminded && !taskLedger.length && !ctx.reviewOnly && !ctx.planOnly && defsByName.size &&
+         /(?:нет (?:доступа|возможности|инструмент)|не (?:могу|умею) (?:сам|откры|провер|прочита|увид|посмотр|выполн|запуст|работать)|do not have access|cannot access)/iu.test(finalText) &&
+         !/(?:парол|подтверждени|captcha|капч|войдите|отказал|запрещено)/iu.test(finalText)){
+        reminded=true;
+        emit({type:'stream_clear'});
+        messages.push({role:'user',content:'Проверь возможности Schai перед отказом. Если применимо, вызови разрешённый инструмент для исходной задачи. Если подходящего нет, укажи ограничение. Доступны '+[...defsByName.keys()].join(', ')});
         continue;
       }
       // A switch only changes the target. It is not evidence that a form was edited.
@@ -1065,6 +1088,11 @@ async function runAgentLoop(ctx, opts, deps) {
         resultBlocks.push(serializeResult(call.name, id, invalid));
         continue;
       }
+      if (!call.native && call.name==='schai_describe') {
+        emit({type:'thinking',content:'Уточняю параметры инструментов…',phase:'tools'});
+        resultBlocks.push(serializeResult(call.name,id,toolCatalog.describe(defsByName,call.args)));
+        continue;
+      }
       if (!isToolAllowed(ctx.toolProfile, call.name) || (call.native && (!defsByName.has(call.native.function.name) || !defsByName.has(call.name)))) {
         const known = [...defsByName.keys()];
         const parts = String(call.name).toLowerCase().split(/[^a-zа-я0-9]+/i).filter((x) => x.length > 2);
@@ -1101,7 +1129,7 @@ async function runAgentLoop(ctx, opts, deps) {
 
       let out;
       const cached = CACHEABLE_TOOLS.test(call.name) && doneOk.has(key) ? doneOk.get(key) : undefined;
-      const clickKey = ctx.pagePlan && currentView && call.name==='browser_click' ?
+      const clickKey = currentView && call.name==='browser_click' ?
         JSON.stringify([currentView,call.args.ref || call.args.text]) : '';
       if (clickKey && pageClicks.has(clickKey)) {
         out={error:'Этот элемент уже нажат. На том же снимке не повторяй клик. Проверь состояние страницы или выбери следующий шаг.'};
@@ -1114,7 +1142,7 @@ async function runAgentLoop(ctx, opts, deps) {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
       if (clickKey && !out.error) pageClicks.add(clickKey);
-      if (ctx.pagePlan && call.name==='browser_snapshot' && !out.error) currentView=clampResult(call.name,out.result);
+      if (call.name==='browser_snapshot' && !out.error) currentView=clampResult(call.name,out.result);
       runState.toolCalls += 1;
       let payload = out.error ? { error: out.error } : out.result;
       if (!out.error && !out.cached) {
@@ -1190,7 +1218,7 @@ async function runAgentLoop(ctx, opts, deps) {
           `\n[Внимание: вызов ${call.name} с теми же аргументами повторён ${sameCount} раз подряд. ` +
           'Результат уже известен — смени подход или дай итог пользователю.]';
       }
-      if (ctx.pagePlan && !out.error && !payload?.error && call===calls.at(-1) &&
+      if (defsByName.has('browser_snapshot') && !out.error && !payload?.error && call===calls.at(-1) &&
           /^(browser_switch|browser_navigate|browser_click|browser_control|browser_fill|browser_type)$/.test(call.name) && ctx.helpers?.getActiveTab?.()) {
         toolFeedback += '\n' + await observe('browser_snapshot');
         if (aborted()) return;

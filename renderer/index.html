@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https: http:;"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https: http:; media-src 'self' https:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Schai</title>
@@ -15,6 +15,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="rich-chat.css" />
   </head>
   <body>
     <div class="shell agent-closed">
@@ -414,7 +415,10 @@
     <div class="chrome-tip hidden" id="chromeTip" role="tooltip"></div>
     <div class="chrome-toast hidden" id="chromeToast" role="status" aria-live="polite"></div>
 
+    <script src="../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js"></script>
+    <script src="chat-parts.js"></script>
     <script src="markdown.js"></script>
+    <script src="rich-cards.js"></script>
     <script src="search-query.js"></script>
     <script src="app.js"></script>
   </body>

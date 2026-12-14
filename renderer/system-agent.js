@@ -268,40 +268,54 @@ async function applyActiveProject(proj) {
         ? `${label} · ${proj.remotePath || '.'}`
         : `${label} · ${proj.path || '—'}`;
   }
-  if (proj.type === 'ssh' && proj.hostId && window.SchaiExplorer?.selectSsh) {
-    await window.SchaiExplorer.selectSsh(proj.hostId);
-    if (proj.remotePath && proj.remotePath !== '.') {
-      await window.SchaiExplorer.loadDir?.(proj.remotePath);
-    }
-  } else if (window.SchaiExplorer) {
-    await window.SchaiExplorer.selectLocal?.();
-    await window.SchaiExplorer.setWorkspace?.(proj.path || '');
-  }
+  // The file tree owns its own request generation. Local chats never wait for SFTP.
+  if (proj.type==='ssh') void window.SchaiExplorer?.selectSsh(proj.hostId,proj.remotePath);
+  else void window.SchaiExplorer?.selectLocal(proj.path || '');
 }
 
-// Источник в проводнике («Откуда смотреть») сменён вручную — делаем текущим
-// проект, который ему соответствует, чтобы подсветка и чаты совпадали с тем, где работают.
-async function switchProjectForSource(value) {
-  try {
-    const data = await window.schaiSystem.listProjects();
-    const list = data.projects || [];
-    let target = null;
-    if (String(value || '').startsWith('ssh:')) {
-      const hostId = String(value).slice(4);
-      target = list.find((p) => p.type === 'ssh' && p.hostId === hostId) || null;
-    } else {
-      const ws = window.SchaiExplorer?.getState?.().workspace || '';
-      target = list.find((p) => p.type !== 'ssh' && p.path && p.path === ws) || list.find((p) => p.type !== 'ssh') || null;
-    }
-    if (!target || target.id === activeProjectId) return;
-    const opened = await window.schaiSystem.openProject(target.id);
-    activeProjectId = opened?.id || target.id;
-    markActiveProjectRow();
-    await applyActiveProject(opened || target);
-    await loadActiveChat();
-  } catch (error) {
-    appendStatus(`Проект по источнику: ${error?.message || error}`);
+let projectEpoch=0, chatEpoch=0, listEpoch=0, switchingChat=false, renderingHistory=false;
+function loadingChat(text='') {
+  switchingChat=Boolean(text);
+  els.chatTitle.classList.toggle('project-progress',switchingChat);
+  els.transcript.setAttribute('aria-busy', String(switchingChat));
+  els.newChatBtn.disabled=switchingChat;
+  if(!runInFlight) els.send.disabled=switchingChat;
+  if(text) {
+    els.chatTitle.textContent=text;
+    clearTranscript();
+    setEmptyVisible(false);
+    els.chatList.replaceChildren();
   }
+}
+async function switchToProject(proj) {
+  const epoch=++projectEpoch;
+  ++chatEpoch;
+  ++listEpoch;
+  if(cloudMode)setCloudMode(false);
+  leaveBotChat();
+  loadingChat('Открываю '+proj.name+'…');
+  try {
+    const opened=await window.schaiSystem.openProject(proj.id);
+    if(epoch!==projectEpoch)return;
+    await applyActiveProject(opened);
+    if(epoch===projectEpoch)await loadActiveChat();
+  } catch(err) {
+    if(epoch!==projectEpoch)return;
+    els.chatTitle.textContent='Не удалось открыть проект';
+    appendStatus(err.message);
+    loadingChat();
+  }
+}
+async function switchProjectForSource(value) {
+  const epoch=++projectEpoch;
+  const {projects:list}=await window.schaiSystem.listProjects();
+  if(epoch!==projectEpoch)return true;
+  const ws=window.SchaiExplorer?.getState?.().workspace;
+  const target=value.startsWith('ssh:') ? list.find(p=>p.type==='ssh' && p.hostId===value.slice(4)) :
+    list.find(p=>p.type==='local' && p.path===ws) || list.find(p=>p.type==='local');
+  if(!target)return false;
+  await switchToProject(target);
+  return true;
 }
 
 function markActiveProjectRow() {
@@ -313,7 +327,9 @@ function markActiveProjectRow() {
 
 async function refreshProjectList() {
   if (!els.projectList) return;
+  const epoch=projectEpoch;
   const data = await window.schaiSystem.listProjects();
+  if(epoch!==projectEpoch)return;
   activeProjectId = data.activeId;
   els.projectList.innerHTML = '';
   for (const proj of data.projects || []) {
@@ -351,9 +367,7 @@ async function refreshProjectList() {
         await loadActiveChat();
         return;
       }
-      const opened = await window.schaiSystem.openProject(proj.id);
-      await applyActiveProject(opened);
-      await loadActiveChat();
+      await switchToProject(proj);
     });
     row.addEventListener('dblclick', async (event) => {
       if (event.target.classList.contains('del')) return;
@@ -495,15 +509,12 @@ const TOOL_ICONS = {
 
 function looksLikeToolJson(text) {
   const t = String(text || '').trim();
-  if (!t) return false;
-  if (/^<tool_call>/i.test(t)) return true;
-  if (/^\{[\s\S]*"(?:tool|name)"\s*:/.test(t)) return true;
-  if (/^```(?:json)?\s*\{[\s\S]*"(?:tool|name)"\s*:/i.test(t)) return true;
-  return false;
+  return /^<tool_call>/i.test(t) || /^\{\s*"(?:tool|name)"\s*:\s*"[^"]+"\s*,\s*"(?:args|arguments|input|parameters)"\s*:/.test(t);
 }
 
 /** Hide escaped HTML dumps the model sometimes streams into chat. */
 function looksLikeHtmlDump(text) {
+  if(/^ {0,3}(?:`{3,}|~{3,}|__SCHAI_)/m.test(text))return false;
   const t = String(text || '');
   if (!t.trim()) return false;
   if (/\\n\s*<\\?\/?(?:style|head|body|html|header|section|div|main|nav)\b/i.test(t)) {
@@ -524,6 +535,7 @@ function setEmptyVisible(show) {
 
 function scrollChatToEnd(node) {
   const scroller = els.stageScroll || els.transcript;
+  if (renderingHistory) return;
   if (node && typeof node.scrollIntoView === 'function') {
     try {
       node.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'auto' });
@@ -1210,9 +1222,13 @@ async function refreshCloud(target, afterRun = false) {
       const oldScroll = scroller.scrollTop;
       clearTranscript();
       setEmptyVisible(!chat.messages.some(m => m.parts?.length));
-      for (const m of chat.messages) {
-        for (const part of m.parts || []) renderCloudPart(m.role, part);
-      }
+      renderingHistory=true;
+      try {
+        for (const m of chat.messages) {
+          for (const part of m.parts || []) renderCloudPart(m.role, part);
+        }
+      } finally { renderingHistory=false; }
+      if(target || atBottom)scrollChatToEnd();
       if (!target && !atBottom) scroller.scrollTop = oldScroll;
       cloudSignature = signature;
     }
@@ -1256,7 +1272,7 @@ cloudCopy.addEventListener('click', async () => {
 });
 
 cloudChats.addEventListener('click', () => {
-  if (runInFlight) return;
+  if (runInFlight || switchingChat) return;
   if (cloudMode) return void refreshCloud();
   leaveBotChat();
   setCloudMode(true);
@@ -1287,56 +1303,21 @@ window.schaiSystem.onCloudReset(() => {
 });
 
 function renderCloudPart(role, part) {
-  if (part.type === 'text') {
-    const content = part.text || 'Вложение доступно на Schai.ru';
-    if (role !== 'assistant' || (!looksLikeHtmlDump(content) && !looksLikeToolJson(content))) {
-      renderMessage({role, content});
-      return;
-    }
-    const raw = document.createElement('pre');
-    raw.className = 'msg-assistant cloud-raw';
-    raw.textContent = content;
-    appendNode(raw);
-    return;
-  }
-  const block = document.createElement('details');
-  block.className = 'cloud-plan';
-  const head = document.createElement('summary');
-  const title = document.createElement('strong');
-  title.textContent = part.title;
-  head.append(title);
-  block.append(head);
-  if (part.type === 'plan') {
-    const count = document.createElement('span');
-    const done = part.steps.filter(s => s.status === 'done').length;
-    count.textContent = part.status + ' · ' + done + '/' + part.steps.length;
-    head.append(count);
-    const list = document.createElement('ol');
-    const states = {done:'Выполнено',pending:'В плане',running:'В работе',failed:'Ошибка',skipped:'Пропущено'};
-    for (const step of part.steps) {
-      const row = document.createElement('li');
-      const label = document.createElement('span');
-      label.textContent = states[step.status];
-      label.className = step.status;
-      row.append(label, document.createTextNode(step.label));
-      list.append(row);
-    }
-    block.append(list);
-  }
-  if (part.summary || part.text) {
-    const note = document.createElement('p');
-    note.textContent = part.summary || part.text;
-    block.append(note);
-  }
-  appendNode(block);
+  if(role==='user' && part.type==='text')return appendUser(part.text);
+  if(part.type==='hidden')return;
+  const node=document.createElement('div');
+  node.className='msg-assistant';
+  window.SchaiMarkdown.renderPart(node,part);
+  appendNode(node);
 }
 
 async function refreshChatList() {
   if (cloudMode) return showCloudList();
+  const seq=++listEpoch;
   const data = await window.schaiSystem.listConversations(
     activeProjectId ? { projectId: activeProjectId } : {}
   );
-  if (cloudMode) return;
+  if (cloudMode || seq!==listEpoch) return;
   activeId = data.activeId;
   cloudCopy.hidden = !!activeBot || !data.conversations.some(c => c.id === activeId && c.messageCount > 0);
   els.chatList.innerHTML = '';
@@ -1431,6 +1412,7 @@ function renderBotMessage(m) {
 }
 
 async function openBotChat(bot) {
+  if(switchingChat)return;
   if (cloudMode) setCloudMode(false);
   stopBotPoll();
   activeBot = bot;
@@ -1449,6 +1431,7 @@ async function openBotChat(bot) {
   );
   try {
     const history = await window.schaiSystem.botHistory({ conversationId: bot.conversationId });
+    if(activeBot!==bot)return;
     for (const m of history || []) {
       renderBotMessage(m);
       botLastId = Math.max(botLastId, m.id);
@@ -1564,36 +1547,33 @@ function formatTime(ts) {
   }
 }
 
-async function openChat(id) {
-  if (cloudMode) setCloudMode(false);
-  leaveBotChat();
-  const conv = await window.schaiSystem.openConversation(id);
-  activeId = conv.id;
-  els.chatTitle.textContent = conv.title || 'Новый чат';
-  clearTranscript();
-  const messages = conv.messages || [];
-  if (!messages.length) setEmptyVisible(true);
-  else {
-    setEmptyVisible(false);
-    for (const message of messages) renderMessage(message);
-  }
-  await refreshChatList();
-}
+function openChat(id) { return loadActiveChat(id); }
 
-async function loadActiveChat() {
+async function loadActiveChat(id=null) {
   if (cloudMode) setCloudMode(false);
   leaveBotChat();
-  const conv = await window.schaiSystem.getConversation(null);
-  activeId = conv.id;
-  els.chatTitle.textContent = conv.title || 'Новый чат';
-  clearTranscript();
-  const messages = conv.messages || [];
-  if (!messages.length) setEmptyVisible(true);
-  else {
-    setEmptyVisible(false);
-    for (const message of messages) renderMessage(message);
+  const epoch=++chatEpoch;
+  ++listEpoch;
+  loadingChat('Загружаю чат…');
+  try {
+    const conv=await (id?window.schaiSystem.openConversation(id):window.schaiSystem.getConversation(null));
+    if(epoch!==chatEpoch || cloudMode || activeBot)return;
+    activeId=conv.id;
+    els.chatTitle.textContent=conv.title||'Новый чат';
+    const messages=conv.messages||[];
+    setEmptyVisible(!messages.length);
+    renderingHistory=true;
+    try { for(const m of messages)renderMessage(m); }
+    finally { renderingHistory=false; }
+    if(messages.length)scrollChatToEnd();
+    await refreshChatList();
+  } catch(e) {
+    if(epoch!==chatEpoch)return;
+    els.chatTitle.textContent='Не удалось открыть чат';
+    appendStatus(e.message);
+  } finally {
+    if(epoch===chatEpoch)loadingChat();
   }
-  await refreshChatList();
 }
 
 async function removeChat(id) {
@@ -1694,7 +1674,7 @@ async function ask(value) {
   if (!text && !pendingAttachments.length) return;
   // «Стоп» without a live request is a stale badge — send instead of swallowing.
   if (busy && runInFlight) return;
-  if (window.SchaiModelSources?.switching()) return;
+  if (switchingChat || window.SchaiModelSources?.switching()) return;
   if (activeBot) {
     if (text) await askBotChat(text);
     return;
@@ -2061,8 +2041,7 @@ async function refreshSetup() {
     open.onclick = async () => {
       open.disabled = true;
       try {
-        const result = await checkSsh(host.id, { quiet: false });
-        if (!result?.ok) throw Error(result?.error || 'Дождитесь окончания проверки SSH');
+        open.textContent='Открываю…';
         const { projects } = await window.schaiSystem.listProjects();
         const existing = projects.find(p => p.type === 'ssh' && p.hostId === host.id);
         const project = existing
@@ -2074,7 +2053,7 @@ async function refreshSetup() {
         setDrawerOpen(false);
       } catch (err) {
         document.getElementById('sshFormStatus').textContent = err.message;
-      } finally { open.disabled = false; }
+      } finally { open.disabled = false; open.textContent='Открыть проект'; }
     };
     row.insertBefore(open, check);
     els.sshList.appendChild(row);
@@ -2280,10 +2259,10 @@ els.pickWorkspaceBtn.addEventListener('click', async () => {
   const dir = await window.schaiSystem.pickWorkspace();
   await refreshSetup();
   await refreshProjectList();
-  if (window.SchaiExplorer) await window.SchaiExplorer.setWorkspace(dir || '');
+
   const list = await window.schaiSystem.listProjects();
   const active = (list.projects || []).find((p) => p.id === list.activeId);
-  if (active) await applyActiveProject(active);
+  if (active) { await applyActiveProject(active); await loadActiveChat(); }
 });
 els.saveMemoryBtn.addEventListener('click', async () => {
   await window.schaiSystem.saveMemory({
@@ -2502,13 +2481,15 @@ window.addEventListener('resize', () => window.SchaiEditor?.layout?.());
 
 async function init() {
   window.SchaiLayout?.bind?.();
+  loadingChat('Загружаю чаты…');
+  const configPromise=window.schaiSystem.getConfig();
   try {
-    await window.SchaiLayout?.load?.();
+    await window.SchaiLayout?.load?.(configPromise);
   } catch (error) {
     appendStatus(`IDE вид: ${error?.message || error}`);
   }
 
-  const config = await window.schaiSystem.getConfig();
+  const config = await configPromise;
   syncAgentPlugins(config);
   fillModelSelect(els.model, config.models || [], config.model);
   applyApprovalMode(config.approval);
@@ -2531,7 +2512,7 @@ async function init() {
         window.SchaiEditor.openFile(file);
       },
       onPreviewFile: (target) => void previewFileInViewer(target),
-      onSourceChange: (value) => void switchProjectForSource(value),
+      onSourceChange: switchProjectForSource,
     });
   } catch (error) {
     appendStatus(`Проводник: ${error?.message || error}`);
@@ -2557,12 +2538,14 @@ async function init() {
     }
   });
 
+  const firstEpoch=projectEpoch;
   await refreshProjectList();
   const projList = await window.schaiSystem.listProjects();
   const activeProj = (projList.projects || []).find((p) => p.id === projList.activeId);
-  if (activeProj) await applyActiveProject(activeProj);
-
-  await loadActiveChat();
+  if(firstEpoch===projectEpoch) {
+    if (activeProj) await applyActiveProject(activeProj);
+    await loadActiveChat();
+  }
   void refreshBotList();
   // Вход на schai.ru может досинхронизироваться позже — перечитываем список ботов.
   setTimeout(() => void refreshBotList(), 15000);
@@ -2572,7 +2555,7 @@ async function init() {
   focusComposer();
 }
 
-const agentReady = init().catch(e=>appendStatus(e.message));
+const agentReady = init().catch(e=>{loadingChat();appendStatus(e.message);});
 
 // Остаток токенов — сразу при открытии окна, не только из настроек.
 void refreshBillingTokens();

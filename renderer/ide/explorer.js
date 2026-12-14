@@ -133,6 +133,14 @@
     // Запросы могут идти одновременно (быстрый локальный и медленный SSH):
     // применяем только ответ на последний запрос, остальные молча отбрасываем.
     const seq = ++loadSeq;
+    const tree=document.getElementById('explorerTree');
+    const loading=document.createElement('div');
+    loading.className='project-progress';
+    loading.setAttribute('role','status');
+    loading.textContent=state.mode==='ssh'?'Загружаю файлы по SSH…':'Загружаю файлы…';
+    tree.replaceChildren(loading);
+    tree.setAttribute('aria-busy','true');
+    setPathLabel(dirPath || state.workspace);
     try {
       let result;
       if (state.mode === 'ssh') {
@@ -150,6 +158,8 @@
       if (seq !== loadSeq) return;
       setError(friendlyFsError(err));
       renderTree([]);
+    } finally {
+      if (seq===loadSeq) tree.removeAttribute('aria-busy');
     }
   }
 
@@ -246,12 +256,12 @@
     else select.value = 'local';
   }
 
-  async function applySource(value) {
+  async function applySource(value, remotePath) {
     if (String(value || '').startsWith('ssh:')) {
       state.mode = 'ssh';
       state.hostId = value.slice(4);
-      state.cwd = '.';
-      await loadDir('.');
+      state.cwd = remotePath || '.';
+      await loadDir(state.cwd);
       return;
     }
     state.mode = 'local';
@@ -261,11 +271,13 @@
   }
 
   async function refreshHostsAndTree() {
+    const seq=loadSeq;
     try {
       state.hosts = (await window.schaiSystem.sshList()) || [];
     } catch {
       state.hosts = [];
     }
+    if(seq!==loadSeq)return;
     fillSourceSelect();
     await loadDir(state.mode === 'ssh' ? state.cwd || '.' : state.cwd || state.workspace || 'workspace');
   }
@@ -279,18 +291,16 @@
     const select = document.getElementById('explorerSource');
     const refreshBtn = document.getElementById('explorerRefreshBtn');
     if (select) {
-      select.addEventListener('change', () => {
-        void applySource(select.value);
-        // Пользователь сам выбрал источник — сообщаем окну, чтобы оно переключило проект.
-        if (typeof state.onSourceChange === 'function') {
-          try { state.onSourceChange(select.value); } catch { /* ignore */ }
-        }
+      select.addEventListener('change',async()=>{
+        const value=select.value;
+        if(!await state.onSourceChange?.(value) && value===select.value) void applySource(value);
       });
     }
     if (refreshBtn) {
       refreshBtn.addEventListener('click', () => void refreshHostsAndTree());
     }
-    await refreshHostsAndTree();
+    state.hosts=await window.schaiSystem.sshList().catch(()=>[]);
+    fillSourceSelect();
   }
 
   async function setWorkspace(workspace) {
@@ -301,20 +311,21 @@
     }
   }
 
-  function selectLocal() {
+  function selectLocal(workspace) {
+    if (typeof workspace==='string') state.workspace=workspace;
     const select = document.getElementById('explorerSource');
     if (select) select.value = 'local';
     return applySource('local');
   }
 
-  function selectSsh(hostId) {
+  function selectSsh(hostId,remotePath) {
     const select = document.getElementById('explorerSource');
     const value = `ssh:${hostId}`;
     if (select) {
       fillSourceSelect();
       if ([...select.options].some((o) => o.value === value)) select.value = value;
     }
-    return applySource(value);
+    return applySource(value,remotePath);
   }
 
   window.SchaiExplorer = {

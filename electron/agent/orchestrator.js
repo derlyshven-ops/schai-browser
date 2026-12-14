@@ -2844,7 +2844,7 @@ async function runApiAgent(ctx, selection) {
   if (pagePlan?.blocked) return emitAgentStop(ctx, pagePlan.blocked);
   if (pagePlan) {
     ctx.pagePlan = pagePlan;
-    ctx.onEvent({ type: 'thinking', content: 'Проверяю вкладку…', phase: 'page' });
+    ctx.onEvent({ type: 'thinking', content: pagePlan.openUrl ? 'Открываю '+new URL(pagePlan.openUrl).hostname+'…' : 'Проверяю вкладку…', phase: 'page' });
     if (pagePlan.target) {
       const { id, url } = pagePlan.target;
       const tab = await ctx.helpers.switchTab(id);
@@ -2857,7 +2857,7 @@ async function runApiAgent(ctx, selection) {
       ctx.tabContext = null;
     }
   } else {
-    ctx.onEvent({ type: 'thinking', content: 'Проверяю контекст проекта…', phase: 'context' });
+    ctx.onEvent({ type: 'thinking', content: 'Подключаю инструменты Schai…', phase: 'context' });
   }
   const openFileBlock = ctx.toolProfile === 'system' && !ctx.planOnly ? await openFileContext(ctx) : '';
   const attachedVision = external || ctx.planOnly ? { note: '', imageBase64: null } : await attachmentVision(ctx, tokens, classic);
@@ -2917,7 +2917,7 @@ async function runApiAgent(ctx, selection) {
       project: !pagePlan && ctx.project
         ? `${ctx.project.name} [${ctx.project.type === 'ssh' ? `SSH hostId=${ctx.project.hostId} path=${ctx.project.remotePath || '.'}` : ctx.project.path || ''}]`
         : '',
-      activeTab: ctx.planOnly ? '' : activeTabLine(ctx),
+      activeTab: ctx.planOnly || (pagePlan && !pagePlan.target) ? '' : activeTabLine(ctx),
       integrations: !pagePlan && !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
@@ -2993,6 +2993,7 @@ async function runApiAgent(ctx, selection) {
     const nativeTools = external?.toolProtocol === 'native' ? definitions.map(openAiToolDefinition) : undefined;
     const systemPrompt = pagePlan ? require('./browser-turn').pagePrompt(definitions, !!nativeTools) : buildSystemPrompt({
       native: !!nativeTools,
+      compact: true,
       profile: ctx.toolProfile,
       toolDefs: definitions,
       environment,
@@ -3018,7 +3019,11 @@ async function runApiAgent(ctx, selection) {
         imageBase64: attachedVision.imageBase64,
       },
       {
-        askModel: subscription ? opts => subscriptions.chat(ctx.userDataPath, subscription.id, opts) : external ? (opts) => chatExternal(external, opts) : askModel,
+        askModel: subscription ? opts => {
+          const label=subscription.client==='codex'?'ChatGPT':'Claude';
+          ctx.onEvent({type:'thinking',phase:'subscription',content:'Жду ответ '+label+'…'});
+          return subscriptions.chat(ctx.userDataPath,subscription.id,{...opts,pageTurn:!!pagePlan});
+        } : external ? (opts) => chatExternal(external, opts) : askModel,
         runToolStep,
         toolDefs: () => definitions,
         refreshTokens: external ? undefined : () => ensureFreshTokens(ctx.userDataPath),

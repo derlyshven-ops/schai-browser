@@ -1,0 +1,57 @@
+.msg-md { min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal }
+.msg-md .rich-card {
+  --card-line:var(--line-strong,rgba(128,128,128,.25));
+  max-width:100%; min-width:0; margin:14px 0; border:1px solid var(--card-line);
+  background:color-mix(in srgb,var(--panel,#747886) 50%,transparent);
+  border-radius:13px; overflow:hidden; font-size:14px; line-height:1.55;
+}
+.msg-md .rich-header, .msg-md .rich-legend,.msg-md .rich-media {
+  display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; min-width:0;
+}
+.msg-md .rich-header { padding:8px 14px; min-height:40px; background:rgba(135,145,175,.08); border-bottom:1px solid var(--card-line); font-size:13px }
+.msg-md .rich-header strong:first-child { margin-right:auto }
+.msg-md .rich-header small, .msg-md .rich-list small { font-size:12px; color:var(--muted) }
+.msg-md .rich-action { font:inherit; font-size:12px; padding:3px 8px; background:transparent; border:1px solid var(--card-line); border-radius:7px; cursor:pointer; color:inherit; line-height:1.4 }
+.msg-md .rich-action:hover { background:rgba(145,155,192,.15) }
+.msg-md .msg-link { background:none; border:none; padding:0; color:#a8bfff; font:inherit; text-decoration:underline; text-decoration-color:color-mix(in srgb,currentColor 45%,transparent); text-underline-offset:3px; cursor:pointer }
+.msg-md .msg-link:hover { text-decoration-color:currentColor }
+.msg-md .rich-body { padding:12px 15px }
+.msg-md .rich-body>:first-child { margin-top:0 }
+.msg-md .rich-body>:last-child { margin-bottom:0 }
+.msg-md .rich-mail .rich-header strong::before { content:'✉'; color:var(--brand); margin-right:8px }
+.msg-md .mail-fields { padding:10px 15px; border-bottom:1px solid var(--card-line) }
+.msg-md .mail-field:not([hidden]) { display:grid; grid-template-columns:55px minmax(0,1fr); align-items:center; gap:6px; font-size:13px; margin:2px 0 }
+.msg-md .mail-field span { color:var(--muted) }
+.msg-md .mail-field input,.msg-md .mail-editor { font:inherit; width:100%; border:1px solid var(--card-line); border-radius:6px; color:inherit; background:transparent; padding:4px }
+.msg-md .mail-field input:read-only { border-color:transparent; padding:1px 4px; text-overflow:ellipsis }
+.msg-md .mail-field:last-child input { font-weight:600 }
+.msg-md .mail-editor { resize:vertical; min-height:155px; padding:12px; border:0 }
+.msg-md .rich-card pre { white-space:pre; overflow:auto; margin:0; padding:14px; background:transparent; border:0; border-radius:0; line-height:1.6 }
+.msg-md .rich-code pre code, :root[data-theme] .msg-md .rich-code pre code { border:0; padding:0; background:transparent; white-space:inherit; color:inherit; font-size:13px }
+.msg-md .syn-word { color:#d3a2ff }
+.msg-md .syn-number { color:#f2b478 }
+.msg-md .syn-string { color:#78d7b7 }
+.msg-md .syn-comment { color:var(--muted) }
+.msg-md .rich-table .md-table-wrap { margin:0; max-width:100%; overflow:auto; border:none; border-radius:0 }
+.msg-md .md-table { width:100%; border-collapse:collapse }
+.msg-md .rich-table :is(th,td) { padding:9px 14px; border:0; border-bottom:1px solid var(--card-line); text-align:left }
+.msg-md .rich-table th { background:rgba(125,135,165,.05); white-space:nowrap }
+.msg-md .rich-table tbody tr:hover td { background:rgba(135,145,175,.09) }
+.msg-md .rich-table td.numeric { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap }
+.msg-md .rich-chart svg { display:block; width:100%; max-height:320px; margin:10px auto }
+.msg-md .rich-legend { justify-content:center; font-size:13px }
+.msg-md summary { cursor:pointer }
+.msg-md .rich-products { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:10px }
+.msg-md .rich-media { margin:8px 0 }
+.msg-md .rich-media .msg-media { max-height:440px; max-width:100%; object-fit:contain; flex-basis:100% }
+.msg-md .rich-list { list-style:none; padding:6px 15px }
+.msg-md .rich-list span { margin-right:10px }
+.msg-md .rich-list small { display:block; margin-left:22px }
+.msg-md .rich-list .done span { color:var(--ok,#29ac80) }
+.msg-md .rich-list .failed span { color:var(--fail,#f25470) }
+.msg-md li:has(>.rich-check) { list-style:none }
+.msg-md .rich-check { margin:0 6px 0 -18px; accent-color:var(--brand) }
+:root[data-theme=light] .msg-md .msg-link { color:#3359ad }
+:root[data-theme=light] .msg-md .syn-word { color:#8730b4 }
+:root[data-theme=light] .msg-md .syn-number { color:#ab4700 }
+:root[data-theme=light] .msg-md .syn-string { color:#08744d }

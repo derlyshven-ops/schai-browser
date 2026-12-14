@@ -8,9 +8,33 @@ const currentPage = /(?:в (?:этой|текущей|открытой) вкла
 const pageIntent = /вкладк|на сайт|на страниц|браузер|откро[йю]|перей(?:ти|ди)|наж[ам]|клик|заполн|верификац|авториз|войти в|вход в|в консоли|нажать|в меню|личн[а-яё]* кабинет|(?:click|browser|webpage|open tab|log in|sign in|on the page)\b/iu;
 const mixed = /файл|папк|исходник|репозитор|терминал|программи|напиши код|исправь|отлад|рефактор|создай (?:сайт|страниц)|скачай|загрузи|(?:ssh|github actions|git |terminal|file\b|codebase|download|upload)/iu;
 
+// Only explicit destinations are eligible for navigation before the model replies.
+const vkCloud=/(?:^|[^\p{L}\d])(?:вк|vk)[\s-]*(?:кл[ао]уд|cloud|облако)(?=$|[^\p{L}\d])/iu;
+const visit=/(?:^|[\s,])(?:зайти|зайди|зайдем|зайдём|перейди|перейти|открыть|открой|загляни|зай[дт]ите|посмотри|проверь|проверить|посмотреть|open|visit|go to|check)(?:\s+|$)/iu;
+const vkHosts=new Set(['msk.cloud.vk.ru','msk.cloud.vk.com','cloud.vk.com','cloud.vk.ru']);
+function destination(task){
+  if(!visit.test(task) || /(?:^|\s)(?:не|без|нельзя|как|если|запрети|don't|don't ever|do not)\s+(?:\S+\s+){0,3}(?:откр|перей|зай|проверь|посмотр|open|visit|go to|check)/iu.test(task))return '';
+  const urls=task.match(/https?:\/\/[^\s"'<>]+/gi)||[];
+  if(urls.length){
+    if(urls.length!==1 || !/(?:открыть|открой|зайти|зайди|перейди|перейти|open|visit|go to)\s+(?:(?:на|по|в|сайт|адресу|ссылке|страницу)\s+){0,3}https?:\/\//iu.test(task))return '';
+    try{
+      const u=new URL(urls[0].replace(/[.,!?)]+$/,''));
+      return u.username||u.password?'':u.href;
+    }catch{return '';}
+  }
+  if(vkCloud.test(task) && /(?:зайти|зайди|перейди|перейти|открыть|открой|проверь|посмотри|загляни|check|open|visit|go to)[\s,:]+(?:(?:в|на|баланс|кабинет|личный|сайт|консоль|мой|мои|тариф|пожалуйста)\s+){0,5}(?:вк|vk)[\s-]*(?:клауд|клоуд|cloud|облако)/iu.test(task))return 'https://msk.cloud.vk.ru/app/';
+  return '';
+}
 function origin(url) { try { return new URL(url).origin; } catch { return ''; } }
 function findSite(tabs, task) {
   const text = task.toLowerCase().replace(/ру\s*стор[еау]?/gu,'rustore');
+  if(vkCloud.test(task)){
+    const choices=tabs.filter(t=>{
+      try{const u=new URL(t.url);return u.protocol==='https:' && !u.port && vkHosts.has(u.hostname);}
+      catch{return false;}
+    });
+    return choices.find(t=>t.selected) || (choices.length===1?choices[0]:null);
+  }
   const words = new Set(text.match(/[a-z0-9-]{4,}/g) || []);
   const found = tabs.filter(tab => {
     let host;
@@ -32,9 +56,12 @@ function planPage(ctx, previous) {
   const again = cont && (previous || prior);
   const task = again ? previous?.task || [...history].reverse().find(m=>m.role==='user' && !resume.test(m.content.trim()))?.content : text;
   if (cont && !again) return null;
-  if (!task || task.length>4000 || mixed.test(task) || (!again && !pageIntent.test(task) && !currentPage.test(task))) return null;
+  const requested=!again && task && task.length<=4000 ? destination(task) : '';
+  const webVisit=visit.test(task||'') && /(?:зай(?:ди|ти)|перей(?:ди|ти)|загляни)\s+(?:на|в)\s+|https?:\/\/|открой сайт|go to |visit /iu.test(task);
+  if (!task || task.length>4000 || mixed.test(task) || (!again && !requested && !webVisit && !pageIntent.test(task) && !currentPage.test(task))) return null;
   const tabs = ctx.helpers.listTabs();
-  const named = findSite(tabs,task);
+  const exact= requested && task.includes('://');
+  const named = exact ? tabs.find(t=>t.url===requested) : findSite(tabs,task);
   let target = ctx.explicitTabId ? tabs.find(t=>t.id===ctx.explicitTabId) : null;
   if (ctx.explicitTabId && !target) return {blocked:'Выбранная вкладка закрыта или недоступна. Выберите вкладку и повторите запрос.'};
   if (!ctx.explicitTabId && again && previous) {
@@ -44,8 +71,8 @@ function planPage(ctx, previous) {
   target ||= named;
   if (!target && !again && currentPage.test(task))
     target = tabs.find(t=>t.selected);
-  if (!target && !again && !/(?:на сайт|в браузер|верификац|^открой https?:|вкладк|на страниц)/iu.test(task)) return null;
-  return { task, target, again:!!again };
+  if (!target && !again && !requested && !webVisit && !/(?:на сайт|в браузер|верификац|^открой https?:|вкладк|на страниц)/iu.test(task)) return null;
+  return { task, target, again:!!again, openUrl:target?'':requested };
 }
 
 function beginPage(ctx, owner) {
@@ -97,6 +124,7 @@ function compactPage(snapshot, max=13500) {
 }
 function pagePrompt(definitions, native) {
   return [
+    require('./tool-catalog').guidance(definitions,native),
     'Ты управляешь открытыми вкладками Schai через функции браузера на компьютере пользователя. Функции выполняет Schai, а не окружение модели.',
     native ? 'Вызывай предоставленные функции API.' :
       'Для действия верни ровно один вызов (без markdown), например <tool_call>{"name":"browser_click","arguments":{"ref":"e7"}}</tool_call>. Schai выполнит его и пришлёт результат.',

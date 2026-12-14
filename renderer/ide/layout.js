@@ -74,9 +74,9 @@
     requestAnimationFrame(() => window.SchaiEditor?.layout?.());
   }
 
-  async function load() {
+  async function load(config) {
     try {
-      const cfg = await window.schaiSystem.getConfig();
+      const cfg = await (config || window.schaiSystem.getConfig());
       layout = { ...DEFAULTS, ...(cfg.ideLayout || {}) };
     } catch {
       layout = { ...DEFAULTS };

@@ -34,7 +34,8 @@ function run(file,args,{cwd,signal,input='',timeout=12000}={}) {
     const child=execFile(file,args,{cwd,signal,timeout,env,windowsHide:true,maxBuffer:8*1024*1024},
       (err,out,stderr)=>{
         if(signal?.aborted) return reject(signal.reason);
-        if(err?.killed || err?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(Error('Клиент превысил лимит времени или объёма ответа.'));
+        if(err?.killed)return reject(Error('Подписка не ответила вовремя. Проверьте соединение и повторите запрос. Выбранный аккаунт сохранён.'));
+        if(err?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(Error('Клиент превысил лимит времени или объёма ответа.'));
         resolve({ok:!err,out,stderr});
       });
     child.stdin?.on('error',()=>{}); // An unauthenticated client may exit before reading stdin.
@@ -110,7 +111,7 @@ function decode(client,{ok,out,stderr}) {
   }
   return {role:'assistant',content:content.trim()};
 }
-async function chat(root,id,{messages,signal,onDelta},invoke=run) {
+async function chat(root,id,{messages,signal,onDelta,pageTurn=false},invoke=run) {
   const {client,model}=parse(id);
   const file=clients.resolve(root,client);
   if (!file || !await signedIn(file,client,signal,invoke))
@@ -123,7 +124,7 @@ async function chat(root,id,{messages,signal,onDelta},invoke=run) {
      '--no-session-persistence',...(model?['--model',model]:[])];
   const cwd=await fs.mkdtemp(path.join(os.tmpdir(),'schai-model-'));
   try {
-    const result=decode(client,await invoke(file,args,{signal,cwd,input:request(messages),timeout:145000}));
+    const result=decode(client,await invoke(file,args,{signal,cwd,input:request(messages),timeout:pageTurn?45000:120000}));
     onDelta?.(result.content,result.content);
     return result;
   } catch(e) {
