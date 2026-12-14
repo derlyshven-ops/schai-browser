@@ -45,3 +45,28 @@ for (const id of ['codex','claude']) {
 test('untrusted provider and model names never become flags',()=>{
   for (const key of ['subscription:codex:--help','subscription:claude:../../anything','subscription:exec','subscription:constructor','subscription:codex:a:b']) assert.throws(()=>s.parse(key));
 });
+test('Codex completes before process teardown, only on a final successful JSONL turn',()=>{
+  const {readCompletedTurn}=require('../electron/agent/turn-stream');
+  const {PassThrough}=require('node:stream');
+  const start={type:'turn.started'};
+  const item={type:'item.completed',item:{type:'agent_message',text:'Ответ ✓'}};
+  const end={type:'turn.completed'};
+  const comment={...item,item:{...item.item,phase:'commentary'}};
+  for(const events of [[start,item],[start,item,{type:'turn.failed'},end],[start,comment,end],[start,end],[item,end],[start,item,null,end],[start,item,end]]){
+    let hits=0;
+    const stdout=new PassThrough();
+    readCompletedTurn(stdout,out=>{
+      hits++;
+      assert.equal(s.decode('codex',{ok:true,out}).content,'Ответ ✓');
+    });
+    for(const event of events){
+      for(const byte of Buffer.from(JSON.stringify(event)))stdout.write(Buffer.from([byte]));
+      assert.equal(hits,0);
+      stdout.write('\r\n');
+    }
+    const expected=events.length===3&&events[0]===start&&events[1]===item&&events[2]===end?1:0;
+    assert.equal(hits,expected);
+    stdout.end(expected ? JSON.stringify(end)+'\n' : '');
+    assert.equal(hits,expected);
+  }
+});

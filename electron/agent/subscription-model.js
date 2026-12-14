@@ -31,13 +31,21 @@ function run(file,args,{cwd,signal,input='',timeout=12000}={}) {
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>
     !/^(OPENAI|ANTHROPIC|CLAUDE|AZURE_OPENAI|CODEX|SCHAI|ELECTRON|NODE_OPTIONS|NODE_PATH|BASH_ENV|ENV$)/i.test(k)));
   return new Promise((resolve,reject)=>{
+    let closed;
+    const exited=new Promise(done=>{closed=done;});
     const child=execFile(file,args,{cwd,signal,timeout,env,windowsHide:true,maxBuffer:8*1024*1024},
       (err,out,stderr)=>{
+        closed();
         if(signal?.aborted) return reject(signal.reason);
         if(err?.killed)return reject(Error('Подписка не ответила вовремя. Проверьте соединение и повторите запрос. Выбранный аккаунт сохранён.'));
         if(err?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(Error('Клиент превысил лимит времени или объёма ответа.'));
         resolve({ok:!err,out,stderr});
       });
+    if(args[0]==='exec' && args.includes('--json') && child.stdout){
+      require('./turn-stream').readCompletedTurn(child.stdout,out=>{
+        if(!signal?.aborted)resolve({ok:true,out,stderr:'',exited});
+      });
+    }
     child.stdin?.on('error',()=>{}); // An unauthenticated client may exit before reading stdin.
     child.stdin?.end(input);
   });
@@ -123,13 +131,21 @@ async function chat(root,id,{messages,signal,onDelta,pageTurn=false},invoke=run)
     ['--print','--output-format','json','--tools','','--strict-mcp-config','--setting-sources','','--disable-slash-commands',
      '--no-session-persistence',...(model?['--model',model]:[])];
   const cwd=await fs.mkdtemp(path.join(os.tmpdir(),'schai-model-'));
+  let response;
   try {
-    const result=decode(client,await invoke(file,args,{signal,cwd,input:request(messages),timeout:pageTurn?45000:120000}));
+    response=await invoke(file,args,{signal,cwd,input:request(messages),timeout:pageTurn?45000:120000});
+    signal?.throwIfAborted();
+    const result=decode(client,response);
     onDelta?.(result.content,result.content);
     return result;
   } catch(e) {
     e.noRetry=true;
     throw e;
-  } finally { await fs.rm(cwd,{recursive:true,force:true,maxRetries:3}).catch(()=>{}); }
+  } finally {
+    const clean=()=>fs.rm(cwd,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
+    // In particular, Windows may keep the working directory locked until exit.
+    if(response?.exited)void response.exited.then(clean);
+    else await clean();
+  }
 }
 module.exports={isSubscription,parse,models,chat,accounts,request,decode};
