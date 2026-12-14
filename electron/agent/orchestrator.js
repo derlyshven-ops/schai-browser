@@ -1,5 +1,5 @@
 'use strict';
-const { commandIssue } = require('./command-outcome');
+const { resultIssue } = require('./command-outcome');
 
 const {
   toolDefs,
@@ -1544,8 +1544,9 @@ async function runToolStep({ step, ctx, onEvent }) {
       onEvent({ type: 'tool_start', tool: step.tool, label: plugin.label });
       const { result, summary } = await plugin.execute(step.args);
       throwIfAborted(ctx);
-      onEvent({ type: 'tool_result', tool: step.tool, ok: true, summary });
-      return { tool: step.tool, result };
+      const issue = resultIssue(step.tool, result);
+      onEvent({ type: 'tool_result', tool: step.tool, ok: !issue, summary });
+      return { tool: step.tool, result, ...(issue ? { error: issue } : {}) };
     } catch (error) {
       throwIfAborted(ctx);
       const summary = String(error.message || error).slice(0, 320);
@@ -1668,7 +1669,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     ctx.onEvent = onEvent;
     const result = await executeTool(step.tool, execArgs, ctx);
     const summary = summarizeToolResult(step.tool, result);
-    const issue = commandIssue(step.tool, result);
+    const issue = resultIssue(step.tool, result);
     onEvent({
       type: 'tool_result',
       tool: step.tool,
@@ -2991,8 +2992,10 @@ async function runApiAgent(ctx, selection) {
     definitions.push(...[...plugins.tools.values()].map(({ definition }) => definition));
     ctx = { ...ctx, pluginTools: plugins.tools };
   }
+  const codexTurn = subscription?.client==='codex' && definitions.length>0;
+  let turn;
   try {
-    const nativeTools = external?.toolProtocol === 'native' ? definitions.map(openAiToolDefinition) : undefined;
+    const nativeTools = codexTurn || external?.toolProtocol === 'native' ? definitions.map(openAiToolDefinition) : undefined;
     const systemPrompt = pagePlan ? require('./browser-turn').pagePrompt(definitions, !!nativeTools) : buildSystemPrompt({
       native: !!nativeTools,
       compact: true,
@@ -3012,7 +3015,8 @@ async function runApiAgent(ctx, selection) {
         systemPrompt,
         nativeTools,
         maxRounds: ctx.reviewOnly ? 8 : undefined,
-        replayReasoning: !!nativeTools && (new URL(external.url).hostname === 'api.deepseek.com' || /deepseek/i.test(external.model)),
+        sessionTools: codexTurn,
+        replayReasoning: !codexTurn && !!nativeTools && (new URL(external.url).hostname === 'api.deepseek.com' || /deepseek/i.test(external.model)),
         userText: pagePlan?.again ? pagePlan.task + "\nПользователь продолжил задачу: " + ctx.text : ctx.projectSkill
           ? [ctx.text, '', `[Навык проекта «${ctx.projectSkill.name}», выбранный пользователем для этой задачи]`, ctx.projectSkill.body].join('\n')
           : ctx.text,
@@ -3024,6 +3028,11 @@ async function runApiAgent(ctx, selection) {
         askModel: subscription ? opts => {
           const label=subscription.client==='codex'?'ChatGPT':'Claude';
           ctx.onEvent({type:'thinking',phase:'subscription',content:'Жду ответ '+label+'…'});
+          if (codexTurn && opts.tools) {
+            if (!turn || (turn.done && opts.messages.at(-1)?.role!=='tool')) turn=subscriptions.createTurn(ctx.userDataPath,subscription.id,definitions,
+              content=>ctx.onEvent({type:'intent',content}));
+            return turn.ask(opts);
+          }
           return subscriptions.chat(ctx.userDataPath,subscription.id,{...opts,pageTurn:!!pagePlan});
         } : external ? (opts) => chatExternal(external, opts) : askModel,
         runToolStep,
@@ -3042,6 +3051,7 @@ async function runApiAgent(ctx, selection) {
       }
     );
   } finally {
+    turn?.close();
     await plugins?.close();
   }
 }

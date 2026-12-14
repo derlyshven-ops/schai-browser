@@ -1,5 +1,5 @@
 'use strict';
-const { commandIssue, serviceGuidance, needsDiagnosticReview } = require('./command-outcome');
+const { resultIssue, commandIssue, serviceGuidance, needsDiagnosticReview } = require('./command-outcome');
 const {protectAnswer}=require('./answer-blocks');
 const toolCatalog=require('./tool-catalog');
 
@@ -465,7 +465,7 @@ function groupedToolList(toolDefs) {
 }
 
 function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = [], native = false, compact = false }) {
-  const tools = compact ? toolCatalog.catalog(toolDefs) : groupedToolList(toolDefs);
+  const tools = native ? toolDefs.map(t=>t.name).join(', ') : compact ? toolCatalog.catalog(toolDefs) : groupedToolList(toolDefs);
   const env = [
     `ОС: ${environment.os || osLabel()}`,
     `Дата: ${environment.date || new Date().toISOString().slice(0, 10)}`,
@@ -511,7 +511,7 @@ function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = 
     ]),
     '',
     '# Рабочий процесс',
-    '1. Пойми задачу. Если она из 3+ шагов — сразу составь план через todo_write и обновляй его по ходу.',
+    '1. Раздели запрос на проверяемые результаты. Для длинной работы используй todo_write, для короткой проверки сразу переходи к делу.',
     '2. Исследуй перед изменениями: list_folder / glob_files / grep_files / read_file. Не правь файл, не прочитав его.',
     '3. Делай: edit_file для одной точечной правки, apply_patch для правок кода в нескольких местах/файлах сразу (всё или ничего), write_file для новых файлов, run_terminal для команд (npm, git, python, сборка, тесты), browser_* для сайтов, ssh_*/sftp_* для серверов, metrika_*/google_* для интеграций schai.ru.',
     '4. Проверяй результат: прочитай файл, запусти тест/сборку, открой страницу (serve_folder для статики), посмотри вывод. Исправляй ошибки сам, пока не заработает.',
@@ -718,7 +718,8 @@ async function runAgentLoop(ctx, opts, deps) {
   let imageForRound = opts.imageBase64 || null;
   let liveTokens = tokens;
   const taskLedger = [];
-  let reviewedCommand = false;
+  let reviewedOutcome = false;
+  let openSteps = 0;
   const browserGoal = ctx.pagePlan?.task || ctx.text;
   let refreshed = false;
   let reminded = false;
@@ -788,7 +789,7 @@ async function runAgentLoop(ctx, opts, deps) {
   for (let round = 0; round < maxRounds; round += 1) {
     if (aborted()) return;
     // Сначала сводка (пока старые результаты целы), обрезка — запасной путь.
-    await compactIfNeeded(round);
+    if (!opts.sessionTools) await compactIfNeeded(round);
     if (aborted()) return;
     pruneTranscript(messages);
 
@@ -925,7 +926,7 @@ async function runAgentLoop(ctx, opts, deps) {
         // never show raw tool JSON to the user
         finalText =
           finalText.replace(/\{\s*"(?:name|tool)"[\s\S]*$/, '').trim() ||
-          (runState.toolCalls ? 'Готово.' : 'Не удалось выполнить действие — попробуйте переформулировать задачу.');
+          'Не удалось разобрать ответ модели. Выполнение задачи не подтверждено.';
       }
       // Distinguish a genuine handoff (sign-in, consent) from a model denying tools it has.
       if ((ctx.pagePlan || ctx.helpers?.listTabs) && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
@@ -952,15 +953,19 @@ async function runAgentLoop(ctx, opts, deps) {
       const last = taskLedger.at(-1);
       // Personal subscriptions can run without a separate completion reviewer.
       // Reconsider an inconclusive diagnosis once. Never replay a command automatically.
-      if (last?.commandFailed && !reviewedCommand && !ctx.planOnly && !ctx.reviewOnly &&
-          round + 2 < maxRounds && needsDiagnosticReview(finalText)) {
-        reviewedCommand = true;
+      const unresolved = last?.failedResult && needsDiagnosticReview(finalText);
+      const unfinished = openSteps > 0 && last?.ok && !/[?？]|отказ|запрещ|требуется|нет доступа|парол|войдите|captcha|denied/i.test(finalText);
+      if ((unresolved || unfinished) && !reviewedOutcome && !ctx.planOnly && !ctx.reviewOnly &&
+          round + 2 < maxRounds) {
+        reviewedOutcome = true;
         emit({ type: 'stream_clear' });
         emit({ type: 'thinking', content: 'Проверяю, чем ещё можно подтвердить результат…', phase: 'plan' });
         messages.push({ role: 'assistant', content: finalText });
         messages.push({ role: 'user', content:
-          'Сверь вывод с исходным вопросом. Если проверяешь работу службы и есть другой разрешённый способ, используй его. ' +
-          serviceGuidance + ' Не повторяй команду. Если другая проверка не нужна или невозможна, дай конкретный итог с причиной.' });
+          (unfinished ? 'В плане ещё открыты шаги (' + openSteps + '). ' : 'Последняя проверка не дала результата. ') +
+          (last.tool === 'ssh_exec' ? serviceGuidance + ' ' : '') +
+          'Сверь вывод со всеми частями исходной задачи. Проверь недостающие данные другим разрешённым способом без изменений. ' +
+          'Не повторяй действия, не обходи запреты. Если проверка не нужна или невозможна, дай конкретный итог с причиной.' });
         continue;
       }
       const formRequested = /(?:^|[\s,])(?:заполни|перенеси|введи|выбери|нажми|fill|click|select|type)(?:те)?(?=[\s,.!]|$)/i.test(ctx.text || '');
@@ -1049,7 +1054,7 @@ async function runAgentLoop(ctx, opts, deps) {
       if (looksLikeBrokenToolJson(finalText)) {
         finalText =
           finalText.replace(/\{\s*"(?:name|tool)"[\s\S]*$/, '').trim() ||
-          (runState.toolCalls ? 'Готово.' : 'Не удалось выполнить действие — попробуйте переформулировать задачу.');
+          'Не удалось разобрать ответ модели. Выполнение задачи не подтверждено.';
       }
       emit({ type: 'stream_clear' });
       emit({ type: 'thinking_end' });
@@ -1062,7 +1067,7 @@ async function runAgentLoop(ctx, opts, deps) {
           url: runState.servedUrl || '',
         });
       }
-      emit({ type: 'assistant', content: finalText || (runState.toolCalls ? 'Готово.' : '…') });
+      emit({ type: 'assistant', content: finalText || 'Модель не вернула итог. Проверьте результаты выполненных шагов.' });
       return;
     }
 
@@ -1089,8 +1094,8 @@ async function runAgentLoop(ctx, opts, deps) {
 
     const resultBlocks = [];
     const nativeResults = [];
-    const recordNativeResult = (call, content) => {
-      if (call.native) nativeResults.push({ role: 'tool', tool_call_id: call.native.id, content });
+    const recordNativeResult = (call, content, failed = false) => {
+      if (call.native) nativeResults.push({ role: 'tool', tool_call_id: call.native.id, content, ...(opts.sessionTools && failed ? {failed:true} : {}) });
     };
     let endTurn = false;
     for (const call of calls) {
@@ -1157,18 +1162,20 @@ async function runAgentLoop(ctx, opts, deps) {
       } else {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
+      const issue = resultIssue(call.name, out.result);
+      if (issue && !out.error) out = { ...out, error: issue };
+      if (!out.error && call.name === 'todo_write' && Number.isInteger(out.result?.completed))
+        openSteps = Math.max(0, out.result.total - out.result.completed);
       if (clickKey && !out.error) pageClicks.add(clickKey);
       if (call.name==='browser_snapshot' && !out.error) currentView=clampResult(call.name,out.result);
       runState.toolCalls += 1;
-      const issue = commandIssue(call.name, out.result);
       // Keep partial stdout and stderr on unsuccessful commands.
-      if (issue && !out.error) out = { ...out, error: issue };
-      let payload = out.error ? { ...(issue ? out.result : {}), error: out.error } : out.result;
+      let payload = out.error ? { error: out.error, ...(issue ? out.result : {}) } : out.result;
+      // Even a failing command can have changed the state before it failed.
+      if (!out.cached && !CACHEABLE_TOOLS.test(call.name)) {
+        for (const k of doneOk.keys()) if (CACHEABLE_TOOLS.test(k.split(':')[0])) doneOk.delete(k);
+      }
       if (!out.error && !out.cached) {
-        // Что-то изменили — прошлые чтения файлов/документов устарели: следующее чтение идёт заново.
-        if (!CACHEABLE_TOOLS.test(call.name)) {
-          for (const k of [...doneOk.keys()]) if (CACHEABLE_TOOLS.test(k.split(':')[0])) doneOk.delete(k);
-        }
         // Observations of the previous page/window cannot satisfy the next review.
         if (/^(browser_switch|browser_control|browser_navigate|browser_fill|browser_type|browser_click|mac_action|win_action|app_control)$/.test(call.name)) {
           for (const k of doneOk.keys()) if (/^(browser_snapshot|browser_page_text|mac_snapshot|win_snapshot|win_apps):/.test(k)) doneOk.delete(k);
@@ -1180,8 +1187,12 @@ async function runAgentLoop(ctx, opts, deps) {
       }
 
       // Screenshot → vision: classic gets the image next round, premium gets a description.
+      let screenshot;
       if (call.name === 'browser_screenshot' && payload?.base64) {
-        if (classic) {
+        if (opts.sessionTools && call.native && payload.base64.length <= 6_000_000) {
+          screenshot = payload.base64;
+          payload = {ok:true,width:payload.width,height:payload.height};
+        } else if (classic) {
           imageForRound = payload.base64;
           payload = { ok: true, width: payload.width, height: payload.height, note: 'Скриншот передан модели как изображение.' };
         } else if (typeof deps.describeScreenshot === 'function') {
@@ -1219,14 +1230,17 @@ async function runAgentLoop(ctx, opts, deps) {
         tool: call.name,
         target: toolExecutionTarget(call.name) || 'external',
         ok: !out.error,
-        commandFailed: !!issue,
+        failedResult: !!issue,
         args: JSON.stringify(call.args || {}).slice(0, 1000),
         result: clampResult(call.name, payload).slice(0, 1800),
       });
 
-      let toolFeedback = issue
+      let toolFeedback = commandIssue(call.name, out.result)
         ? '\nИнтерпретируй код с учётом команды. Если результат не отвечает на вопрос, проверь независимый источник без изменений и повторения действия. Ошибка одной проверки сама по себе не доказывает отказ службы.'
-        : '';
+        : issue ? '\nЭто действие не подтверждено. Уточни причину по результату, выбери другой разрешённый метод проверки. Не повторяй действия с побочными эффектами.' : '';
+      if (!out.error && /^(edit_file|apply_patch|write_file|sftp_write|write_document|office_edit|sheet_write|sheet_structure|doc_edit|apply_composer)$/.test(call.name)) {
+        toolFeedback += '\nИзменение записано. Сверь результат с запросом через чтение, тест или другой независимый способ. Не повторяй запись.';
+      }
       const argIssues = describeArgIssues(defsByName.get(call.name), call.args);
       if (argIssues) toolFeedback += `\n${argIssues}`;
       const toolUses = perToolCount.get(call.name) || 0;
@@ -1245,7 +1259,8 @@ async function runAgentLoop(ctx, opts, deps) {
         toolFeedback += '\n' + await observe('browser_snapshot');
         if (aborted()) return;
       }
-      recordNativeResult(call, clampResult(call.name, payload) + toolFeedback);
+      recordNativeResult(call, clampResult(call.name, payload) + toolFeedback, !!out.error || !!payload?.error || payload?.ok === false);
+      if (screenshot) nativeResults.at(-1).screenshot = screenshot;
       resultBlocks.push(serializeResult(call.name, id, payload) + toolFeedback);
     }
     if (endTurn) return;

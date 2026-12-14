@@ -29,4 +29,16 @@ function needsDiagnosticReview(answer) {
     && !/отказано|нет (?:прав|доступа)|запрещ|разрешени|требуется вход|permission denied|not authorized/iu.test(answer);
 }
 
-module.exports = { commandIssue, serviceGuidance, needsDiagnosticReview };
+// Some providers resolve a request with a failed status rather than throwing.
+function resultIssue(tool, result) {
+  if (!result || typeof result !== 'object') return '';
+  const issue = commandIssue(tool, result);
+  if (issue) return issue;
+  if (result.ok === false || result.success === false || result.isError === true ||
+      (result.error && result.ok !== true && result.success !== true)) {
+    return 'Инструмент сообщил о неудаче';
+  }
+  return '';
+}
+
+module.exports = { resultIssue, commandIssue, serviceGuidance, needsDiagnosticReview };
