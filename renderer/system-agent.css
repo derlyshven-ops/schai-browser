@@ -2344,3 +2344,38 @@ body.bot-mode .stage-head .mode-pill { display: none; }
 }
 .agent-page-link:hover { background: color-mix(in srgb,currentColor 10%,transparent); }
 .agent-page-link:disabled { opacity:.7; cursor:default; }
+
+/* Interactive clients keep their own terminal and account state. */
+#clients {
+  width:min(760px,94vw); max-height:92vh; padding:0; border-radius:18px;
+  color:var(--text); background:var(--panel); border:1px solid var(--line-strong);
+  box-shadow:var(--shadow); font:14px/1.5 var(--font);
+}
+#clients::backdrop { background:rgba(5,8,16,.65); backdrop-filter:blur(5px); }
+#clients [hidden] { display:none !important; }
+#clients header, #clientLive > div:first-child {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:12px 20px; border-bottom:1px solid var(--line);
+}
+#clients h2 { font-size:17px; margin:0; }
+#clientPicker { padding:4px 22px; color:var(--muted); }
+#clientCards { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); }
+#clientCards article {
+  display:flex; flex-direction:column; gap:9px; padding:18px;
+  background:linear-gradient(130deg,var(--accent-soft),transparent),var(--bg);
+  border:1px solid var(--line-strong); border-radius:14px;
+}
+#clientCards strong { font-size:18px; color:var(--text); }
+#clientCards article span { flex:1; font-size:13px; }
+#clientCards footer { display:flex; gap:8px; flex-wrap:wrap; }
+#clientCards button:first-child { background:var(--text); color:var(--bg); }
+#clients button { width:auto; padding:6px 12px; font:500 13px var(--font); }
+#clients button:disabled { opacity:.55; cursor:wait; }
+#clientNotice:not(:empty) { padding:12px 20px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+#clients.running { width:94vw; height:92vh; }
+#clients.running[open], #clientLive { display:flex; flex-direction:column; }
+#clientLive { flex:1; min-height:0; background:#10141c; color:#e3e9f2; }
+#clientWorkspace { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font:12px var(--mono); }
+#clientStop { flex:none; color:#e3e9f2; background:#1d2533; }
+#clientScreen { flex:1; min-height:0; margin:10px; }
+#clientLive small { padding:8px 20px; color:#aab7cb; }

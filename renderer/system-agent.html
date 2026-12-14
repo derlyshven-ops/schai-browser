@@ -81,6 +81,7 @@
           <div class="chat-list" id="chatList"></div>
         </div>
         <div class="rail-foot">
+          <button type="button" class="btn-ghost" id="clientsOpen" aria-haspopup="dialog">Мои подписки</button>
           <button type="button" class="btn-ghost" id="autoRail">Автоматизация</button>
           <button type="button" class="btn-ghost" id="openSetupBtn">ПК · SSH · Память</button>
           <p class="local-note" id="chatPrivacy">Чаты проекта хранятся на этом компьютере</p>
@@ -547,6 +548,25 @@
     <script src="ide/editor-host.js"></script>
     <script src="ide/lsp-bridge.js"></script>
     <script src="ide/explorer.js"></script>
+    <dialog id="clients" aria-labelledby="clientsTitle">
+      <header>
+        <h2 id="clientsTitle">Мои подписки</h2>
+        <button type="button" class="btn-ghost" id="clientsBack">К чату Schai GPT</button>
+      </header>
+      <section id="clientPicker">
+        <p>Выберите помощника для локального проекта. Войдите в свой аккаунт в официальном клиенте. Страница входа может открыться в браузере.</p>
+        <div id="clientCards"></div>
+        <p>Запросы и файлы проекта обрабатывает выбранный сервис. Действуют его условия и лимиты. Проверьте способ оплаты в клиенте, особенно если настроен API. История хранится отдельно от чатов Schai GPT.</p>
+        <p>Если клиента нет, Schai загрузит официальный пакет из npm и проверит его перед установкой. Для Claude Code на Windows может понадобиться Git for Windows.</p>
+      </section>
+      <section id="clientLive" hidden>
+        <div><span id="clientWorkspace"></span><button type="button" class="btn-ghost" id="clientStop">Завершить сеанс</button></div>
+        <div id="clientScreen"></div>
+        <small>Сменить модель — /model · Вернуться в чат можно без завершения сеанса. Для выхода из аккаунта используйте /logout.</small>
+      </section>
+      <div id="clientNotice" role="status"></div>
+    </dialog>
+    <script src="ide/subscriptions.js"></script>
     <script src="ide/panels.js"></script>
     <script src="ide/splitters.js"></script>
     <script src="ide/layout.js"></script>

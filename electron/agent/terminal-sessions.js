@@ -63,7 +63,7 @@ async function createSshSession({ userDataPath, hostId, win }) {
   });
 }
 
-function registerSession(workdir, child, hostId = null) {
+function registerSession(workdir, child, hostId = null, privateClient = false) {
   const id = `term-${seq++}`;
   const bus = new EventEmitter();
   const session = {
@@ -71,12 +71,13 @@ function registerSession(workdir, child, hostId = null) {
     cwd: workdir,
     child,
     hostId,
+    privateClient,
     bus,
     alive: true,
     buffer: '',
   };
   child.onData(text => {
-    session.buffer = (session.buffer + text).slice(-80000);
+    if (!privateClient) session.buffer = (session.buffer + text).slice(-80000);
     bus.emit('data', text);
   });
   child.onExit(({exitCode:code}) => {
@@ -131,7 +132,7 @@ function getSession(id) {
 }
 
 function listSessions() {
-  return [...sessions.values()].map((s) => ({
+  return [...sessions.values()].filter(s=>!s.privateClient).map((s) => ({
     id: s.id,
     cwd: s.cwd,
     alive: s.alive,
@@ -169,6 +170,7 @@ module.exports = {
     if (Number.isInteger(cols) && Number.isInteger(rows) && cols>1 && cols<=500 && rows>0 && rows<=240)
       sessions.get(id)?.child.resize(cols,rows);
   },
+  registerSession,
   createSession,
   createSshSession,
   writeSession,

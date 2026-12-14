@@ -8,10 +8,10 @@ function shell(command) {
   return win ? { file:powershell, args:['-NoLogo','-NoProfile','-Command',utf8 + command] }
     : { file:'/bin/sh', args:['-c',command] };
 }
-function interactive(cwd, command) {
-  const spec = command ? shell(command) : win
+function interactive(cwd, command, client) {
+  const spec = client || (command ? shell(command) : win
     ? { file:powershell, args:['-NoLogo','-NoProfile','-NoExit','-Command',utf8] }
-    : { file:'/bin/zsh', args:['-l'] };
+    : { file:'/bin/zsh', args:['-l'] });
   const pty = require('node-pty');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>
     !/^SCHAI_.*(?:TOKEN|KEY|PASSWORD|SECRET|AUTO_ALLOW|E2E)|^ELECTRON_RUN_AS_NODE$/i.test(key)));

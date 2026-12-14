@@ -744,6 +744,13 @@ test('Cloud.ru uses a public chat catalogue and only sends the user key to chat 
 test('SSH terminal validates the selected host and keeps remote input separate', async context => {
   const dir = await tempDirectory(context);
   const {EventEmitter} = require('node:events');
+  const secrets = require('../electron/secret-store');
+  // Node CI has no Electron keychain. This test covers routing, not encryption.
+  if (!secrets.isEncryptionAvailable()) {
+    context.mock.method(secrets,'isEncryptionAvailable',()=>true);
+    context.mock.method(secrets,'encryptString',(_,s)=>Buffer.from(s));
+    context.mock.method(secrets,'decryptString',(_,b)=>b.toString());
+  }
   const store = require('../electron/agent/ssh-store');
   const client = require('../electron/agent/ssh-client');
   const sessions = require('../electron/agent/terminal-sessions');
@@ -783,4 +790,42 @@ test('SSH terminal validates the selected host and keeps remote input separate',
   conn.emit('close');
   assert.deepEqual(close,['closed']);
   assert.throws(()=>sessions.runCommand(id,'pwd'),/закрыт/);
+});
+
+test('subscription clients accept only fixed interactive modes in local projects', async context=>{
+  const clients=require('../electron/agent/subscription-cli');
+  const dir=await tempDirectory(context);
+  const local={type:'local',path:dir};
+  for (const id of ['sh','../claude','constructor','codex --help',null]) {
+    assert.throws(()=>clients.start(dir,id,'start',local),/недоступен/);
+    assert.throws(()=>clients.install(dir,id),/недоступен/);
+  }
+  if (!require('../electron/agent/client-packages.json')[process.platform+'-'+process.arch]) return;
+  for (const id of ['codex','claude']) {
+    assert.throws(()=>clients.start(dir,id,'exec',local),/режим/);
+    assert.throws(()=>clients.start(dir,id,'start',{...local,type:'ssh'}),/локальную/);
+  }
+  const {Readable}=require('node:stream');
+  const get=context.mock.method(require('node:https'),'get',(_,options,reply)=>{
+    const bad=Object.assign(Readable.from(['corrupt']),{statusCode:200,headers:{}});
+    reply(bad);
+    return bad;
+  });
+  const promise=clients.install(dir,'codex');
+  assert.equal(clients.install(dir,'codex'),promise);
+  await assert.rejects(promise,/сумма/);
+  assert.equal(get.mock.callCount(),1);
+  assert.deepEqual(await fs.readdir(path.join(dir,'clients')),[]);
+});
+
+test('private interactive sessions have no transcript buffer or public terminal entry',()=>{
+  const sessions=require('../electron/agent/terminal-sessions');
+  let data,exit;
+  const child={onData:f=>data=f,onExit:f=>exit=f,kill:()=>exit({exitCode:0})};
+  const {id}=sessions.registerSession('local',child,null,true);
+  data('test output');
+  assert.equal(sessions.getSession(id).buffer,'');
+  assert(!sessions.listSessions().some(s=>s.id===id));
+  sessions.killSession(id);
+  assert.equal(sessions.getSession(id),null);
 });

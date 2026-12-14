@@ -36,7 +36,7 @@ async function test() {
     {env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},stdio:'inherit',timeout:30000});
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'Schai-Windows-test-'));
   fs.writeFileSync(path.join(root, 'schai-config.json'), JSON.stringify({
-    autoUpdate: false, importOnboardingSeen: true, bundledClaudeSeeded: true, bundledVpnSeeded: true, osNotifyPrimed: true,
+    workspace:root, autoUpdate: false, importOnboardingSeen: true, bundledClaudeSeeded: true, bundledVpnSeeded: true, osNotifyPrimed: true,
   }));
   // A loopback test model drives the real installed agent, including the fresh-ref round trips.
   let fixture, windowId, failure, completed = false, step = 0;
@@ -168,6 +168,7 @@ async function test() {
     for(let i=0;i<80 && !(await agent("String(window.termLog).includes('396114')"));i++) await sleep(200);
     assert(await agent("String(window.termLog).includes('396114')"),'PowerShell PTY');
     await agent("window.schaiSystem.termKill("+JSON.stringify(term)+")");
+    await require('./subscription-fixture')({agent,sleep,install:true});
     fixture = spawn(path.resolve('build/SchaiFixture.exe'), [], { stdio: 'ignore' });
     const provider = { id: 'new', name: 'CI', url: new URL(address).origin + '/v1',
       model: 'fixture', toolProtocol: 'native', apiKey: 'test-local-only' };

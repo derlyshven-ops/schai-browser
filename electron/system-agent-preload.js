@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   gitCommit: (message) => ipcRenderer.invoke('schai:ide-git-commit', message),
   gitLog: (limit) => ipcRenderer.invoke('schai:ide-git-log', limit),
   gitPr: (payload) => ipcRenderer.invoke('schai:ide-git-pr', payload || {}),
+  clientStatus: () => ipcRenderer.invoke('schai:client-status'),
+  clientInstall: id => ipcRenderer.invoke('schai:client-install',id),
   termCreate: (payload) => ipcRenderer.invoke('schai:ide-term-create', payload || {}),
   termResize: (id,cols,rows) => ipcRenderer.invoke('schai:ide-term-resize',{id,cols,rows}),
   termWrite: (id, data) => ipcRenderer.invoke('schai:ide-term-write', { id, data }),
@@ -158,6 +160,11 @@ contextBridge.exposeInMainWorld('schaiSystem', {
     const listener = (_event, payload) => cb(payload);
     ipcRenderer.on('schai:ide-file-event', listener);
     return () => ipcRenderer.removeListener('schai:ide-file-event', listener);
+  },
+  onClientProgress: cb => {
+    const listener=(_event,payload)=>cb(payload);
+    ipcRenderer.on('schai:client-progress',listener);
+    return ()=>ipcRenderer.removeListener('schai:client-progress',listener);
   },
   onTermEvent: (cb) => {
     const listener = (_event, payload) => cb(payload);

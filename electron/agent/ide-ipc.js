@@ -31,6 +31,8 @@ const CHANNELS = [
   'schai:ide-git-commit',
   'schai:ide-git-log',
   'schai:ide-git-pr',
+  'schai:client-status',
+  'schai:client-install',
   'schai:ide-term-create',
   'schai:ide-term-resize',
   'schai:ide-term-write',
@@ -172,8 +174,17 @@ function registerIdeIpc({ userData, mainWindow, runBackgroundAgent }) {
     git.createPr(workspaceOf(userData), payload || {})
   );
 
+  const clients = require('./subscription-cli');
+  ipcMain.handle('schai:client-status',()=>clients.status(userData()));
+  ipcMain.handle('schai:client-install',(e,id)=>clients.install(userData(),id,progress=>{
+    if (!e.sender.isDestroyed()) e.sender.send('schai:client-progress',progress);
+  }));
   ipcMain.handle('schai:ide-term-create', async (_e, payload) => {
-    const session = payload?.hostId != null
+    if (payload?.client != null && (payload.hostId != null || payload.cwd != null))
+      throw Error('Клиент использует локальный проект');
+    const session = payload?.client != null
+      ? clients.start(userData(),payload.client,payload.mode,require('./projects').getActiveProject(userData()))
+      : payload?.hostId != null
       ? await terminals.createSshSession({ userDataPath: userData(), hostId: payload.hostId, win: mainWindow() })
       : terminals.createSession({ cwd: payload?.cwd || workspaceOf(userData) });
     if (_e.sender.isDestroyed() || _e.senderFrame !== _e.sender.mainFrame) {
