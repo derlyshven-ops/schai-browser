@@ -676,10 +676,14 @@ test('agent pins a task tab, skips private pages and never falls back after clos
     initial: pages[0], list: () => pages, find: id => pages.find(p => p.id === id),
     webContents: p => p, denyReason: url => url.endsWith('blocked'), ready: async () => {},
   });
+  pages[0].view = {getVisible: () => true};
+  pages[1].view = {getVisible: () => false};
+  assert.equal(tabs.isTargetHidden(), false);
   assert.deepEqual(tabs.listTabs().map(t => t.id), ['a', 'b']);
   for (const id of ['private', 'mask', 'blocked']) await assert.rejects(tabs.switchTab(id));
   await tabs.switchTab('b');
   assert.equal(tabs.getActiveWebContents(), pages[1]);
+  assert.equal(tabs.isTargetHidden(), true);
   pages.splice(1, 1);
   assert.throws(() => tabs.getActiveWebContents(), /закрыта/);
   assert.equal(tabs.getActiveTab(), null);

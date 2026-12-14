@@ -3178,7 +3178,7 @@ async function executeTool(name, args, ctx) {
     case 'browser_control': {
       const wc=helpers.getActiveWebContents?.();
       if(!wc) throw new Error('Нет активной вкладки');
-      return browserControl(wc,args,ctx.signal);
+      return browserControl(wc,args,ctx.signal,helpers.isTargetHidden?.());
     }
     case 'browser_wait': {
       const wc = helpers.getActiveWebContents?.();
@@ -3243,7 +3243,7 @@ async function executeTool(name, args, ctx) {
         };
       }
       const beforeTabs=new Set((helpers.listTabs?.()||[]).map(t=>t.id));
-      const result = await browserClick(wc, ref);
+      const result = await browserClick(wc, ref, { background: helpers.isTargetHidden?.() });
       if (!result.ok) throw new Error(result.error || 'click failed');
       const state = noteClickAttempt(helpers, ref, result);
       await browserWait(wc, 280);

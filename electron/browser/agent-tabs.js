@@ -44,6 +44,7 @@ function createAgentTabs({ initial, list, find, webContents, open, navigate, rea
   return {
     listTabs: () => list().map(tabInfo).filter(Boolean).map((tab) => ({ ...tab, selected: tab.id === targetId })),
     getActiveTab: () => tabInfo(targetId ? find(targetId) : null),
+    isTargetHidden: () => target()?.view?.getVisible?.() === false,
     getActiveWebContents: () => {
       const wc = webContents(target());
       if (!wc || !/^https?:\/\//i.test(wc.getURL())) return null;

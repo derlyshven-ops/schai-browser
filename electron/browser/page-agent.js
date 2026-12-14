@@ -961,6 +961,7 @@ async function resolveClickTarget(webContents, ref, focus = true) {
         y,
         width: box.width,
         height: box.height,
+        hidden: document.hidden,
       };
     })()`,
     true
@@ -1043,12 +1044,18 @@ async function jsPointerClick(webContents, ref) {
     `(() => {
       ${FIND_REF_HELPER}
       const ref = ${safeRef};
-      const el = (findSchaiRef(ref) || {}).el;
+      const { el, frame } = findSchaiRef(ref) || {};
       if (!el) return { ok: false, error: 'Элемент не найден. Сделайте новый snapshot.' };
-      el.scrollIntoView({ block: 'center', inline: 'center' });
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       const r = el.getBoundingClientRect();
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
+      const hit = el.getRootNode().elementFromPoint(x,y);
+      const bounds = frame?.getBoundingClientRect();
+      if (!hit || !el.contains(hit) || el.matches(':disabled') ||
+          (bounds && document.elementFromPoint(bounds.left+x,bounds.top+y) !== frame)) {
+        return {ok:false,error:'Элемент перекрыт или недоступен. Обновите снимок страницы.'};
+      }
       const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
       for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
         el.dispatchEvent(new PointerEvent(type, { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
@@ -1060,13 +1067,14 @@ async function jsPointerClick(webContents, ref) {
       // The click() below emits one click; dispatching another click here doubled
       // toggles and form submissions in the local browser_* path.
       if (typeof el.click === 'function') el.click();
+      else el.dispatchEvent(new MouseEvent('click', opts));
       return { ok: true, ref, method: 'pointer' };
     })()`,
     true
   );
 }
 
-async function browserClick(webContents, ref) {
+async function browserClick(webContents, ref, { background = false } = {}) {
   const epoch = pageActionEpoch;
   if (!/^e\d+$/.test(String(ref || ''))) {
     throw new Error('Некорректный ref элемента');
@@ -1084,12 +1092,23 @@ async function browserClick(webContents, ref) {
   }
 
   let method = 'pointer';
+  const useDom = !target.pierce && (background || target.hidden);
   try {
     if (isPageActionAborted(epoch)) return { ok: false, aborted: true };
     await moveOverlayCursor(webContents, target.x, target.y, { click: true, ms: 190 });
     if (isPageActionAborted(epoch)) return { ok: false, aborted: true };
-    method = await cdpClick(webContents, target.x, target.y);
+    // Chromium can acknowledge mouse events for a hidden WebContentsView
+    // without delivering them. Pick one route before dispatch, never replay
+    // a successful click just because the page didn't visibly change.
+    if (useDom) {
+      const result = await jsPointerClick(webContents, ref);
+      if (!result?.ok) return result;
+      method = result.method;
+    } else {
+      method = await cdpClick(webContents, target.x, target.y);
+    }
   } catch (err) {
+    if (useDom) throw err;
     if (target.pierce) {
       const pierceClick = await clickPierceRef(webContents, ref);
       if (pierceClick?.ok) {
@@ -1597,7 +1616,7 @@ async function browserScreenshot(webContents, { maxWidth = 1280, quality = 72 } 
 
 // Page-local input only: no system shortcuts or shell commands. Validate all
 // action names in the main process before dispatching to a live target.
-async function browserControl(wc, args, signal) {
+async function browserControl(wc, args, signal, background = false) {
   const action=String(args.action||'');
   const epoch=pageActionEpoch;
   const check=()=>{
@@ -1631,6 +1650,20 @@ async function browserControl(wc, args, signal) {
     const key=String(args.key||'');
     const codes={Enter:13,Tab:9,Escape:27,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Home:36,End:35,PageUp:33,PageDown:34};
     if(!Object.hasOwn(codes,key)) throw new Error('Укажите клавишу из списка');
+    if (background && key === 'Escape') {
+      // A hidden tab may have no focused Chromium widget. Deliver Escape
+      // inside its document, respecting handlers that keep the dialog open.
+      await wc.executeJavaScript(`(() => {
+        const el = document.activeElement || document.body;
+        const dialog = el?.closest('dialog[open]');
+        const options = { key:'Escape', code:'Escape', keyCode:27, bubbles:true, composed:true, cancelable:true };
+        const allowed = el.dispatchEvent(new KeyboardEvent('keydown', options));
+        el.dispatchEvent(new KeyboardEvent('keyup', options));
+        if (allowed && dialog?.open) dialog.requestClose?.();
+      })()`, true);
+      check();
+      return {ok:true,action};
+    }
     if(!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     const params={key,code:key,windowsVirtualKeyCode:codes[key]};
     await wc.debugger.sendCommand('Input.dispatchKeyEvent',{...params,type:'keyDown',...(key==='Enter'?{text:'\r'}:{})});
