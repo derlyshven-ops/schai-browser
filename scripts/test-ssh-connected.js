@@ -1,0 +1,41 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { executeTool } = require('../electron/agent/tools');
+const { sshExec } = require('../electron/agent/ssh-client');
+const { getHost } = require('../electron/agent/ssh-store');
+
+async function main() {
+  const userDataPath = process.env.SCHAI_SSH_TEST_USER_DATA;
+  const hostName = process.env.SCHAI_SSH_TEST_HOST;
+  assert(userDataPath && hostName, 'Set SCHAI_SSH_TEST_USER_DATA and SCHAI_SSH_TEST_HOST for the connected SSH test.');
+
+  const context = { toolProfile: 'system', userDataPath };
+  const { hosts } = await executeTool('ssh_list', {}, context);
+  const target = hosts.find((host) => host.name === hostName);
+  assert(target, 'The test host was not found in the saved Schai SSH connections.');
+
+  const run = (command) => executeTool('ssh_exec', { hostId: target.id, command }, context);
+  const healthy = await run("printf 'probe=ok\\n'");
+  assert.equal(healthy.code, 0);
+  assert.equal(healthy.stdout.trim(), 'probe=ok');
+  assert.equal(healthy.stderr, '');
+
+  const failed = await run("printf 'extract-read=ok\\n'; printf 'validation=failed\\n' >&2; exit 19");
+  assert.equal(failed.code, 19);
+  assert.equal(failed.stdout.trim(), 'extract-read=ok');
+  assert.equal(failed.stderr.trim(), 'validation=failed');
+
+  const host = getHost(userDataPath, target.id);
+  await assert.rejects(sshExec({ ...host, userDataPath, noPrompt: true }, 'sleep 2', 500), /SSH timeout/);
+
+  const retry = await run("printf 'reconnect=ok\\n'");
+  assert.equal(retry.code, 0);
+  assert.equal(retry.stdout.trim(), 'reconnect=ok');
+  console.log('PASS saved Schai SSH connection, separate output and error streams, exit code, timeout and reconnect.');
+}
+
+main().catch((error) => {
+  console.error('Schai SSH check failed:', error.message);
+  process.exitCode = 1;
+});
