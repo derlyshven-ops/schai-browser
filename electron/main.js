@@ -1056,6 +1056,7 @@ let autofillItems = [];
 let isQuitting = false;
 let appTray = null;
 let pageContextMenu = null;
+let browserMenu = null;
 let devtoolsView = null;
 let devtoolsTabId = null;
 let devtoolsOpen = false;
@@ -1198,6 +1199,12 @@ function popupChromeMenu(menu, popupOpts) {
   menu.popup(popupOpts);
 }
 
+function closeBrowserMenu() {
+  const menu = browserMenu;
+  browserMenu = null;
+  if (menu && mainWindow && !mainWindow.isDestroyed()) menu.closePopup(mainWindow);
+}
+
 function measuredOrFallbackChrome() {
   if (measuredChromeHeight >= CHROME_HEIGHT_MIN) return measuredChromeHeight;
   const cfg = loadConfig(userData());
@@ -1329,11 +1336,18 @@ async function pageContextForQuestion(question) {
   if (!tab || tab.isNtp || tab.isSystemAgent || tab.isIncognito || tab.isMask) return null;
   const wc = liveWebContents(tab);
   if (!wc) return null;
-  const current = wc.getURL();
-  if (!/^https?:/i.test(current) || pageControl.denyReasonForUrl(current)) return null;
   try {
+    const isCurrentTab = () => activeTab() === tab && !wc.isDestroyed() && liveWebContents(tab) === wc;
+    const deadline = Date.now() + 900;
+    while (isCurrentTab() && wc.isLoadingMainFrame() && Date.now() < deadline) {
+      await waitMs(50);
+    }
+    if (!isCurrentTab() || wc.isLoadingMainFrame()) return null;
+    const current = wc.getURL();
+    if (!/^https?:/i.test(current) || pageControl.denyReasonForUrl(current)) return null;
+    const navigation = tab.chatContextNavigation;
     const snap = await pageControl.readChatContext(wc);
-    if (!snap || activeTab() !== tab || wc.isDestroyed() || wc.getURL() !== current) return null;
+    if (!snap || !isCurrentTab() || wc.getURL() !== current || tab.chatContextNavigation !== navigation) return null;
     const heading = matchingPageHeading(question, [snap.selection, ...snap.headings]);
     if (!heading && !questionUsesPage(question, snap.selection)) return null;
     const url = new URL(current);
@@ -5130,6 +5144,7 @@ function attachTabEvents(tab) {
   wc.on('did-start-navigation', (event, url, _isInPlace, isMainFrame) => {
     const main = typeof isMainFrame === 'boolean' ? isMainFrame : event?.isMainFrame !== false;
     if (main) {
+      tab.chatContextNavigation = (tab.chatContextNavigation || 0) + 1;
       tab.offlineDialogFor = '';
       tab.pendingUrl = String(event?.url || url || '');
       syncAuthUserAgent(wc, tab.pendingUrl);
@@ -9365,6 +9380,8 @@ function createWindow() {
     });
   });
   mainWindow.on('resize', layout);
+  mainWindow.on('blur', closeBrowserMenu);
+  mainWindow.on('hide', closeBrowserMenu);
   mainWindow.on('move', () => {
     if (suggestOpen) raiseSuggestOverlay();
     if (autofillOpen) raiseAutofillOverlay();
@@ -10160,6 +10177,10 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('schai:browser-menu', async (_e, opts = null) => {
+    if (!mainWindow || mainWindow.isDestroyed() || uiOverlay === 'prompt') return false;
+    hideSuggestOverlay();
+    hideAutofillOverlay();
+    closeBrowserMenu();
     // Native menu sits above WebContentsView — no darkening / clipping.
     const menu = Menu.buildFromTemplate([
       {
@@ -10237,14 +10258,25 @@ function registerIpc() {
         },
       },
     ]);
-    const popup = { window: mainWindow };
+    browserMenu = menu;
+    const popup = {
+      window: mainWindow,
+      callback: () => {
+        if (browserMenu === menu) browserMenu = null;
+      },
+    };
     const x = Number(opts?.x);
     const y = Number(opts?.y);
     if (Number.isFinite(x) && Number.isFinite(y)) {
       popup.x = Math.round(x);
       popup.y = Math.round(y);
     }
-    popupChromeMenu(menu, popup);
+    try {
+      popupChromeMenu(menu, popup);
+    } catch (error) {
+      if (browserMenu === menu) browserMenu = null;
+      throw error;
+    }
     return true;
   });
   ipcMain.handle('schai:login-attempt', async (event, payload = {}) => {
@@ -11585,6 +11617,11 @@ function registerIpc() {
     const next = mode === 'panel' || mode === 'prompt' ? mode : null;
     if (uiOverlay === next) return uiOverlay;
     uiOverlay = next;
+    if (next === 'prompt') {
+      closeBrowserMenu();
+      hideSuggestOverlay();
+      hideAutofillOverlay();
+    }
     layout();
     emitState();
     return uiOverlay;

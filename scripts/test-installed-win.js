@@ -138,6 +138,22 @@ async function test() {
     await shell('window.schai.createTab(' + JSON.stringify(address) + ')');
     const tab = await page('/fixture');
     assert.equal(await tab('document.querySelector("h1").textContent'), 'Device 42');
+    await shell('window.schai.bookmarksAdd(' + JSON.stringify({ title: 'Windows bookmark fixture', url: address }) + ')');
+    await shell('document.getElementById("bookmarksSearchBtn").click()');
+    for (let i = 0; i < 40 && !(await shell('document.activeElement?.id === "bookmarksModalSearch"')); i++) await sleep(100);
+    assert.equal(await shell('document.activeElement?.id'), 'bookmarksModalSearch');
+    for (const query of ['bookmark fixture', '/fixture']) {
+      const results = await shell(`(() => {
+        const input = document.getElementById('bookmarksModalSearch');
+        input.value = ${JSON.stringify(query)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return [...document.querySelectorAll('.bm-modal-main strong')].map(item => item.textContent);
+      })()`);
+      assert.deepEqual(results, ['Windows bookmark fixture']);
+    }
+    await shell('document.getElementById("bookmarksModalSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+    assert.equal(await shell('document.activeElement?.id'), 'bookmarksSearchBtn');
+    console.log('PASS bookmark search by title and URL and keyboard focus');
     await shell('window.schai.openSystemAgent()');
     const agent = await page('/renderer/system-agent.html');
     console.log('Local agent opened');

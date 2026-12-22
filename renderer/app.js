@@ -114,7 +114,7 @@ function renderBookmarksBar(state) {
     empty.className = 'bm-empty';
     empty.textContent = 'Закладки появятся здесь — нажмите ☆';
     bookmarksBar.appendChild(empty);
-    syncBookmarksAllBtnReserve();
+    syncBookmarksBarOverflow();
     syncChromeHeight();
     return;
   }
@@ -186,20 +186,13 @@ function renderBookmarksBar(state) {
     wrap.appendChild(del);
     bookmarksBar.appendChild(wrap);
   }
-  syncBookmarksAllBtnReserve();
+  syncBookmarksBarOverflow();
   syncChromeHeight();
 }
 
-function syncBookmarksAllBtnReserve() {
+function syncBookmarksBarOverflow() {
   const row = document.getElementById('bookmarksBarRow');
-  const btn = document.getElementById('bookmarksAllBtn');
-  if (!row || !btn) return;
-  const width = Math.ceil(btn.getBoundingClientRect().width);
-  if (width > 0) row.style.setProperty('--bm-all-btn-width', `${width}px`);
-  const overflowing = Boolean(
-    bookmarksBar && bookmarksBar.scrollWidth > bookmarksBar.clientWidth + 1
-  );
-  row.classList.toggle('is-overflowing', overflowing);
+  row?.classList.toggle('is-overflowing', bookmarksBar.scrollWidth > bookmarksBar.clientWidth + 1);
 }
 
 function bindBookmarksBarScroll() {
@@ -218,7 +211,6 @@ function bindBookmarksBarScroll() {
     },
     { passive: false }
   );
-  bookmarksBar.addEventListener('scroll', () => syncBookmarksAllBtnReserve(), { passive: true });
 }
 
 const CHROME_PROMPT_IDS = [
@@ -1277,22 +1269,28 @@ function renderBookmarksModalList(query) {
   }
 }
 
-async function openBookmarksModal() {
+let bookmarksModalTrigger = null;
+
+async function openBookmarksModal(trigger = null) {
   const root = document.getElementById('bookmarksModal');
   const search = document.getElementById('bookmarksModalSearch');
-  if (!root) return;
+  if (!root || isBookmarksModalOpen()) return;
+  bookmarksModalTrigger = trigger;
   bookmarksModalItems = (await window.schai.bookmarksList().catch(() => [])) || [];
+  if (isBookmarksModalOpen()) return;
   if (search) search.value = '';
   renderBookmarksModalList('');
-  void window.schai.setUiOverlay?.('prompt');
   root.classList.remove('hidden');
-  setTimeout(() => search?.focus(), 0);
+  await syncOverlay();
+  if (isBookmarksModalOpen()) search?.focus();
 }
 
 function closeBookmarksModal() {
   const root = document.getElementById('bookmarksModal');
   root?.classList.add('hidden');
   syncOverlay();
+  bookmarksModalTrigger?.focus();
+  bookmarksModalTrigger = null;
 }
 
 function isUrlSuggestOpen() {
@@ -1352,23 +1350,19 @@ function syncOverlay() {
     isDialogOpen('externalProtocolDialog') ||
     isDialogOpen('offlineDialog')
   ) {
-    void window.schai.setUiOverlay?.('prompt');
-    return;
+    return window.schai.setUiOverlay?.('prompt');
   }
   const prompt = document.getElementById('textPrompt');
   if (prompt && !prompt.classList.contains('hidden')) {
-    void window.schai.setUiOverlay?.('prompt');
-    return;
+    return window.schai.setUiOverlay?.('prompt');
   }
   if (isBookmarksModalOpen()) {
-    void window.schai.setUiOverlay?.('prompt');
-    return;
+    return window.schai.setUiOverlay?.('prompt');
   }
   if (currentPanel) {
-    void window.schai.setUiOverlay?.('panel');
-    return;
+    return window.schai.setUiOverlay?.('panel');
   }
-  void window.schai.setUiOverlay?.(null);
+  return window.schai.setUiOverlay?.(null);
 }
 
 function isDialogOpen(id) {
@@ -3523,9 +3517,11 @@ function bindFindAndBookmarksUi() {
       : `${result.activeMatchOrdinal || 0} из ${result.matches}`;
   });
 
-  document.getElementById('bookmarksAllBtn')?.addEventListener('click', () => {
-    void openBookmarksModal();
-  });
+  for (const id of ['bookmarksAllBtn', 'bookmarksSearchBtn']) {
+    document.getElementById(id)?.addEventListener('click', (event) => {
+      void openBookmarksModal(event.currentTarget);
+    });
+  }
   document.getElementById('bookmarksModalClose')?.addEventListener('click', () => closeBookmarksModal());
   document.getElementById('bookmarksModal')?.addEventListener('click', (event) => {
     if (event.target?.id === 'bookmarksModal') closeBookmarksModal();
@@ -4026,6 +4022,7 @@ function bind() {
 
   document.getElementById('menuBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
+    hideUrlSuggest();
     // Don't let onboarding/mask backdrops sit on top of the menu.
     document.getElementById('importOnboarding')?.classList.add('hidden');
     document.getElementById('maskSuggestion')?.classList.add('hidden');
@@ -4444,7 +4441,7 @@ async function init() {
   bind();
   bindWidthResizers();
   bindBookmarksBarScroll();
-  syncBookmarksAllBtnReserve();
+  syncBookmarksBarOverflow();
   // Never leave import/mask overlays blocking menus after reload.
   document.getElementById('importOnboarding')?.classList.add('hidden');
   document.getElementById('maskSuggestion')?.classList.add('hidden');
@@ -4465,7 +4462,7 @@ async function init() {
   }
   window.addEventListener('resize', () => {
     syncChromeHeight();
-    syncBookmarksAllBtnReserve();
+    syncBookmarksBarOverflow();
     syncAccordionOverflow();
     if (latestState) renderDevToolsResizer(latestState);
     if (isUrlSuggestOpen()) syncNativeSuggestOverlay();

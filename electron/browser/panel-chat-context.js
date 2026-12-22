@@ -14,14 +14,20 @@ function installPanelChatContext() {
   }
 
   const composer = '[data-composer-input="true"]';
+  const contextTimeoutMs = 1800;
   let prepared = null;
+
+  function readContext(question) {
+    return Promise.resolve().then(() => window.schaiBrowser?.contextForQuestion?.(question)).catch(() => null);
+  }
+
   function prepare(text) {
     const question = String(text || '').trim().slice(0, 4000);
     if (!question) return;
     prepared = {
       question,
       at: Date.now(),
-      context: Promise.resolve(window.schaiBrowser?.contextForQuestion?.(question)).catch(() => null),
+      context: readContext(question),
     };
   }
 
@@ -40,34 +46,40 @@ function installPanelChatContext() {
   window.fetch = async function (input, init) {
     let rewritten = init;
     try {
-      const url = new URL(typeof input === 'string' ? input : input?.url || input, location.href);
-      if (url.origin === location.origin && chatPaths.has(url.pathname) &&
-          String(init?.method).toUpperCase() === 'POST' && typeof init.body === 'string') {
-        const body = JSON.parse(init.body);
+      const requestInput = input instanceof Request ? input : null;
+      const url = new URL(requestInput?.url || input, location.href);
+      const method = String(init?.method ?? requestInput?.method).toUpperCase();
+      const signal = init?.signal ?? requestInput?.signal;
+      if (url.origin === location.origin && chatPaths.has(url.pathname) && method === 'POST' && !signal?.aborted) {
+        const rawBody = init?.body ?? (requestInput ? await requestInput.clone().text() : null);
+        if (typeof rawBody !== 'string') return request.call(this, input, init);
+        const body = JSON.parse(rawBody);
         const latest = Array.isArray(body.messages) ? body.messages.at(-1) : null;
         const question = withoutAutomaticSearch(
           latest?.role === 'user' ? String(latest.content || '') : typeof body.text === 'string' ? body.text : '',
         ).slice(0, 4000);
-        let timer;
-        const maxWait = new Promise((resolve) => { timer = setTimeout(resolve, 1800); });
-        let page;
-        try {
-          if (question) {
-            const fromComposer = prepared?.question === question && Date.now() - prepared.at < 60_000;
+        if (question) {
+          const fromComposer = prepared?.question === question && Date.now() - prepared.at < contextTimeoutMs;
+          const context = fromComposer ? prepared.context : readContext(question);
+          if (prepared?.question === question) prepared = null;
+          let timer;
+          const maxWait = new Promise((resolve) => { timer = setTimeout(resolve, contextTimeoutMs); });
+          let page;
+          try {
             page = await Promise.race([
-              fromComposer ? prepared.context : window.schaiBrowser?.contextForQuestion?.(question),
+              context,
               maxWait,
             ]);
+          } finally {
+            clearTimeout(timer);
           }
-        } finally {
-          clearTimeout(timer);
-        }
-        if (page?.block && !init.signal?.aborted) {
-          const content = (value) => withoutAutomaticSearch(String(value)) + '\n\n' + page.block;
-          if (typeof body.text === 'string') body.text = content(body.text);
-          if (latest?.role === 'user') latest.content = content(latest.content);
-          if (!page.keepWebSearch) body.webSearch = false;
-          rewritten = { ...init, body: JSON.stringify(body) };
+          if (page?.block && !signal?.aborted) {
+            const content = (value) => withoutAutomaticSearch(String(value)) + '\n\n' + page.block;
+            if (typeof body.text === 'string') body.text = content(body.text);
+            if (latest?.role === 'user') latest.content = content(latest.content);
+            if (!page.keepWebSearch) body.webSearch = false;
+            rewritten = { ...init, body: JSON.stringify(body) };
+          }
         }
       }
     } catch {

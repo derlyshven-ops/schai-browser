@@ -579,6 +579,9 @@ test('normal references to an open article, document, or text request desktop pa
     'Возьми из открытой публикации два примера.',
     'Find the code in the article I have open.',
     'What examples are in this document?',
+    'У меня открыт сайт.. посмотри услуги на нем, какие мне выбрать для качественного сео продвижения?',
+    'У меня открыта вкладка, какие услуги там доступны?',
+    'Страница сейчас открыта, какой у неё адрес?',
   ];
   for (const phrase of phrases) assert.equal(questionUsesPage(phrase, ''), true, phrase);
 
@@ -587,9 +590,54 @@ test('normal references to an open article, document, or text request desktop pa
     'Напиши статью о том, как открыть сайт.',
     'Что означает статья 159 УК РФ?',
     'Проверь правописание этого слова.',
+    'У меня открыт счёт в банке. Объясни, как настроить уведомления.',
     'Find a new article about Android.',
   ];
   for (const phrase of unrelated) assert.equal(questionUsesPage(phrase, ''), false, phrase);
+});
+
+test('sidebar attaches current page context once per send for URL and Request inputs', async () => {
+  const { runInNewContext } = require('node:vm');
+  const { installPanelChatContext } = require('../electron/browser/panel-chat-context');
+  const { questionUsesPage, formatPageContextBlock } = require('../electron/browser/page-read-intent');
+  const sent = [];
+  const question = 'У меня открыт сайт. Посмотри услуги на нём.';
+  const location = new URL('https://schai.ru/persona-gpt');
+  let tab = 'first';
+  let reads = 0;
+  const window = {
+    fetch: async (input, init) => sent.push(JSON.parse(init?.body || await input.text())),
+    addEventListener(type, handler) { this[type] = handler; },
+    schaiBrowser: {
+      contextForQuestion(text) {
+        reads += 1;
+        if (!questionUsesPage(text, '')) return null;
+        return { block: formatPageContextBlock({ url: `https://example.org/${tab}`, textPreview: tab }) };
+      },
+    },
+  };
+  runInNewContext(`(${installPanelChatContext.toString()})()`, {
+    window, location, URL, Request, setTimeout, clearTimeout,
+    document: { addEventListener() {} },
+  });
+
+  const path = '/api/persona-gpt/chat-stream';
+  const init = { method: 'POST', body: JSON.stringify({ text: question, webSearch: true }) };
+  window['schai:desktop-ask']({ detail: { text: question } });
+  await window.fetch(path, init);
+  assert.equal(reads, 1);
+  assert.match(sent[0].text, /example\.org\/first/);
+  assert.equal(sent[0].webSearch, false);
+
+  tab = 'second';
+  await window.fetch(new Request(new URL(path, location), init));
+  assert.equal(reads, 2);
+  assert.match(sent[1].text, /example\.org\/second/);
+  assert.doesNotMatch(sent[1].text, /example\.org\/first/);
+
+  const unrelated = 'Напиши письмо клиенту';
+  await window.fetch(path, { method: 'POST', body: JSON.stringify({ text: unrelated, webSearch: true }) });
+  assert.deepEqual(sent[2], { text: unrelated, webSearch: true });
 });
 
 test('Yandex AI Studio sends the selected project and binds credentials to it', async (context) => {
