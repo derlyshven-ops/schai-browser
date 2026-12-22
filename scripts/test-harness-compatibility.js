@@ -95,6 +95,119 @@ test('CSV tools agree on columns with decimal commas and quoted comments', async
   assert.deepEqual(tsv.rows[1], ['A', 'two, commas, here']);
 });
 
+test('Excel rollback restores the correct workbook after same-second writes to identically named files', async (context) => {
+  const workspace = await tempDirectory(context);
+  const { executeTool } = require('../electron/agent/tools');
+  const { xlsxCreate } = require('../electron/agent/office-docs');
+  const modelContext = { toolProfile: 'system', workspace, userDataPath: workspace };
+  const north = path.join('north', 'report.xlsx');
+  const south = path.join('south', 'report.xlsx');
+  const original = new Map();
+  for (const [file, region, actual] of [[north, 'Север', 900], [south, 'Юг', 750]]) {
+    const contents = xlsxCreate([{ name: 'Отчёт', rows: [['Регион', 'План', 'Факт', 'Отклонение'], [region, 1000, actual, '=C2-B2']] }]).toBuffer();
+    await fs.mkdir(path.dirname(path.join(workspace, file)));
+    await fs.writeFile(path.join(workspace, file), contents);
+    original.set(file, contents);
+    const initial = await executeTool('sheet_read', { file, range: 'C2:D2' }, modelContext);
+    assert.match(initial.text, new RegExp(`C2=${actual} \\| D2=${actual - 1000} ƒ`));
+  }
+  context.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-23T00:45:00Z') });
+
+  await assert.rejects(executeTool('sheet_write', { file: north, start_cell: 'D2', values: [[120]] }, modelContext), /формулы/);
+  assert.deepEqual(await fs.readFile(path.join(workspace, north)), original.get(north));
+
+  for (const [file, actual] of [[north, 1120], [south, 1260]]) {
+    const written = await executeTool('sheet_write', { file, start_cell: 'C2', values: [[actual]] }, modelContext);
+    assert.match(written.text, /^✅/u);
+    const checked = await executeTool('sheet_read', { file, range: 'C2:D2' }, modelContext);
+    assert.match(checked.text, new RegExp(`C2=${actual} \\| D2=${actual - 1000}`));
+    const formula = await executeTool('sheet_read', { file, range: 'D2', formulas: true }, modelContext);
+    assert.match(formula.text, /D2==C2-B2/);
+  }
+  await executeTool('sheet_undo', { file: north }, modelContext);
+  assert.ok((await fs.readFile(path.join(workspace, north))).equals(original.get(north)), 'Undo restored the north workbook byte for byte');
+  const restored = await executeTool('sheet_read', { file: north, range: 'C2:D2' }, modelContext);
+  assert.match(restored.text, /C2=900 \| D2=-100 ƒ/);
+  const southBeforeUndo = await executeTool('sheet_read', { file: south, range: 'C2' }, modelContext);
+  assert.match(southBeforeUndo.text, /C2=1260/);
+  await executeTool('sheet_undo', { file: south }, modelContext);
+  assert.ok((await fs.readFile(path.join(workspace, south))).equals(original.get(south)), 'Undo restored the south workbook byte for byte');
+  await assert.rejects(executeTool('sheet_undo', { file: south }, modelContext), /Отменять нечего/);
+});
+
+test('table write status reflects readback for XLSX and CSV', async (context) => {
+  const workspace = await tempDirectory(context);
+  const { executeTool } = require('../electron/agent/tools');
+  const { xlsxCreate } = require('../electron/agent/office-docs');
+  const { resultIssue } = require('../electron/agent/command-outcome');
+  const modelContext = { toolProfile: 'system', workspace, userDataPath: workspace };
+  const book = xlsxCreate([{ name: 'Отчёт', rows: [['Статус'], ['Оплачен']] }]).toBuffer();
+  await fs.writeFile(path.join(workspace, 'report.xlsx'), book);
+  await fs.writeFile(path.join(workspace, 'report.csv'), 'Статус,Факт\nОплачен,900\n');
+
+  const mismatch = await executeTool('sheet_write', { file: 'report.xlsx', start_cell: 'A2', values: [['Оплачен\u0001']] }, modelContext);
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.text, /Не совпало после перечитывания/);
+  assert.ok(resultIssue('sheet_write', mismatch));
+  await executeTool('sheet_undo', { file: 'report.xlsx' }, modelContext);
+  assert.ok((await fs.readFile(path.join(workspace, 'report.xlsx'))).equals(book));
+
+  const literal = await executeTool('sheet_write', { file: 'report.csv', start_cell: 'A2', values: [['=Оплачен']] }, modelContext);
+  assert.equal(literal.ok, true);
+  assert.equal(resultIssue('sheet_write', literal), '');
+  assert.match(await fs.readFile(path.join(workspace, 'report.csv'), 'utf8'), /^=Оплачен,900$/m);
+});
+
+test('a denied or cancelled table confirmation leaves the file unchanged and does not authorize a retry', async (context) => {
+  const workspace = await tempDirectory(context);
+  const source = `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const workspace = process.argv[1];
+    const file = require('node:path').join(workspace, 'data.csv');
+    const original = 'Статус,Факт\\nОплачен,900\\n';
+    fs.writeFileSync(file, original);
+    delete process.env.SCHAI_E2E;
+    delete process.env.SCHAI_AUTO_ALLOW;
+    let respond, prompts = 0;
+    require.cache[require.resolve('electron')] = { exports: {
+      BrowserWindow: { getFocusedWindow: () => null },
+      dialog: { showMessageBox: async (_window, options) => {
+        prompts += 1;
+        assert.match(options.detail, /B2/);
+        return { response: respond() };
+      } },
+    } };
+    const {runToolStep} = require('./electron/agent/orchestrator');
+    const step = {tool:'sheet_write', args:{file, start_cell:'B2', values:[[1120]]}};
+    const run = (signal) => runToolStep({
+      step, ctx:{toolProfile:'system', workspace, userDataPath:workspace, signal}, onEvent() {},
+    });
+    (async () => {
+      respond = () => 1;
+      assert.equal((await run(new AbortController().signal)).error, 'denied');
+      assert.equal(fs.readFileSync(file, 'utf8'), original);
+      const controller = new AbortController();
+      respond = () => { controller.abort(); return 0; };
+      await assert.rejects(run(controller.signal), /aborted/i);
+      assert.equal(fs.readFileSync(file, 'utf8'), original);
+      respond = () => 0;
+      assert.equal((await run(new AbortController().signal)).result.changed, true);
+      assert.equal(prompts, 3);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'Статус,Факт\\nОплачен,1120\\n');
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  const child = spawn(process.execPath, ['-e', source, workspace], {
+    cwd: path.join(__dirname, '..'), stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  await new Promise((resolve, reject) => {
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr)));
+  });
+});
+
 test('external profiles migrate legacy storage and keep keys independent', async (context) => {
   const dir = await tempDirectory(context);
   const requests = [];

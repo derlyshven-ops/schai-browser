@@ -1637,7 +1637,9 @@ async function runToolStep({ step, ctx, onEvent }) {
       auto: approval === 'auto',
       remember: !dangerous,
       dangerous,
+      signal: ctx.signal,
     });
+    throwIfAborted(ctx);
     userApproved = allowed && !autoPass && !/^(1|true)$/.test(String(process.env.SCHAI_AUTO_ALLOW || ''));
     if (!allowed) {
       onEvent({
@@ -1665,6 +1667,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
   }
 
+  throwIfAborted(ctx);
   try {
     ctx.onEvent = onEvent;
     const result = await executeTool(step.tool, execArgs, ctx);

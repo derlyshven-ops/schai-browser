@@ -763,7 +763,19 @@ function xlsxCreate(sheets) {
       .join('')}</sheets><calcPr fullCalcOnLoad="1"/></workbook>`
   );
   pkg.set('xl/styles.xml', XLSX_STYLES);
-  list.forEach((s, i) => pkg.set(`xl/worksheets/sheet${i + 1}.xml`, sheetXmlFromRows(s.rows, { boldHeader: s.header })));
+  let hasFormulas = false;
+  list.forEach((s, i) => {
+    const xml = sheetXmlFromRows(s.rows, { boldHeader: s.header });
+    hasFormulas ||= xml.includes('<f>');
+    pkg.set(`xl/worksheets/sheet${i + 1}.xml`, xml);
+  });
+  if (hasFormulas) {
+    try {
+      recalc(pkg);
+    } catch {
+      // The workbook already requests a full recalculation when Excel opens it.
+    }
+  }
   return pkg;
 }
 
@@ -1259,7 +1271,8 @@ function writeWithBackup(buf, { target, original, backupDir, overwrite = true })
   if (!overwrite) dest = freeName(target);
   if (original && fs.existsSync(original) && path.resolve(dest) === path.resolve(original) && backupDir) {
     fs.mkdirSync(backupDir, { recursive: true });
-    backup = path.join(backupDir, `${stamp()}-${path.basename(original)}`);
+    const versionDir = fs.mkdtempSync(path.join(backupDir, `${stamp()}-`));
+    backup = path.join(versionDir, path.basename(original));
     fs.copyFileSync(original, backup);
   }
   const tryWrite = (file) => {

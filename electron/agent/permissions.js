@@ -76,7 +76,8 @@ function isDangerousStep(tool, args = {}) {
   return false;
 }
 
-async function askPermission(win, { title, detail, diff, toolName, defaultAllow, auto, dangerous, remember = true } = {}) {
+async function askPermission(win, { title, detail, diff, toolName, defaultAllow, auto, dangerous, remember = true, signal } = {}) {
+  if (signal?.aborted) return false;
   // Only the dedicated E2E profile may skip OS dialogs.
   if (process.env.SCHAI_E2E === '1' && ['1', 'true'].includes(process.env.SCHAI_AUTO_ALLOW)) {
     return true;
@@ -113,7 +114,7 @@ async function askPermission(win, { title, detail, diff, toolName, defaultAllow,
     detail: messageDetail + '\n\nВы всегда решаете, что можно делать.',
     noLink: true,
   });
-  const ok = result.response === 0;
+  const ok = !signal?.aborted && result.response === 0;
   // Запоминаем только «Разрешить». Отказ раньше тоже запоминался до перезапуска приложения,
   // и все следующие правки того же файла молча отклонялись в ту же секунду (15.10.2026).
   if (ok && remember) sessionAllows.set(key, true);

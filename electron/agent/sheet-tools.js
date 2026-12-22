@@ -598,12 +598,13 @@ function localWrite(ref, { sheet, startCell, values, mode, overwriteFormulas }, 
     row.forEach((v, j) => {
       const cell = (after.grid[startRow + i] || [])[startCol + j];
       const want = v == null ? '' : String(v);
-      const got = want.startsWith('=') ? cell?.f || '' : text(cell);
+      const got = src.kind !== 'csv' && want.startsWith('=') ? cell?.f || '' : text(cell);
       const okNum = typeof v === 'number' && (cell?.raw === v || toNumber(got) === v);
       if (!(got === want || okNum || (want === '' && !cell))) bad.push(`${col(startCol + j)}${startRow + i + 1}: ждали «${want.slice(0, 30)}», в файле «${String(got).slice(0, 30)}»`);
     })
   );
   return {
+    ok: bad.length === 0,
     text:
       `${bad.length ? '❌' : '✅'} Записано в «${src.name}»!${a1}: ${cells} ячеек${overwritten ? `, из них ${overwritten} были непустыми` : ''}. Файл: ${saved.path}` +
       `${saved.fallback ? `\n${saved.fallback}` : ''}${saved.backup ? '\nПрежняя версия сохранена — откат: sheet_undo.' : ''}` +
