@@ -23,6 +23,32 @@ async function tempDirectory(context) {
   return dir;
 }
 
+test('read_file honors explicit line ranges in text and Markdown documents', async (context) => {
+  const dir = await tempDirectory(context);
+  const { executeTool } = require('../electron/agent/tools');
+  const modelContext = { toolProfile: 'system', workspace: dir };
+  const text = 'Первая строка\r\nВторая строка\r\nТретья строка';
+  for (const extension of ['txt', 'md']) {
+    const name = 'notes.' + extension;
+    await fs.writeFile(path.join(dir, name), text);
+    const preview = await executeTool('read_file', { path: name }, modelContext);
+    assert.equal(preview.kind, extension);
+    assert.equal(preview.content, text);
+
+    const page = await executeTool('read_file', { path: name, offset: 2, limit: 1 }, modelContext);
+    assert.equal(page.content, 'Вторая строка');
+    assert.equal(page.offset, 2);
+    assert.equal(page.returnedLines, 1);
+    assert.equal(page.totalLines, 3);
+    assert.equal(page.truncated, true);
+  }
+
+  await fs.writeFile(path.join(dir, 'large.txt'), 'short line\n'.repeat(64_000) + 'last line');
+  const last = await executeTool('read_file', { path: 'large.txt', offset: 64_001, limit: 1 }, modelContext);
+  assert.equal(last.content, 'last line');
+  assert.equal(last.truncated, false);
+});
+
 test('external profiles migrate legacy storage and keep keys independent', async (context) => {
   const dir = await tempDirectory(context);
   const requests = [];

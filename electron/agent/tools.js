@@ -2141,7 +2141,9 @@ async function executeTool(name, args, ctx) {
     }
     case 'read_file': {
       const filePath = assertReadablePath(expandUserPath(args.path, workspace), workspace);
-      if (docReader.isDocumentPath(filePath)) {
+      const extension = path.extname(filePath).toLowerCase();
+      const paginatedText = (args.offset != null || args.limit != null) && ['.txt', '.md'].includes(extension);
+      if (!paginatedText && docReader.isDocumentPath(filePath)) {
         const doc = await docReader.readDocumentFile(filePath, { maxRows: args.maxRows });
         return {
           path: filePath,
@@ -2151,7 +2153,8 @@ async function executeTool(name, args, ctx) {
         };
       }
       const stat = await fs.stat(filePath);
-      if (stat.size > 512 * 1024) throw new Error('Файл слишком большой (лимит 512 КБ).');
+      const maxKiB = paginatedText ? 8 * 1024 : 512;
+      if (stat.size > maxKiB * 1024) throw new Error(`Файл слишком большой (лимит ${maxKiB} КБ).`);
       const raw = await fs.readFile(filePath);
       if (docReader.looksBinary(raw)) {
         // Незнакомый двоичный формат — пробуем вытащить текст через Quick Look macOS.
