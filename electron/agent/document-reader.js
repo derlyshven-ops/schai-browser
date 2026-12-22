@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
+const { parseDelimited, detectDelimiter } = require('./delimited');
 
 const DOC_EXT = new Set([
   '.xlsx',
@@ -338,14 +339,10 @@ function readDocxBuffer(buf) {
   }
 }
 
-function parseDelimited(text, sep) {
-  const lines = String(text || '')
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .filter((l) => l.length);
-  const rows = lines.slice(0, 200).map((line) => line.split(sep));
+function readDelimitedDocument(text, extension) {
+  const rows = parseDelimited(text, detectDelimiter(text, extension), { maxRows: 200, skipBlankLines: true });
   return {
-    kind: sep === '\t' ? 'tsv' : 'csv',
+    kind: extension.slice(1),
     rows,
     preview: rows.map((r) => r.join('\t')).join('\n').slice(0, 20000),
     rowCount: rows.length,
@@ -361,8 +358,7 @@ function readDocumentFromBuffer(buf, filePath, opts = {}) {
     const text = extractPdfText(buf);
     return { kind: 'pdf', text, preview: text };
   }
-  if (ext === '.csv') return parseDelimited(buf.toString('utf8'), ',');
-  if (ext === '.tsv') return parseDelimited(buf.toString('utf8'), '\t');
+  if (ext === '.csv' || ext === '.tsv') return readDelimitedDocument(buf.toString('utf8'), ext);
   if (ext === '.json') {
     const raw = buf.toString('utf8');
     try {

@@ -49,6 +49,52 @@ test('read_file honors explicit line ranges in text and Markdown documents', asy
   assert.equal(last.truncated, false);
 });
 
+test('CSV tools agree on columns with decimal commas and quoted comments', async (context) => {
+  const workspace = await tempDirectory(context);
+  const { executeTool } = require('../electron/agent/tools');
+  const modelContext = { toolProfile: 'system', workspace };
+  const file = 'report.csv';
+  const note = '"Пакет, тариф, план, факт, оплата, сверка, учёт"';
+  const csv = [
+    '\uFEFFКанал;Статус;Выручка;Клики;Показы;Комментарий',
+    'Север;Оплачен;1200,50;15;300;"Пакет, тариф, ""сверка""\r\nучёт"',
+    `Север;Оплачен;300,00;10;200;${note}`,
+    `Юг;Оплачен;950,25;2;100;${note}`,
+    `Запад;Оплачен;0,00;0;0;${note}`,
+    `Юг;Отменён;5000,00;100;100;${note}`,
+    `Итого;Оплачен;99999,00;999;999;${note}`,
+  ].join('\r\n');
+  await fs.writeFile(path.join(workspace, file), csv);
+
+  const doc = await executeTool('read_document', { path: file }, modelContext);
+  assert.deepEqual(doc.rows[1], ['Север', 'Оплачен', '1200,50', '15', '300', 'Пакет, тариф, "сверка"\r\nучёт']);
+  const overview = await executeTool('sheet_overview', { file }, modelContext);
+  assert.match(overview.text, /строк данных 5, шапка в строке 1/);
+  assert.match(overview.text, /C: «Выручка»/);
+  const read = await executeTool('sheet_read', { file, range: 'C2:E2' }, modelContext);
+  assert.match(read.text, /C2=1200,50 \| D2=15 \| E2=300/);
+  const query = await executeTool('sheet_query', { file, query: {
+    filters: [{ column: 'Статус', op: '=', value: 'Оплачен' }],
+    group_by: ['Канал'],
+    aggregates: [
+      { fn: 'sum', column: 'Выручка', as: 'Выручка' },
+      { fn: 'ratio', column: 'Клики', of: 'Показы', as: 'CTR' },
+    ],
+  } }, modelContext);
+  assert.match(query.text, /\| Север \| 2 \| 1\s500,5 \| 0,05 \(=5%\) \|/);
+  assert.match(query.text, /\| Юг \| 1 \| 950,25 \| 0,02 \(=2%\) \|/);
+  assert.match(query.text, /\| Запад \| 1 \| 0 \| — \|/);
+  assert.match(query.text, /ИТОГО по подошедшим строкам: Выручка = 2\s450,75/);
+  assert.match(query.text, /строки «Итого» \(7\) не учитывал/);
+
+  await fs.writeFile(path.join(workspace, 'standard.csv'), 'Name,Note\nA,"two; semicolons; here"\nB,"another; comment; here"\n');
+  const standard = await executeTool('read_document', { path: 'standard.csv' }, modelContext);
+  assert.deepEqual(standard.rows[1], ['A', 'two; semicolons; here']);
+  await fs.writeFile(path.join(workspace, 'sample.tsv'), 'Name\tNote\nA\t"two, commas, here"\n');
+  const tsv = await executeTool('read_document', { path: 'sample.tsv' }, modelContext);
+  assert.deepEqual(tsv.rows[1], ['A', 'two, commas, here']);
+});
+
 test('external profiles migrate legacy storage and keep keys independent', async (context) => {
   const dir = await tempDirectory(context);
   const requests = [];

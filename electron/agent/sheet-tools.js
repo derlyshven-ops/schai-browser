@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const office = require('./office-docs');
+const { parseDelimited, detectDelimiter } = require('./delimited');
 
 const LOCAL_EXT = /\.(xlsx|xlsm|csv|tsv|xls|numbers|ods)$/i;
 const MAX_TEXT = 30000;
@@ -55,51 +56,11 @@ function resolveFile(ud, file, expand, hints = {}) {
 
 // ── чтение локальной таблицы ─────────────────────────────────────────────────────────────────
 
-function parseDelimited(text, sep) {
-  const rows = [];
-  let row = [];
-  let cur = '';
-  let q = false;
-  const s = String(text || '').replace(/^﻿/, '');
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i];
-    if (q) {
-      if (ch === '"' && s[i + 1] === '"') {
-        cur += '"';
-        i += 1;
-      } else if (ch === '"') q = false;
-      else cur += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === sep) {
-      row.push(cur);
-      cur = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && s[i + 1] === '\n') i += 1;
-      row.push(cur);
-      rows.push(row);
-      row = [];
-      cur = '';
-    } else cur += ch;
-  }
-  if (cur !== '' || row.length) {
-    row.push(cur);
-    rows.push(row);
-  }
-  return rows;
-}
-
-function detectSep(text, ext) {
-  if (/\.tsv$/i.test(ext)) return '\t';
-  const head = String(text).split(/\r?\n/).slice(0, 5).join('\n');
-  const score = (c) => (head.match(new RegExp(c === '\t' ? '\t' : `\\${c}`, 'g')) || []).length;
-  return ['\t', ';', ','].sort((a, b) => score(b) - score(a))[0];
-}
-
 /** → { name, sheets, grid[r][c]={shown,raw,f}, kind, commaDecimal } */
 function loadLocal(filePath, sheet) {
   if (/\.(csv|tsv)$/i.test(filePath)) {
     const text = fs.readFileSync(filePath, 'utf8');
-    const sep = detectSep(text, filePath);
+    const sep = detectDelimiter(text, path.extname(filePath));
     const rows = parseDelimited(text, sep);
     const grid = rows.map((r) => r.map((v) => (v === '' ? undefined : { shown: v, raw: v, f: '' })));
     return { name: path.basename(filePath), sheets: [path.basename(filePath)], grid, kind: 'csv', sep, commaDecimal: sep === ';' };
