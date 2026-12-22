@@ -62,6 +62,42 @@ test('do not send two precomputed clicks before seeing updated references',()=>{
   const batch=splitDependentBatch([{name:'browser_click'},{name:'browser_click'}]);
   assert.equal(batch.run.length,1);assert.equal(batch.deferred.length,1);
 });
+test('page text reads current frames and discards data collected during navigation', async () => {
+  const { browserPageText } = require('../electron/browser/page-agent');
+  let url = 'https://example.org/archive';
+  let frameText = 'Ноябрь: 7340 ₽';
+  let navigateDuringRead = false;
+  const frame = {
+    url: 'https://prices.example.net/current',
+    isDestroyed: () => false,
+    async executeJavaScript() {
+      if (navigateDuringRead) url = 'https://example.org/december';
+      return { url: this.url, title: 'Тарифы', text: frameText };
+    },
+  };
+  const mainFrame = {};
+  mainFrame.framesInSubtree = [mainFrame, frame];
+  const webContents = {
+    mainFrame,
+    getURL: () => url,
+    isDestroyed: () => false,
+    isLoadingMainFrame: () => false,
+    async executeJavaScript() { return { url, title: 'Прайс', text: 'Услуги компании' }; },
+  };
+
+  assert.match((await browserPageText(webContents)).text, /7340/);
+  frameText = 'Декабрь: 2520 ₽';
+  const updated = await browserPageText(webContents);
+  assert.match(updated.frameText, /2520/);
+  assert.doesNotMatch(updated.text, /7340/);
+
+  navigateDuringRead = true;
+  await assert.rejects(browserPageText(webContents), /Страница изменилась во время чтения/);
+  mainFrame.framesInSubtree = [mainFrame];
+  const next = await browserPageText(webContents);
+  assert.equal(next.url, 'https://example.org/december');
+  assert.doesNotMatch(JSON.stringify(next), /7340|2520|prices.example.net/);
+});
 test('false denial on login resume triggers a fresh read, then one click only',async()=>{
   const refusal='У меня сейчас нет доступного действия для открытия меню';
   assert(deniesControl(refusal));

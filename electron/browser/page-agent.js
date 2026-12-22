@@ -13,7 +13,6 @@ const {
   typePierceRef,
   clearPierceRefs,
   waitForLoad,
-  lastPierceMeta,
 } = require('./cdp-pierce');
 
 const OVERLAY_HOST_ID = 'schai-agent-overlay';
@@ -1557,15 +1556,39 @@ async function browserFill(webContents, fields) {
 }
 
 async function browserPageText(webContents) {
-  const result = await webContents.executeJavaScript(PAGE_TEXT_SCRIPT, true);
-  const pierce = lastPierceMeta(webContents);
-  if (pierce?.texts?.length) {
-    const extra = pierce.texts.join('\n\n').slice(0, 8000);
-    result.frameText = extra;
-    result.text = String(result.text || '').slice(0, 8000) + (extra ? `\n\n${extra}` : '');
-    result.text = String(result.text).slice(0, 16000);
+  const mainFrame = webContents.mainFrame;
+  const result = await webContents.executeJavaScript(PAGE_TEXT_SCRIPT);
+  const assertCurrentPage = () => {
+    if (webContents.isDestroyed() || webContents.mainFrame !== mainFrame || webContents.getURL() !== result.url || webContents.isLoadingMainFrame()) {
+      throw new Error('Страница изменилась во время чтения. Прочитайте вкладку ещё раз.');
+    }
+  };
+  assertCurrentPage();
+  const childFrames = mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame);
+  if (!childFrames.length) return result;
+
+  const pages = new Map();
+  const readFrames = Promise.allSettled(childFrames.map(async (frame) => {
+    const page = await frame.executeJavaScript(PAGE_TEXT_SCRIPT);
+    pages.set(frame, page);
+  }));
+  let timeout;
+  try {
+    await Promise.race([readFrames, new Promise((resolve) => { timeout = setTimeout(resolve, 1800); })]);
+  } finally {
+    clearTimeout(timeout);
   }
-  if (pierce?.iframes?.length) result.iframes = pierce.iframes;
+  assertCurrentPage();
+  const frames = childFrames.filter((frame) => !frame.isDestroyed()).map((frame) => {
+    const page = pages.get(frame);
+    return page && page.url === frame.url ? { ...page, reachable: true } : { url: frame.url, reachable: false };
+  });
+  result.iframes = frames.map(({ title, url, reachable }) => ({ title, url, reachable }));
+  const frameText = frames.map(({ text }) => text).filter(Boolean).join('\n\n').slice(0, 8000);
+  if (frameText) {
+    result.frameText = frameText;
+    result.text = [result.text.slice(0, 8000), frameText].filter(Boolean).join('\n\n').slice(0, 16000);
+  }
   return result;
 }
 

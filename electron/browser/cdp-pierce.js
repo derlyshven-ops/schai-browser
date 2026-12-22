@@ -125,8 +125,6 @@ const FRAME_COLLECT_SCRIPT = `(() => {
 
 /** @type {WeakMap<object, Map<string, object>>} */
 const pierceRefs = new WeakMap();
-/** @type {WeakMap<object, object>} */
-const lastPierce = new WeakMap();
 
 function originOf(url) {
   try {
@@ -265,7 +263,6 @@ function getMap(webContents) {
 
 function clearPierceRefs(webContents) {
   pierceRefs.delete(webContents);
-  lastPierce.delete(webContents);
 }
 
 function inspectPierceRef(webContents, ref) {
@@ -566,7 +563,6 @@ async function collectPierceExtras(webContents, snap = {}) {
       frames: frames.length,
       added: 0,
     };
-    lastPierce.set(webContents, { meta, iframes, texts });
     return {
       items: existing,
       elements: existing,
@@ -615,7 +611,6 @@ async function collectPierceExtras(webContents, snap = {}) {
     axAdded,
     shadowAdded,
   };
-  lastPierce.set(webContents, { meta, iframes, texts });
   return {
     items: merged,
     elements: merged,
@@ -762,10 +757,6 @@ async function waitForLoad(webContents, timeoutMs = 8000) {
   return { ok: true, waited: total, timeout: true };
 }
 
-function lastPierceMeta(webContents) {
-  return lastPierce.get(webContents) || null;
-}
-
 async function evaluateInAllFrames(webContents, expression, { skipMain = false } = {}) {
   const dbg = attachDebugger(webContents);
   await enableDomains(dbg);
@@ -802,7 +793,6 @@ module.exports = {
   cdpClickAt,
   cdpInsertText,
   cdpPressEnter,
-  lastPierceMeta,
   evaluateInAllFrames,
   FRAME_COLLECT_SCRIPT,
 };
