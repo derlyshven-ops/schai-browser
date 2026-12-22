@@ -99,3 +99,12 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+      - name: Save installer for failed smoke tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-failed-test
+          path: dist-win/Schai-*-win-x64-Setup.exe
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 1

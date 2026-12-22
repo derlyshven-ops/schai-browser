@@ -137,7 +137,9 @@ async function test() {
     console.log('Windows browser shell loaded');
     await shell('window.schai.createTab(' + JSON.stringify(address) + ')');
     const tab = await page('/fixture');
-    assert.equal(await tab('document.querySelector("h1").textContent'), 'Device 42');
+    const fixtureHeading = 'document.querySelector("h1")?.textContent ?? ""';
+    for (let i = 0; i < 80 && !(await tab(fixtureHeading)); i++) await sleep(100);
+    assert.equal(await tab(fixtureHeading), 'Device 42', 'The fixture document finished rendering');
     await shell('window.schai.bookmarksAdd(' + JSON.stringify({ title: 'Windows bookmark fixture', url: address }) + ')');
     await shell('document.getElementById("bookmarksSearchBtn").click()');
     for (let i = 0; i < 40 && !(await shell('document.activeElement?.id === "bookmarksModalSearch"')); i++) await sleep(100);
