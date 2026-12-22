@@ -33,6 +33,28 @@ async function main() {
   assert.equal(retry.code, 0);
   assert.equal(retry.stdout.trim(), 'reconnect=ok');
   console.log('PASS saved Schai SSH connection, separate output and error streams, exit code, timeout and reconnect.');
+
+  const created = await run('mktemp -d /tmp/schai-ssh-regression.XXXXXXXX');
+  assert.equal(created.code, 0);
+  const remoteDir = created.stdout.trim();
+  assert.match(remoteDir, /^\/tmp\/schai-ssh-regression\.[a-zA-Z0-9]{8}$/);
+  const remoteFile = `${remoteDir}/probe.sh`;
+  const valid = "printf '%s\\n' 'Schai probe'\n";
+  const sftp = (tool, path, extra = {}) => executeTool(tool, { hostId: target.id, path, ...extra }, context);
+  try {
+    const written = await sftp('sftp_write', remoteFile, { content: valid });
+    assert.equal(written.checked, 'bash -n');
+    const listing = await sftp('sftp_list', remoteDir);
+    assert.deepEqual(listing.items, [{ name: 'probe.sh', type: 'file', path: remoteFile }]);
+    assert.equal((await sftp('sftp_read', remoteFile)).content, valid);
+
+    await assert.rejects(sftp('sftp_write', remoteFile, { content: 'if then\n' }), /Правка отменена: bash -n/);
+    assert.equal((await sftp('sftp_read', remoteFile)).content, valid);
+  } finally {
+    const cleaned = await run(`rm -f -- ${remoteFile} && rmdir -- ${remoteDir}`);
+    assert.equal(cleaned.code, 0, 'Temporary SFTP directory should be removed.');
+  }
+  console.log('PASS SFTP list, read, write, and rollback after an invalid edit.');
 }
 
 main().catch((error) => {
