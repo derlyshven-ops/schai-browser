@@ -13,8 +13,12 @@ on:
       - 'electron/main.js'
       - 'electron/system-agent-preload.js'
       - 'package.json'
+      - 'renderer/app.js'
+      - 'renderer/index.html'
       - 'native/windows-ui.cs'
       - 'scripts/*win*.js'
+      - 'scripts/test-browser-turn.js'
+      - 'scripts/test-harness-compatibility.js'
       - 'scripts/windows-fixture.cs'
       - 'electron/agent/**'
       - 'renderer/system-agent.js'
@@ -50,6 +54,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/test-browser-turn.js scripts/test-harness-compatibility.js
       - run: node scripts/build-win-ui.js --fixture
       - run: node scripts/build-win-ui.js
       - run: node scripts/test-windows-ui.js

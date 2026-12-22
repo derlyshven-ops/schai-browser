@@ -141,10 +141,21 @@ async function test() {
     for (let i = 0; i < 80 && !(await tab(fixtureHeading)); i++) await sleep(100);
     assert.equal(await tab(fixtureHeading), 'Device 42', 'The fixture document finished rendering');
     await shell('window.schai.bookmarksAdd(' + JSON.stringify({ title: 'Windows bookmark fixture', url: address }) + ')');
-    await shell('document.getElementById("bookmarksSearchBtn").click()');
-    for (let i = 0; i < 40 && !(await shell('document.activeElement?.id === "bookmarksModalSearch"')); i++) await sleep(100);
-    assert.equal(await shell('document.getElementById("bookmarksModal").classList.contains("hidden")'), false, 'Bookmark search dialog is visible');
-    assert.equal(await shell('document.activeElement?.id'), 'bookmarksModalSearch');
+    const bookmarkButtonReady = 'document.getElementById("bookmarksSearchBtn")?.disabled === false';
+    for (let i = 0; i < 80 && !(await shell(bookmarkButtonReady)); i++) await sleep(100);
+    assert(await shell(bookmarkButtonReady), 'Bookmark controls are initialized');
+    const openBookmarks = `(() => {
+      document.getElementById('bookmarksSearchBtn').click();
+      return !document.getElementById('bookmarksModal').classList.contains('hidden');
+    })()`;
+    const closeBookmarks = 'document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))';
+    assert(await shell(openBookmarks), 'Bookmark search dialog opens before loading the list');
+    await shell(closeBookmarks);
+    assert(await shell('document.getElementById("bookmarksModal").classList.contains("hidden")'));
+    assert(await shell(openBookmarks), 'Bookmark search opens again after dismissal');
+    const bookmarksReady = 'document.activeElement?.id === "bookmarksModalSearch" && Boolean(document.querySelector(".bm-modal-main"))';
+    for (let i = 0; i < 80 && !(await shell(bookmarksReady)); i++) await sleep(100);
+    assert(await shell(bookmarksReady), 'Bookmark list loaded and the search field received focus');
     for (const query of ['bookmark fixture', '/fixture']) {
       const results = await shell(`(() => {
         const input = document.getElementById('bookmarksModalSearch');

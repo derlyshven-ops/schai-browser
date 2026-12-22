@@ -1210,7 +1210,7 @@ function renderBookmarksModalList(query) {
   if (!items.length) {
     const empty = document.createElement('div');
     empty.className = 'bm-modal-empty';
-    empty.textContent = bookmarksModalItems.length ? 'Ничего не найдено' : 'Закладок пока нет';
+    empty.textContent = bookmarksModalRequest ? 'Загрузка закладок…' : bookmarksModalItems.length ? 'Ничего не найдено' : 'Закладок пока нет';
     list.appendChild(empty);
     return;
   }
@@ -1270,23 +1270,32 @@ function renderBookmarksModalList(query) {
 }
 
 let bookmarksModalTrigger = null;
+let bookmarksModalRequest = null;
 
 async function openBookmarksModal(trigger = null) {
   const root = document.getElementById('bookmarksModal');
   const search = document.getElementById('bookmarksModalSearch');
   if (!root || isBookmarksModalOpen()) return;
   bookmarksModalTrigger = trigger;
-  bookmarksModalItems = (await window.schai.bookmarksList().catch(() => [])) || [];
-  if (isBookmarksModalOpen()) return;
+  const request = {};
+  bookmarksModalRequest = request;
+  bookmarksModalItems = [];
   if (search) search.value = '';
   renderBookmarksModalList('');
   root.classList.remove('hidden');
+  const load = window.schai.bookmarksList().catch(() => []);
   await syncOverlay();
   if (isBookmarksModalOpen()) search?.focus();
+  const items = await load;
+  if (bookmarksModalRequest !== request) return;
+  bookmarksModalRequest = null;
+  bookmarksModalItems = items || [];
+  renderBookmarksModalList(search?.value || '');
 }
 
 function closeBookmarksModal() {
   const root = document.getElementById('bookmarksModal');
+  bookmarksModalRequest = null;
   root?.classList.add('hidden');
   syncOverlay();
   bookmarksModalTrigger?.focus();
@@ -3518,9 +3527,12 @@ function bindFindAndBookmarksUi() {
   });
 
   for (const id of ['bookmarksAllBtn', 'bookmarksSearchBtn']) {
-    document.getElementById(id)?.addEventListener('click', (event) => {
+    const button = document.getElementById(id);
+    if (!button) continue;
+    button.addEventListener('click', (event) => {
       void openBookmarksModal(event.currentTarget);
     });
+    button.disabled = false;
   }
   document.getElementById('bookmarksModalClose')?.addEventListener('click', () => closeBookmarksModal());
   document.getElementById('bookmarksModal')?.addEventListener('click', (event) => {
@@ -3533,8 +3545,9 @@ function bindFindAndBookmarksUi() {
     void openBookmarksModal();
   });
   window.schai.onBookmarksUpdated?.((items) => {
-    if (!isBookmarksModalOpen()) return;
-    if (Array.isArray(items)) bookmarksModalItems = items;
+    if (!isBookmarksModalOpen() || !Array.isArray(items)) return;
+    bookmarksModalRequest = null;
+    bookmarksModalItems = items;
     renderBookmarksModalList(document.getElementById('bookmarksModalSearch')?.value || '');
   });
 }
