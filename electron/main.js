@@ -11623,6 +11623,7 @@ function registerIpc() {
       hideAutofillOverlay();
     }
     layout();
+    if (process.platform === 'win32' && next === 'prompt') mainWindow?.webContents.focus();
     emitState();
     return uiOverlay;
   });

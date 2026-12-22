@@ -141,6 +141,7 @@ async function test() {
     await shell('window.schai.bookmarksAdd(' + JSON.stringify({ title: 'Windows bookmark fixture', url: address }) + ')');
     await shell('document.getElementById("bookmarksSearchBtn").click()');
     for (let i = 0; i < 40 && !(await shell('document.activeElement?.id === "bookmarksModalSearch"')); i++) await sleep(100);
+    assert.equal(await shell('document.getElementById("bookmarksModal").classList.contains("hidden")'), false, 'Bookmark search dialog is visible');
     assert.equal(await shell('document.activeElement?.id'), 'bookmarksModalSearch');
     for (const query of ['bookmark fixture', '/fixture']) {
       const results = await shell(`(() => {
