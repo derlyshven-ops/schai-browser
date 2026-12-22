@@ -119,6 +119,47 @@ test('read_file honors explicit line ranges in text and Markdown documents', asy
   assert.equal(last.truncated, false);
 });
 
+test('Word tools preserve table values and formatting around empty XML elements', async (context) => {
+  const workspace = await tempDirectory(context);
+  const { executeTool, toolDefs } = require('../electron/agent/tools');
+  const { docxCreate, Pkg } = require('../electron/agent/office-docs');
+  const modelContext = { toolProfile: 'system', workspace, userDataPath: workspace };
+  const file = 'offer.docx';
+  const filepath = path.join(workspace, file);
+  const pkg = docxCreate('# Прайс\n\n| Пакет | Цена |\n| --- | --- |\n| Парус | **2520 ₽** |');
+  let xml = pkg.get('word/document.xml');
+  xml = xml.replace('<w:t xml:space="preserve">2520 ₽</w:t>', '<w:t xml:space="preserve"/><w:t xml:space="preserve">2520 ₽</w:t>');
+  xml = xml.replace('<w:r><w:t xml:space="preserve">Парус', '<w:r/><w:r><w:t xml:space="preserve">Парус');
+  pkg.set('word/document.xml', xml);
+  const original = pkg.toBuffer();
+  await fs.writeFile(filepath, original);
+
+  const found = await executeTool('doc_find', { file, text: '2520 ₽' }, modelContext);
+  assert.match(found.text, /\(T1 R2 C2\): \[\[2520 ₽\]\]/);
+  const table = await executeTool('doc_read', { file, table: 'T1' }, modelContext);
+  assert.match(table.text, /R2: C1=Парус \| C2=2520 ₽/);
+  const paragraphs = await executeTool('doc_read', { file, from: 4, to: 5 }, modelContext);
+  assert.match(paragraphs.text, /¶4 \[T1 R2 C1\]: Парус\n¶5 \[T1 R2 C2\]: \*\*2520 ₽\*\*/);
+
+  const operation = toolDefs().find(({ name }) => name === 'doc_edit').parameters.properties.ops.items;
+  assert.deepEqual(operation.required, ['op']);
+  assert.equal(operation.properties.table.type, 'integer');
+  await assert.rejects(executeTool('doc_edit', { file, ops: [{ replace: { find: '2520 ₽', replace: '2810 ₽' } }] }, modelContext), /ops\[0\]\.op/);
+  assert.ok((await fs.readFile(filepath)).equals(original));
+  await executeTool('doc_edit', { file, ops: [{ op: 'replace', find: '2520 ₽', replace: '2810 ₽' }] }, modelContext);
+  const written = Pkg.load(filepath).get('word/document.xml');
+  assert.match(written, /<w:b\/><w:bCs\/>.*<w:t xml:space="preserve"\/><w:t xml:space="preserve">2810 ₽<\/w:t>/);
+  const changed = await executeTool('doc_read', { file, table: 1 }, modelContext);
+  assert.match(changed.text, /C2=2810 ₽/);
+  await executeTool('doc_undo', { file }, modelContext);
+  assert.ok((await fs.readFile(filepath)).equals(original));
+
+  await assert.rejects(executeTool('doc_read', { file, table: 'Tbogus' }, modelContext), /Номер таблицы/);
+  await assert.rejects(executeTool('doc_read', { file, table: 7 }, modelContext), /Таблицы T7 нет/);
+  await assert.rejects(executeTool('doc_read', { file, from: 1.5 }, modelContext), /диапазон целых номеров/);
+  await assert.rejects(executeTool('doc_read', { file, from: 5, to: 2 }, modelContext), /диапазон целых номеров/);
+});
+
 test('CSV tools agree on columns with decimal commas and quoted comments', async (context) => {
   const workspace = await tempDirectory(context);
   const { executeTool } = require('../electron/agent/tools');

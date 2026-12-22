@@ -785,7 +785,28 @@ function toolDefs() {
         'comment {paragraph|find, text}, remove_comments, accept_changes, reject_changes, toc. Перед сохранением документ проверяется; откат — doc_undo. saveAs — сохранить в другой файл.',
       parameters: {
         type: 'object',
-        properties: { file: { type: 'string', description: 'путь к .docx (или .doc/.rtf/.odt/.pages — через конвертацию в .docx); пусто — открытый/текущий документ' }, ops: { type: 'array', items: { type: 'object' } }, saveAs: { type: 'string' } },
+        properties: {
+          file: { type: 'string', description: 'путь к .docx (или .doc/.rtf/.odt/.pages — через конвертацию в .docx); пусто — открытый/текущий документ' },
+          ops: {
+            type: 'array',
+            items: {
+              type: 'object',
+              description: 'Имя операции передавай в поле op. Для одной ячейки используй {"op":"table_set","table":2,"row":3,"col":1,"text":"Новое значение"}.',
+              required: ['op'],
+              properties: {
+                op: { type: 'string', description: 'Название операции из описания doc_edit, например table_set или replace' },
+                paragraph: { type: 'integer', description: 'Номер исходного абзаца' },
+                table: { type: 'integer', description: 'Номер таблицы из doc_overview' },
+                row: { type: 'integer', description: 'Номер строки из doc_read' },
+                col: { type: 'integer', description: 'Номер ячейки из doc_read' },
+                text: { type: 'string', description: 'Текст для записи или вставки' },
+                find: { type: 'string', description: 'Искомый текст для replace или format' },
+                replace: { type: 'string', description: 'Новый текст для replace' },
+              },
+            },
+          },
+          saveAs: { type: 'string' },
+        },
         required: ['ops'],
       },
       risk: 'high',

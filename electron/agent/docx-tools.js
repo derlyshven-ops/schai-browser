@@ -55,7 +55,7 @@ function tablesOf(xml) {
 }
 
 function cellText(cellXml) {
-  return [...cellXml.matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>|<w:p(?:\s[^>]*)?\/>/g)].map((p) => office.paragraphText(p[0])).join('\n');
+  return office.docxParagraphs(cellXml).map((p) => p.text).join('\n');
 }
 
 function styleMap(pkg) {
@@ -97,8 +97,7 @@ function locator(xml) {
 
 function runsMarkdown(pXml) {
   let out = '';
-  for (const m of pXml.matchAll(/<w:r\b[^>]*>([\s\S]*?)<\/w:r>|<w:hyperlink\b[^>]*>|<\/w:hyperlink>/g)) {
-    if (!m[1]) continue;
+  for (const m of pXml.matchAll(/<w:r(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:r>/g)) {
     const rPr = (/<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(m[1]) || [])[1] || '';
     const bold = /<w:b(?:\s+w:val="(?:1|true|on)")?\s*\/>/.test(rPr);
     const italic = /<w:i(?:\s+w:val="(?:1|true|on)")?\s*\/>/.test(rPr);
@@ -256,16 +255,24 @@ function find(pkg, { text: needle, regex, caseSensitive, limit }) {
 
 function read(pkg, { from, to, table }) {
   const xml = pkg.get('word/document.xml');
-  if (table) {
-    const t = tablesOf(xml)[Number(table) - 1];
-    if (!t) throw new Error(`Таблицы T${table} нет (всего ${tablesOf(xml).length})`);
+  if (table !== undefined) {
+    if (!Number.isInteger(table) || table < 1) throw new Error('Номер таблицы должен быть целым и положительным, например T1.');
+    const tables = tablesOf(xml);
+    const t = tables[table - 1];
+    if (!t) throw new Error(`Таблицы T${table} нет (всего ${tables.length})`);
     const lines = t.rows.map((r, ri) => `R${ri + 1}: ${r.cells.map((c, ci) => `C${ci + 1}=${cellText(c.xml).replace(/\n/g, '⏎').slice(0, 150)}`).join(' | ')}`);
     return `Таблица T${t.n}: ${t.rows.length} строк\n${lines.join('\n')}`;
   }
   const paras = office.docxParagraphs(xml);
   const loc = locator(xml);
-  const a = Math.max(1, Number(from) || 1);
-  const b = Math.min(paras.length, Number(to) || a + 79);
+  const a = Number(from ?? 1);
+  const last = Number(to ?? a + 79);
+  if (!Number.isInteger(a) || !Number.isInteger(last) || a < 1 || last < a) {
+    throw new Error('Укажите диапазон целых номеров абзацев, например from: 2, to: 5.');
+  }
+  if (!paras.length && from == null && to == null) return 'В документе нет абзацев.';
+  office.pickParagraph(paras, a);
+  const b = Math.min(paras.length, last);
   const lines = [];
   for (let i = a; i <= b; i += 1) {
     const p = paras[i - 1];
@@ -939,6 +946,8 @@ async function run(name, args = {}, ctx = {}, { expand } = {}) {
   if (name === 'doc_edit') {
     const ops = Array.isArray(args.ops) ? args.ops : typeof args.ops === 'string' ? JSON.parse(args.ops) : [];
     if (!ops.length) throw new Error('doc_edit: нужны ops (смотри doc_overview / doc_read)');
+    const invalid = ops.findIndex((op) => typeof op?.op !== 'string' || !op.op.trim());
+    if (invalid !== -1) throw new Error(`doc_edit: укажите имя операции в поле ops[${invalid}].op, например {"op":"table_set","table":1,"row":2,"col":3,"text":"Цена"}.`);
     const pkg = office.Pkg.load(ref.file);
     const before = new Map(pkg.entries.map((e) => [e.name, e.data]));
     pkg.set('word/document.xml', markParagraphs(pkg.get('word/document.xml')));

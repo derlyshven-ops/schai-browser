@@ -90,10 +90,10 @@ function docxParagraphs(xml) {
 
 function paragraphText(pXml) {
   let t = '';
-  for (const m of String(pXml).matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:t(?:\s[^>]*)?\/>|<w:tab\/>|<w:br(?:\s[^>]*)?\/>/g)) {
-    if (m[0].startsWith('<w:tab')) t += '\t';
-    else if (m[0].startsWith('<w:br')) t += m[0].includes('page') ? '' : '\n';
-    else t += unesc(m[1] || '');
+  for (const m of String(pXml).matchAll(/<w:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:t>|<w:(tab|br|cr)(?:\s[^>]*)?\/>/g)) {
+    if (m[2] === 'tab') t += '\t';
+    else if (m[2]) t += attrs(m[0])['w:type'] === 'page' ? '' : '\n';
+    else t += unesc(m[1]);
   }
   return t;
 }
@@ -262,7 +262,7 @@ function replaceInXml(xml, find, repl, { all = true, caseInsensitive = false } =
     if (!hay.includes(needle)) return pXml;
     // 1) Внутри одного куска текста — правим на месте, оформление не трогаем.
     let local = 0;
-    const inRun = pXml.replace(/(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/g, (m, a, body, b) => {
+    const inRun = pXml.replace(/(<w:t(?:\s[^>]*)?(?<!\/)>)([\s\S]*?)(<\/w:t>)/g, (m, a, body, b) => {
       if (!all && (count || local)) return m;
       const t = unesc(body);
       const h = caseInsensitive ? t.toLowerCase() : t;
