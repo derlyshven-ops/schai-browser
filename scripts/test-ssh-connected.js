@@ -39,6 +39,7 @@ async function main() {
   const remoteDir = created.stdout.trim();
   assert.match(remoteDir, /^\/tmp\/schai-ssh-regression\.[a-zA-Z0-9]{8}$/);
   const remoteFile = `${remoteDir}/probe.sh`;
+  const oversizedFile = `${remoteDir}/large.sh`;
   const valid = "printf '%s\\n' 'Schai probe'\n";
   const sftp = (tool, path, extra = {}) => executeTool(tool, { hostId: target.id, path, ...extra }, context);
   try {
@@ -50,11 +51,18 @@ async function main() {
 
     await assert.rejects(sftp('sftp_write', remoteFile, { content: 'if then\n' }), /Правка отменена: bash -n/);
     assert.equal((await sftp('sftp_read', remoteFile)).content, valid);
+
+    const generated = await run(`head -c 4194305 /dev/zero > ${oversizedFile}`);
+    assert.equal(generated.code, 0);
+    await assert.rejects(sftp('sftp_write', oversizedFile, { content: 'if then\n' }), /не изменён: не удалось сохранить резервную копию/);
+    const saved = await run(`wc -c < ${oversizedFile}`);
+    assert.equal(saved.code, 0);
+    assert.equal(saved.stdout.trim(), '4194305');
   } finally {
-    const cleaned = await run(`rm -f -- ${remoteFile} && rmdir -- ${remoteDir}`);
+    const cleaned = await run(`rm -f -- ${remoteFile} ${oversizedFile} && rmdir -- ${remoteDir}`);
     assert.equal(cleaned.code, 0, 'Temporary SFTP directory should be removed.');
   }
-  console.log('PASS SFTP list, read, write, and rollback after an invalid edit.');
+  console.log('PASS SFTP list, read, write, rollback after an invalid edit, and protection when a backup cannot be made.');
 }
 
 main().catch((error) => {

@@ -3469,8 +3469,9 @@ async function executeTool(name, args, ctx) {
         remotePath: String(args.path || ''),
         content: args.content,
         sshExec,
-        sftpRead,
+        sftpReadBuffer,
         sftpWrite,
+        sftpUpload,
       });
     }
     default: {

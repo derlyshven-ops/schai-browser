@@ -139,32 +139,48 @@ function shq(text) {
   return `'${String(text).replace(/'/g, "'\\''")}'`;
 }
 
-async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead, sftpWrite }) {
+async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpReadBuffer, sftpWrite, sftpUpload }) {
   const check = remoteCheckCommand(remotePath);
   if (!check) return sftpWrite(host, remotePath, content);
   let prev = null;
   try {
-    prev = await sftpRead(host, remotePath, { maxBytes: 4 * 1024 * 1024, maxChars: 4 * 1024 * 1024 });
-  } catch {
-    prev = null; // файла не было
+    prev = (await sftpReadBuffer(host, remotePath, { maxBytes: 4 * 1024 * 1024 })).buffer;
+  } catch (error) {
+    // SFTP status 2 means the file does not exist. Other read errors leave its state unknown.
+    if (error.code !== 2 && error.code !== 'ENOENT') {
+      throw new Error(`Файл ${remotePath} не изменён: не удалось сохранить резервную копию. ${error.message}`);
+    }
   }
   // Проверщики «всей конфигурации» (nginx, sshd): если конфиг был сломан ещё до правки — не блокируем.
-  let baselineOk = true;
+  let baselineFailed = false;
   if (check.global) {
-    const base = await sshExec(host, `bash -lc ${shq(check.cmd)}`).catch(() => ({ code: 1 }));
-    baselineOk = base.code === 0;
+    const base = await sshExec(host, `bash -lc ${shq(check.cmd)}`).catch(() => null);
+    baselineFailed = Number.isInteger(base?.code) && base.code !== 0;
   }
-  const res = await sftpWrite(host, remotePath, content);
-  const r = await sshExec(host, `bash -c ${shq(check.cmd)}`).catch((e) => ({ code: 1, stdout: '', stderr: String(e.message || e) }));
-  if (r.code === 0 || !baselineOk) return { ...res, checked: check.tool };
-  // Откат.
-  if (prev && typeof prev.content === 'string') await sftpWrite(host, remotePath, prev.content);
-  else await sshExec(host, `rm -f -- '${String(remotePath).replace(/'/g, "'\\''")}'`).catch(() => null);
-  const out = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(0, 8).join('\n');
-  throw new Error(
-    `Правка отменена: ${check.tool} не принял файл ${remotePath} — ${prev ? 'прежнее содержимое возвращено' : 'новый файл удалён'}.\n${out}\n` +
-      'Похоже на несуществующий параметр или ошибку синтаксиса. Проверь имя настройки по документации программы (man, --help, web_search) и повтори.'
-  );
+  let failure;
+  try {
+    const res = await sftpWrite(host, remotePath, content);
+    const result = await sshExec(host, `bash -c ${shq(check.cmd)}`);
+    if (result.code === 0) return { ...res, checked: check.tool };
+    const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim().split('\n').slice(0, 8).join('\n');
+    if (baselineFailed && Number.isInteger(result.code)) {
+      return { ...res, validationWarning: `${check.tool}: проверка завершилась ошибкой и до записи, и после неё.${output ? `\n${output}` : ''}` };
+    }
+    failure = `${check.tool} не принял файл ${remotePath} (код ${result.code ?? 'не получен'}).${output ? `\n${output}` : ''}`;
+  } catch (error) {
+    failure = `Запись или проверка файла ${remotePath} прервалась: ${error.message}`;
+  }
+
+  try {
+    if (prev) await sftpUpload(host, remotePath, prev);
+    else {
+      const removed = await sshExec(host, `rm -f -- ${shq(remotePath)}`);
+      if (removed.code !== 0) throw new Error(removed.stderr?.trim() || `код удаления ${removed.code ?? 'не получен'}`);
+    }
+  } catch (error) {
+    throw new Error(`Не удалось подтвердить откат файла ${remotePath}: ${error.message}\n${failure}`);
+  }
+  throw new Error(`Правка отменена: ${failure}\n${prev ? 'Прежнее содержимое возвращено.' : 'Новый файл удалён.'}`);
 }
 
 module.exports = { validateLocalConfig, writeRemoteChecked, remoteCheckCommand, localKind };

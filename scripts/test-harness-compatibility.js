@@ -23,6 +23,76 @@ async function tempDirectory(context) {
   return dir;
 }
 
+test('remote config write stops when the existing file cannot be backed up', async () => {
+  const { writeRemoteChecked } = require('../electron/agent/config-validate');
+  const never = () => assert.fail('The remote file must be left alone');
+  for (const error of [new Error('file exceeds backup limit'), Object.assign(new Error('Permission denied'), { code: 3 })]) {
+    await assert.rejects(writeRemoteChecked({
+      host: {}, remotePath: '/tmp/test.sh', content: 'if then\n',
+      sftpReadBuffer: async () => { throw error; },
+      sftpWrite: never, sftpUpload: never, sshExec: never,
+    }), /не изменён: не удалось сохранить резервную копию/);
+  }
+});
+
+test('remote config rollback preserves the original bytes and reports failed cleanup', async () => {
+  const { writeRemoteChecked } = require('../electron/agent/config-validate');
+  const original = Buffer.from([0x23, 0x20, 0xff, 0x0a]);
+  const host = { id: 'fixture' };
+  const remotePath = '/tmp/test.sh';
+  const content = 'if then\n';
+  let stored = original;
+  const invalid = { code: 2, stderr: 'syntax error' };
+  const input = {
+    host, remotePath, content,
+    sftpReadBuffer: async () => ({ buffer: original }),
+    sftpWrite: async () => { stored = Buffer.from(content); return { ok: true }; },
+    sftpUpload: async (_host, _file, bytes) => { stored = bytes; },
+    sshExec: async (_host, command) => { assert.match(command, /^bash -c/); return invalid; },
+  };
+  await assert.rejects(writeRemoteChecked(input), /Правка отменена: bash -n.*Прежнее содержимое возвращено/s);
+  assert.deepEqual(stored, original);
+
+  await assert.rejects(writeRemoteChecked({
+    ...input,
+    sftpWrite: async () => { stored = Buffer.from('частичная запись'); throw new Error('Connection lost'); },
+  }), /Connection lost.*Прежнее содержимое возвращено/s);
+  assert.deepEqual(stored, original);
+
+  await assert.rejects(writeRemoteChecked({
+    ...input,
+    sftpReadBuffer: async () => { throw Object.assign(new Error('No such file'), { code: 2 }); },
+    sftpUpload: () => assert.fail('There was no previous file'),
+    sshExec: async (_host, command) => command.startsWith('rm ') ? { code: 1, stderr: 'Permission denied' } : invalid,
+  }), /^Error: Не удалось подтвердить откат.*Permission denied/s);
+});
+
+test('remote config reports a pre-existing validation failure without marking the edit checked', async () => {
+  const { writeRemoteChecked } = require('../electron/agent/config-validate');
+  const input = {
+    host: {}, remotePath: '/tmp/nginx-fixture.conf', content: '# fixture',
+    sftpReadBuffer: async () => ({ buffer: Buffer.from('# previous fixture') }),
+    sftpWrite: async () => ({ ok: true }),
+    sftpUpload: () => assert.fail('An already invalid global config should not trigger rollback'),
+    sshExec: async () => ({ code: 1, stderr: 'unrelated invalid config' }),
+  };
+  const result = await writeRemoteChecked(input);
+  assert.equal(result.ok, true);
+  assert.equal(result.checked, undefined);
+  assert.match(result.validationWarning, /до записи, и после неё.*unrelated invalid config/s);
+
+  let restored = false;
+  await assert.rejects(writeRemoteChecked({
+    ...input,
+    sftpUpload: async () => { restored = true; },
+    sshExec: async (_host, command) => {
+      if (command.startsWith('bash -lc')) throw new Error('SSH timeout');
+      return { code: 1, stderr: 'invalid config after the edit' };
+    },
+  }), /Правка отменена: nginx -t/);
+  assert(restored);
+});
+
 test('read_file honors explicit line ranges in text and Markdown documents', async (context) => {
   const dir = await tempDirectory(context);
   const { executeTool } = require('../electron/agent/tools');
