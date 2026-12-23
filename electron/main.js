@@ -1338,7 +1338,9 @@ async function pageContextForQuestion(question) {
   if (!wc) return null;
   try {
     const isCurrentTab = () => activeTab() === tab && !wc.isDestroyed() && liveWebContents(tab) === wc;
-    const deadline = Date.now() + 900;
+    const explicitlyUsesPage = questionUsesPage(question, '');
+    // Leave time for the DOM snapshot before the panel's 1.8 s fetch deadline.
+    const deadline = Date.now() + (explicitlyUsesPage ? 1500 : 900);
     while (isCurrentTab() && wc.isLoadingMainFrame() && Date.now() < deadline) {
       await waitMs(50);
     }
