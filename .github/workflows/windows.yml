@@ -7,6 +7,7 @@ on:
       - '.github/workflows/windows.yml'
       - 'electron-builder.win.yml'
       - 'scripts/test-installed-win.js'
+      - 'scripts/test-installed-tab-context.js'
       - 'scripts/browser-flow-fixture.js'
       - 'scripts/page-actions-fixture.js'
       - 'electron/browser/**'
@@ -96,11 +97,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Browser startup failed' }
           node scripts/test-windows-ui.js (Join-Path $dest 'resources')
           if ($LASTEXITCODE -ne 0) { throw 'Windows UI failed' }
+          node scripts/test-installed-tab-context.js (Join-Path $dest 'Schai.exe') dist-win/windows-tab-context.json
+          if ($LASTEXITCODE -ne 0) { throw 'Installed tab context test failed' }
           Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: dist-win/Schai-*-win-x64-Setup.exe
+          path: |
+            dist-win/Schai-*-win-x64-Setup.exe
+            dist-win/windows-tab-context.json
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
