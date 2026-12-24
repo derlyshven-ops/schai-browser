@@ -57,7 +57,7 @@ const {
   buildIntentNudge,
 } = require('./build-intent');
 const { resolveLocalOsAction } = require('./local-os');
-const { runAgentLoop, buildSystemPrompt } = require('./agent-loop');
+const { runAgentLoop, buildSystemPrompt, localAgentDate } = require('./agent-loop');
 
 function aborted(ctx) {
   return !!(ctx?.signal?.aborted);
@@ -2918,7 +2918,7 @@ async function runApiAgent(ctx, selection) {
 
   const environment = {
       os: osLabel(),
-      date: new Date().toISOString().slice(0, 10),
+      date: localAgentDate(),
       workspace: pagePlan ? '' : ctx.workspace || '',
       project: !pagePlan && ctx.project
         ? `${ctx.project.name} [${ctx.project.type === 'ssh' ? `SSH hostId=${ctx.project.hostId} path=${ctx.project.remotePath || '.'}` : ctx.project.path || ''}]`

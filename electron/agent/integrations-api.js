@@ -122,25 +122,16 @@ const GOOGLE_WORKSPACE_URLS = {
  */
 async function googleDocs(userDataPath, args = {}, helpers = {}) {
   const action = String(args.action || 'open').toLowerCase();
-  let status = null;
-  try {
-    status = await googleStatus(userDataPath, helpers);
-  } catch (err) {
-    if (action === 'status') throw err;
-    status = { ok: false, error: String(err.message || err), connected: false };
+  const status = await googleStatus(userDataPath, helpers);
+  const needsReconnect = status?.needsReconnect === true;
+  const connected = status?.connected === true && !needsReconnect;
+  if (!connected) {
+    const hint = needsReconnect
+      ? 'Доступ Google отозван. Переподключите Google в Личном помощнике на schai.ru.'
+      : 'Google не подключён. Подключите Google в Личном помощнике на schai.ru.';
+    return { ...status, ok: false, connected: false, needsReconnect, hint, error: hint };
   }
-
-  const connected =
-    status?.connected === true ||
-    status?.ok === true ||
-    status?.googleConnected === true ||
-    status?.drive === true ||
-    status?.docs === true ||
-    /connected|ok|active/i.test(String(status?.status || ''));
-
-  if (action === 'status') {
-    return { ...status, connected: !!connected };
-  }
+  if (action === 'status') return { ...status, connected: true };
 
   const target = String(args.target || 'docs').toLowerCase();
   const url =
@@ -152,26 +143,18 @@ async function googleDocs(userDataPath, args = {}, helpers = {}) {
     throw new Error('Нужна http(s) ссылка на документ Google');
   }
 
-  if (helpers.openUrl && (args.newTab !== false || action === 'list' || action === 'open')) {
-    if (args.newTab === false && helpers.navigateActive) {
-      await helpers.navigateActive(url);
-    } else {
-      await helpers.openUrl(url);
-    }
-  } else if (helpers.navigateActive) {
-    await helpers.navigateActive(url);
-  }
-
+  const navigate = args.newTab === false ? helpers.navigateActive : helpers.openUrl;
+  if (typeof navigate !== 'function') throw new Error('Открытие вкладки недоступно.');
+  const opened = await navigate.call(helpers, url);
+  if (!opened?.url) throw new Error('Браузер не подтвердил открытие страницы Google.');
   return {
     ok: true,
-    connected: !!connected,
-    opened: url,
+    connected: true,
+    opened: opened.url,
     target,
     action,
     status,
-    hint: connected
-      ? 'Документ открыт. Дальше: browser_snapshot → browser_click / browser_type.'
-      : 'Страница Google открыта, но интеграция может быть не подключена. Проверьте Google на schai.ru → Личный помощник.',
+    hint: 'Проверьте содержимое вкладки через browser_snapshot перед работой с документом.',
   };
 }
 

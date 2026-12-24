@@ -213,6 +213,28 @@ function editDistance(a, b) {
  * Returns best matches first plus a sample of everything installed, so the model
  * can ask «может, вы имели в виду…» instead of giving up.
  */
+// Match the executable name, never the arguments of an unrelated command.
+async function readMacAppProcess(executable) {
+  if (!executable) return { running: null, processes: '(имя исполняемого файла не определено)' };
+  const pattern = executable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  try {
+    const { stdout } = await execFileAsync('/usr/bin/pgrep', ['-x', '-l', '--', pattern], {
+      timeout: 5000, maxBuffer: 256 * 1024, shell: false,
+    });
+    const processes = String(stdout || '').trim();
+    const matches = processes.split('\n').some(line => {
+      const match = line.match(/^(\d+)[ \t]+(.+)$/);
+      return match && match[2] === executable;
+    });
+    if (matches) return { running: true, processes: processes.slice(0, 1200) };
+  } catch (err) {
+    if (err?.code === 1 && !err.stdout && !err.stderr) {
+      return { running: false, processes: '(процессы не найдены)' };
+    }
+  }
+  return { running: null, processes: '(не удалось проверить процессы)' };
+}
+
 function listInstalledApps(query) {
   const found = [];
   for (const dir of APP_DIRS) {
@@ -276,7 +298,7 @@ function readRecentCrashReports(appName, executable) {
       }
     }
   }
-  if (!hits.length) return '(отчётов о падениях нет — приложение не крашилось)';
+  if (!hits.length) return '(отчёты о падениях не найдены)';
   hits.sort((a, b) => b.mtime - a.mtime);
   return hits
     .slice(0, 3)
@@ -2819,11 +2841,10 @@ async function executeTool(name, args, ctx) {
       report.bundleId = (plist.match(/"CFBundleIdentifier"\s*=>\s*"([^"]+)"/) || [])[1] || '';
       report.version =
         (plist.match(/"CFBundleShortVersionString"\s*=>\s*"([^"]+)"/) || [])[1] || '';
-      const exe = (plist.match(/"CFBundleExecutable"\s*=>\s*"([^"]+)"/) || [])[1] || report.appName;
+      const exe = (plist.match(/"CFBundleExecutable"\s*=>\s*"([^"]+)"/) || [])[1] || '';
       report.executable = exe;
 
-      report.processes = await read('/usr/bin/pgrep', ['-fl', exe], 1200);
-      report.running = /\d/.test(report.processes) && !/не удалось/.test(report.processes);
+      Object.assign(report, await readMacAppProcess(exe));
 
       // Gatekeeper / signature — the usual reason a freshly downloaded app «не работает».
       report.quarantine = await read('/usr/bin/xattr', ['-p', 'com.apple.quarantine', bundle], 300);
@@ -2965,17 +2986,16 @@ async function executeTool(name, args, ctx) {
         });
       }
       await new Promise((resolve) => setTimeout(resolve, 900));
-      let processes = '';
+      let executable = '';
       try {
-        const out = await execFileAsync('/usr/bin/pgrep', ['-fl', appName], {
-          timeout: 5000,
-          maxBuffer: 256 * 1024,
-          shell: false,
-        });
-        processes = String(out.stdout || '').trim();
+        const out = await execFileAsync('/usr/bin/plutil',
+          ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', `${bundle}/Contents/Info.plist`],
+          { timeout: 5000, maxBuffer: 64 * 1024, shell: false });
+        executable = String(out.stdout || '').trim();
       } catch (_) {
-        /* Some bundles use a different executable name; open still succeeded. */
+        // Some bundles do not declare a separate executable name.
       }
+      const { running, processes } = await readMacAppProcess(executable);
       return {
         found: true,
         appName,
@@ -2983,7 +3003,10 @@ async function executeTool(name, args, ctx) {
         bundleId,
         action,
         opened: action !== 'quit',
-        running: Boolean(processes),
+        running,
+        ...(action !== 'quit' && running !== true
+          ? { hint: 'Запрос на открытие принят, но запуск процесса не подтверждён. Не повторяйте запуск автоматически.' }
+          : {}),
         processes,
       };
     }
@@ -4155,7 +4178,7 @@ function summarizeToolResult(name, result) {
       `Приложение ${result.appName} (${result.os})\n` +
       `Путь: ${result.appPath}\n` +
       `Версия: ${result.version || '?'} · bundle id: ${result.bundleId || '?'}\n` +
-      `Сейчас запущено: ${result.running ? 'ДА' : 'НЕТ'}\n` +
+      `Сейчас запущено: ${result.running == null ? 'не удалось проверить' : result.running ? 'ДА' : 'НЕТ'}\n` +
       `Карантин Gatekeeper: ${result.quarantined ? 'ЕСТЬ (скачано из интернета, может не запускаться)' : 'нет'}` +
       block('Процессы', result.processes) +
       block('Отчёты о падениях', result.crashReports) +
@@ -4190,10 +4213,15 @@ function summarizeToolResult(name, result) {
         : result.focused ? 'на переднем плане' : result.running ? 'запущено' : 'запрос запуска отправлен, проверьте win_apps';
       return result.appName + ' · ' + description;
     }
-    const state =
-      result.action === 'quit'
-        ? `${result.appName} ${result.running ? 'не удалось закрыть' : 'закрыт'}`
-        : `${result.appName} запущен${result.running ? ' и процесс подтверждён' : ''}`;
+    let state;
+    if (result.action === 'quit') {
+      state = result.running === true ? 'процесс всё ещё работает' :
+        result.running === false ? 'процесс не найден после закрытия' : 'закрытие не подтверждено';
+    } else {
+      state = result.running === true ? 'процесс запущен' :
+        'запрос на открытие принят, запуск не подтверждён';
+    }
+    state = `${result.appName} · ${state}`;
     return `${state}.\n${result.appPath}${
       result.processes ? `\n${result.processes}` : ''
     }`;

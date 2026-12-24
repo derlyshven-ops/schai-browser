@@ -464,11 +464,19 @@ function groupedToolList(toolDefs) {
   return out.join('\n');
 }
 
+function localAgentDate(now = new Date()) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function buildSystemPrompt({ profile, toolDefs, environment = {}, extraBlocks = [], native = false, compact = false }) {
   const tools = native ? toolDefs.map(t=>t.name).join(', ') : compact ? toolCatalog.catalog(toolDefs) : groupedToolList(toolDefs);
   const env = [
     `ОС: ${environment.os || osLabel()}`,
-    `Дата: ${environment.date || new Date().toISOString().slice(0, 10)}`,
+    `Локальная дата: ${environment.date || localAgentDate()} · часовой пояс: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+    'При сравнении дат учитывай часовой пояс: время с Z указано в UTC. Определяй «сегодня» и «завтра» по локальной дате.',
     environment.workspace ? `Workspace (рабочая папка, относительные пути считаются от неё): ${environment.workspace}` : '',
     environment.project ? `Проект: ${environment.project}` : '',
     environment.activeTab ? `Активная вкладка браузера: ${environment.activeTab}` : '',
@@ -1318,6 +1326,7 @@ module.exports = {
   parseToolCalls,
   visibleProse,
   buildSystemPrompt,
+  localAgentDate,
   pruneTranscript,
   serializeResult,
   MAX_ROUNDS,
