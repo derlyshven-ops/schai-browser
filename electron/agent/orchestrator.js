@@ -2383,6 +2383,11 @@ async function reviewAgentCompletion(
       nextCalls: review?.nextCalls || [],
     };
   }
+  // Keep review actions within the browser-only list shown to the model.
+  if (browserOnly && review) {
+    const allowed = new Set(completionTools.map(tool => tool.name));
+    review.nextCalls = review.nextCalls.filter(call => allowed.has(call.name));
+  }
   traceAgent(ctx, {
     kind: 'review',
     parsed: !!review,
