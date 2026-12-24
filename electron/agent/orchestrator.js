@@ -2238,6 +2238,7 @@ async function reviewAgentCompletion(
     'run_terminal',
     'exec_command',
     'write_stdin',
+    'web_search',
     'web_fetch',
     'read_file',
     'read_document',
