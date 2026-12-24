@@ -1016,6 +1016,7 @@ async function runAgentLoop(ctx, opts, deps) {
           completionReviews += 1;
           emit({ type: 'stream_clear' });
           messages.push({ role: 'assistant', content: finalText.slice(0, 8000) });
+          const browserOnly = taskLedger.length > 0 && taskLedger.every(entry => entry.tool.startsWith('browser_'));
           const injectedCalls = (Array.isArray(review.nextCalls) ? review.nextCalls : [])
             .map((call) => {
               const normalized = normalizeAgentToolCall(
@@ -1027,6 +1028,8 @@ async function runAgentLoop(ctx, opts, deps) {
                 : { name: call.name, args: call.args || {} };
             })
             .filter((call) => call.name && isToolAllowed(ctx.toolProfile, call.name))
+            // Alias normalization must not turn a browser observation into a system action.
+            .filter((call) => !browserOnly || call.name.startsWith('browser_'))
             // A review may request fresh evidence. Only the task agent can take UI actions.
             .filter(call => !/^(browser_click|browser_type|browser_fill|mac_action|win_action|app_control)$/.test(call.name))
             // Stop hook не повторяет то, что уже успешно сделано с теми же аргументами.

@@ -1524,6 +1524,11 @@ async function runToolStep({ step, ctx, onEvent }) {
     ctx.text || ''
   );
   if (normalized?.tool) {
+    if (step.tool.startsWith('browser_') && !normalized.tool.startsWith('browser_')) {
+      const summary = 'Вызов для вкладки не может менять настройки компьютера.';
+      onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
+      return { error: summary };
+    }
     step = { ...step, tool: normalized.tool, args: normalized.args || {} };
   }
   if ((ctx.pagePlan && !BROWSER_TOOLS.has(step.tool) && step.tool !== "ask_user") ||
