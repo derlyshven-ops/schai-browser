@@ -76,7 +76,11 @@ function findDirectorTab(tabs) {
   for (const tab of tabs) {
     const wc = tab?.view?.webContents;
     if (!wc || tab.isMask || tab.isIncognito || tab.isNtp || tab.isSystemAgent || tab.isMessages) continue;
-    if (!wc.isDestroyed() && !wc.isCrashed() && isDirectorRoute(wc.getURL())) return tab;
+    if (wc.isDestroyed() || wc.isCrashed() || tab.directorFailed) continue;
+    if (tab.pendingUrl && !isDirectorRoute(tab.pendingUrl)) continue;
+    const url = wc.getURL();
+    if (isDirectorRoute(url) || (tab.directorStarting && isDirectorRoute(tab.url) &&
+        (!url || url === 'about:blank'))) return tab;
   }
   return null;
 }

@@ -260,3 +260,53 @@ test('both Schai GPT entries share an in-flight lock and recover after errors', 
   assert.equal(calls, 2);
   assert(buttons.every(button => !button.disabled));
 });
+
+test('Director IPC coalesces launches, asks before leaving Auto-Mask and reuses a loading tab', async () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../electron/main.js'), 'utf8');
+  const tabs = new Map();
+  let handler, switched, consent = 0, prompts = 0, created = 0, mask = true;
+  const context = {
+    DIRECTOR_PAGE: PAGE_URL, findDirectorTab: require('../electron/director/contract').findDirectorTab,
+    ipcMain: { handle: (_channel, fn) => { handler = fn; } }, tabs, mainWindow: {},
+    dialog: { showMessageBox: async (_win, options) => {
+      assert.equal(options.defaultId, 0); prompts++; return { response: consent };
+    } },
+    userData: () => 'fixture', loadConfig: () => ({ mask }), urlNeedsAutoMask: (_, m) => m,
+    switchTab: id => { switched = id; },
+    createTab: async (url, opts) => {
+      assert.equal(url, PAGE_URL);
+      assert.equal(opts.skipAutoMask, true);
+      assert.equal(opts.activate, true);
+      const id = 'editor-' + ++created;
+      tabs.set(id, { id, url, directorStarting: true, view: { webContents: {
+        getURL: () => '', isDestroyed: () => false, isCrashed: () => false,
+      } } });
+      return id;
+    },
+  };
+  require('node:vm').runInNewContext(main.slice(main.indexOf('let directorOpening ='),
+    main.indexOf('function queueOrOpenTargets(')) +
+    main.slice(main.indexOf("ipcMain.handle('schai:system-open-browser'"),
+      main.indexOf("ipcMain.handle('schai:system-conversations'")), context);
+  const open = () => handler({}, { url: PAGE_URL });
+  assert.equal((await open()).ok, false);
+  assert.equal(created, 0);
+  consent = 1;
+  const [first, second] = await Promise.all([open(), open()]);
+  assert.equal(first.tabId, second.tabId);
+  assert.equal(created, 1);
+  assert.equal(prompts, 2);
+  assert.equal((await open()).tabId, first.tabId);
+  assert.equal(switched, first.tabId);
+  mask = false;
+  tabs.get(first.tabId).directorFailed = true;
+  const next = await open();
+  assert.equal(created, 2);
+  tabs.get(next.tabId).pendingUrl = 'https://other.invalid';
+  const afterNavigation = await open();
+  assert.equal(created, 3);
+  tabs.delete(afterNavigation.tabId);
+  await open();
+  assert.equal(created, 4);
+  assert.equal(prompts, 2);
+});

@@ -531,6 +531,30 @@ function collectLaunchTargets(argv = process.argv) {
   return out;
 }
 
+// Only the trusted, regular Schai tab can request a local render.
+let directorOpening = null;
+async function openDirectorTab() {
+  if (directorOpening) return directorOpening;
+  directorOpening = (async () => {
+    const existing = findDirectorTab(tabs.values());
+    if (existing) {
+      switchTab(existing.id);
+      return existing.id;
+    }
+    if (urlNeedsAutoMask(DIRECTOR_PAGE, loadConfig(userData()).mask)) {
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'question', buttons: ['Отмена', 'Открыть обычную вкладку'],
+        defaultId: 0, cancelId: 0, noLink: true,
+        message: 'Открыть «Режиссёр 3D» без «Маски»?',
+        detail: 'Для schai.ru включена «Авто-Маска». Рендер доступен только в обычной вкладке с вашим основным профилем. Настройки других вкладок сохранятся.',
+      });
+      if (choice.response !== 1) return null;
+    }
+    return createTab(DIRECTOR_PAGE, { activate: true, skipAutoMask: true });
+  })();
+  try { return await directorOpening; } finally { directorOpening = null; }
+}
+
 function queueOrOpenTargets(targets) {
   const list = (Array.isArray(targets) ? targets : [targets])
     .map((t) => String(t || '').trim())
@@ -541,7 +565,10 @@ function queueOrOpenTargets(targets) {
     return;
   }
   for (const url of list) {
-    void createTab(directorLaunchTarget(url), { activate: true });
+    const target = directorLaunchTarget(url);
+    if (target === DIRECTOR_PAGE) {
+      void openDirectorTab().catch(() => pushChatEvent({ type: 'status', content: 'Не удалось открыть «Режиссёр 3D».' }));
+    } else void createTab(target, { activate: true });
   }
   try {
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -5153,6 +5180,7 @@ function attachTabEvents(tab) {
       tab.chatContextNavigation = (tab.chatContextNavigation || 0) + 1;
       tab.offlineDialogFor = '';
       tab.pendingUrl = String(event?.url || url || '');
+      if (tab.pendingUrl !== DIRECTOR_PAGE) tab.directorStarting = false;
       syncAuthUserAgent(wc, tab.pendingUrl);
     }
     if (!main || tab.isNtp || tab.isSystemAgent) return;
@@ -5188,7 +5216,13 @@ function attachTabEvents(tab) {
     markTabLoadStopped(tab);
   });
   wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (isMainFrame !== false) markTabLoadStopped(tab);
+    if (isMainFrame !== false) {
+      if (validatedURL === DIRECTOR_PAGE && Number(errorCode) !== -3) {
+        tab.directorStarting = false;
+        tab.directorFailed = true;
+      }
+      markTabLoadStopped(tab);
+    }
     if (captureClaudeIdentity(validatedURL, wc)) return;
     // ERR_UNKNOWN_URL_SCHEME: app link from an iframe or without will-navigate.
     if (Number(errorCode) === -302 && externalProtocol.isExternalAppProtocol(validatedURL)) {
@@ -5225,6 +5259,8 @@ function attachTabEvents(tab) {
     }
   });
   wc.on('did-navigate', (_e, url) => {
+    tab.directorStarting = false;
+    tab.directorFailed = false;
     try {
       pageControl.invalidateRefs(wc);
       void invalidatePageAgentRefs(wc);
@@ -5721,7 +5757,12 @@ async function createTab(
       showBlockedInterstitial(tab, targetUrl, blockedGate.verdict);
     } else {
       syncAuthUserAgent(view.webContents, targetUrl);
-      view.webContents.loadURL(targetUrl);
+      if (targetUrl === DIRECTOR_PAGE) {
+        tab.directorStarting = true;
+        void view.webContents.loadURL(targetUrl).catch(() => {
+          if (tab.directorStarting) tab.directorFailed = true;
+        }).finally(() => { tab.directorStarting = false; });
+      } else view.webContents.loadURL(targetUrl);
     }
   }
 
@@ -10772,11 +10813,8 @@ function registerIpc() {
     if (!url) throw new Error('Нужен URL');
     if (!/^(https?:|file:)/i.test(url)) throw new Error('Только http(s) или file://');
     if (url === DIRECTOR_PAGE && !payload.devtools) {
-      const existing = findDirectorTab(tabs.values());
-      if (existing) {
-        switchTab(existing.id);
-        return { ok: true, tabId: existing.id, url };
-      }
+      const tabId = await openDirectorTab();
+      return { ok: !!tabId, tabId, url };
     }
     const id = await createTab(url);
     const tab = tabs.get(id);
