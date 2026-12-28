@@ -68,6 +68,32 @@ for frame in range(1,frames+1):
  apply(pose_at((frame-1)/24));
  for obj in [root,head,*eyes,*pupils,*brows,*arms,*mouth]:
   for prop in ('location','rotation_euler','scale'):obj.keyframe_insert(data_path=prop,frame=frame)
-scene.frame_set(1);scene.render.engine='BLENDER_WORKBENCH';scene.display.shading.light='STUDIO';scene.display.shading.color_type='MATERIAL';scene.display.shading.show_shadows=True;scene.display.shading.show_cavity=True;scene.display.shading.cavity_type='BOTH';scene.render.resolution_x=640;scene.render.resolution_y=640;scene.render.resolution_percentage=100;scene.render.fps=24;scene.render.image_settings.file_format='FFMPEG';scene.render.ffmpeg.format='MPEG4';scene.render.ffmpeg.codec='H264';scene.render.ffmpeg.constant_rate_factor='MEDIUM';scene.render.filepath=os.path.abspath(ARGS[1]);scene.render.use_file_extension=True
+scene.frame_set(1)
+if sys.platform == 'win32':
+ # Workbench needs a graphics context even in background mode. Use CPU rendering
+ # on Windows, including remote sessions and PCs with no supported display driver.
+ scene.render.engine = 'CYCLES'
+ scene.cycles.device = 'CPU'
+ scene.cycles.samples = 4
+ scene.cycles.max_bounces = 0
+ scene.cycles.use_denoising = False
+ scene.cycles.use_adaptive_sampling = False
+ scene.render.use_persistent_data = True
+ for name, direction, strength in [('Key', (-3,-5,7), 4.0), ('Fill', (5,-2,3), 1.8), ('Rim', (1,4,4), 2.4)]:
+  data = bpy.data.lights.new(name, 'SUN')
+  data.energy = strength
+  data.angle = 0.0
+  data.use_shadow = name == 'Key'
+  light = bpy.data.objects.new(name, data)
+  scene.collection.objects.link(light)
+  light.rotation_euler = Vector(direction).to_track_quat('Z','Y').to_euler()
+else:
+ scene.render.engine = 'BLENDER_WORKBENCH'
+ shading = scene.display.shading
+ shading.light = 'STUDIO'
+ shading.color_type = 'MATERIAL'
+ shading.show_shadows = shading.show_cavity = True
+ shading.cavity_type = 'BOTH'
+scene.render.resolution_x=640;scene.render.resolution_y=640;scene.render.resolution_percentage=100;scene.render.fps=24;scene.render.image_settings.file_format='FFMPEG';scene.render.ffmpeg.format='MPEG4';scene.render.ffmpeg.codec='H264';scene.render.ffmpeg.constant_rate_factor='MEDIUM';scene.render.filepath=os.path.abspath(ARGS[1]);scene.render.use_file_extension=True
 if len(ARGS)==3:bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(ARGS[2]))
 bpy.ops.render.render(animation=True)

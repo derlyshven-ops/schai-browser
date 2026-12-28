@@ -25,7 +25,19 @@ async function run() {
   const event = { sender: new EventEmitter(), senderFrame: {} };
   const scene = { version: 1, duration: 2, fps: 24,
     keys: [{ time: 0, pose: Object.fromEntries(Object.keys(LIMITS).map(key => [key, 0])) }] };
+  // Keep diagnostics in the synthetic package test, never in the user's render response.
   const service = createDirectorService({ resourcesPath, scriptPath, tempRoot,
+    spawnProcess(file, args, options) {
+      const child = require('node:child_process').spawn(file, args, options);
+      let tail = '';
+      const collect = chunk => { tail = (tail + chunk.toString()).slice(-2400); };
+      child.stdout.on('data', collect);
+      child.stderr.on('data', collect);
+      child.on('close', code => {
+        if (code !== 0) console.error('Bundled Blender failed', code, tail);
+      });
+      return child;
+    },
     authorize: e => e === event, confirm: async () => ++confirmations === 2 });
   try {
     assert.equal(service.capability().available, true);
