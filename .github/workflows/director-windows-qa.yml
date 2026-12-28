@@ -1,0 +1,73 @@
+name: Director exact Windows installer QA
+on:
+  push:
+    branches: [codex/director-win-qa-045244]
+    paths:
+      - '.github/workflows/director-windows-qa.yml'
+      - 'scripts/test-director-packaged-win.js'
+      - 'scripts/director-ci-consent.ps1'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Confirm source provenance of the original build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run=gh run view 52314849799 --repo derlyshven-ops/schai-browser --json headSha,conclusion | ConvertFrom-Json
+          if($run.headSha -ne '04c2d2d71f7ca5378ff9e5637b76772db4475ff7' -or $run.conclusion -ne 'success'){throw 'Original artifact provenance/build failed'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          run-id: 52314849799
+          github-token: ${{ github.token }}
+          path: original-artifact
+      - name: Install exact candidate and test without Blender
+        shell: pwsh
+        run: |
+          $setup=Get-ChildItem original-artifact -Recurse -Filter 'Schai-0.45.244-win-x64-Setup.exe'
+          if(@($setup).Count -ne 1){throw 'Expected exact installer'}
+          $sha256=(Get-FileHash -Algorithm SHA256 $setup.FullName).Hash.ToLower()
+          $sha512=(Get-FileHash -Algorithm SHA512 $setup.FullName).Hash.ToLower()
+          if($sha256 -ne 'feb0b11bff659869809ee1516b6ad75256ba38b3f4411f93b3a7ac4d094f4261'){throw 'Installer differs from successful standard CI'}
+          Write-Host "EXACT_INSTALLER_SHA256 $sha256"
+          Write-Host "EXACT_INSTALLER_SHA512 $sha512"
+          $dest=Join-Path $env:RUNNER_TEMP 'SchaiDirectorQA'
+          $p=Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
+          if($p.ExitCode -ne 0){throw 'Setup failed'}
+          node scripts/test-director-packaged-win.js (Join-Path $dest 'Schai.exe') missing
+          if($LASTEXITCODE -ne 0){throw 'Missing Blender, origin/frame, or deep link test failed'}
+      - name: Install verified official Blender in disposable runner
+        shell: pwsh
+        run: |
+          $msi=Join-Path $env:RUNNER_TEMP 'blender-4.5.17-windows-x64.msi'
+          Invoke-WebRequest -Uri 'https://download.blender.org/release/Blender4.5/blender-4.5.17-windows-x64.msi' -OutFile $msi
+          $expected='b560645b05b718855e5b4880675c550f641d438105f92d18dab7298aaffb5015'
+          if((Get-FileHash -Algorithm SHA256 $msi).Hash.ToLower() -ne $expected){throw 'Blender checksum mismatch'}
+          $sig=Get-AuthenticodeSignature $msi
+          if($sig.Status -ne 'Valid'){throw "Official installer signature invalid: $($sig.Status)"}
+          Write-Host 'OFFICIAL_BLENDER_CHECKSUM_AND_SIGNATURE_OK'
+          $p=Start-Process -FilePath msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
+          if($p.ExitCode -notin 0,3010){throw "Blender installation failed: $($p.ExitCode)"}
+          $exe=Join-Path $env:ProgramFiles 'Blender Foundation\Blender 4.5\blender.exe'
+          if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Default install not found'}
+          & $exe --version | Select-Object -First 1
+      - name: Actual packaged app consent and local render
+        shell: pwsh
+        run: |
+          $dest=Join-Path $env:RUNNER_TEMP 'SchaiDirectorQA'
+          node scripts/test-director-packaged-win.js (Join-Path $dest 'Schai.exe') installed
+          if($LASTEXITCODE -ne 0){throw 'Native local Blender render failed'}
