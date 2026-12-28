@@ -68,7 +68,7 @@ const {
   wantsExternalSearch,
 } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
-const { CHANNELS: DIRECTOR_CHANNELS, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
+const { CHANNELS: DIRECTOR_CHANNELS, PAGE_URL: DIRECTOR_PAGE, findDirectorTab, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
 const { createDirectorService } = require('./director/service');
 const directorChannelSet = new Set(Object.values(DIRECTOR_CHANNELS));
 let directorService = null;
@@ -10086,6 +10086,7 @@ function registerIpc() {
   };
   const authorizeDirector = (event, active = false) => trustedDirectorSender(event, senderTab(event), activeTabId, active);
   directorService = createDirectorService({
+    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
     scriptPath: app.isPackaged ? path.join(process.resourcesPath, 'director', 'director-scene.py')
       : path.join(__dirname, 'director', 'director-scene.py'),
     authorize: authorizeDirector,
@@ -10770,6 +10771,13 @@ function registerIpc() {
     const url = String(payload.url || '').trim();
     if (!url) throw new Error('Нужен URL');
     if (!/^(https?:|file:)/i.test(url)) throw new Error('Только http(s) или file://');
+    if (url === DIRECTOR_PAGE && !payload.devtools) {
+      const existing = findDirectorTab(tabs.values());
+      if (existing) {
+        switchTab(existing.id);
+        return { ok: true, tabId: existing.id, url };
+      }
+    }
     const id = await createTab(url);
     const tab = tabs.get(id);
     if (payload.devtools && tab) openDevToolsForTab(tab);

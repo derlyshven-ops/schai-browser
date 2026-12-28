@@ -161,6 +161,10 @@ info "иначе macOS откажется запускать приложени�
 xattr -cr "$APP_PATH"
 xattr -r -d com.apple.FinderInfo "$APP_PATH" 2>/dev/null || true
 codesign --force --deep --sign - --timestamp=none "$APP_PATH"
+step "Включаю Blender для локального экспорта MP4"
+node scripts/prepare-director-runtime.js "$APP_PATH/Contents/Resources" "$ARCH"
+# Preserve Blender Foundation's nested signature.
+codesign --force --sign - --timestamp=none "$APP_PATH"
 codesign --verify --deep --strict "$APP_PATH"
 info "Подпись валидна."
 

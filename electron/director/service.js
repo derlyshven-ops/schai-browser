@@ -24,8 +24,19 @@ function blenderCandidates(platform = process.platform, env = process.env) {
     path.win32.join(root, 'Blender Foundation', 'Blender ' + version, 'blender.exe'));
 }
 
-function locateBlender(platform = process.platform) {
-  for (const candidate of blenderCandidates(platform)) {
+function locateBlender(platform = process.platform, resourcesPath, arch = process.arch) {
+  let candidates;
+  if (resourcesPath) {
+    // Packaged builds use only their own runtime, never PATH or a user installation.
+    let root;
+    try { root = path.join(fs.realpathSync(resourcesPath), 'director'); } catch { return null; }
+    if (platform === 'darwin') {
+      candidates = [path.join(root, arch === 'x64' ? 'Blender-x64.app' : 'Blender.app', 'Contents', 'MacOS', 'Blender')];
+    } else if (platform === 'win32') {
+      candidates = [path.join(root, 'Blender', 'blender.exe')];
+    } else return null;
+  } else candidates = blenderCandidates(platform);
+  for (const candidate of candidates) {
     try {
       if (!fs.lstatSync(candidate).isFile()) continue;
       const real = fs.realpathSync(candidate);
@@ -84,7 +95,7 @@ function failed(code, error) { return { ok: false, code, error }; }
 
 function createDirectorService({
   platform = process.platform, scriptPath, authorize, confirm,
-  findBlender = locateBlender, spawnProcess = spawn, tempRoot = os.tmpdir(),
+  resourcesPath, findBlender = p => locateBlender(p, resourcesPath), spawnProcess = spawn, tempRoot = os.tmpdir(),
   timeoutMs = MAX_RENDER_MS, checkMs = CHECK_MS,
 }) {
   let active = null;
@@ -149,7 +160,7 @@ function createDirectorService({
   async function perform(job, project) {
     try {
       const executable = findBlender(platform);
-      if (!executable) return failed('blender-not-installed', 'Установите Blender 4.3–4.5 с официального сайта.');
+      if (!executable) return failed('blender-not-installed', resourcesPath ? 'Не найден встроенный Blender. Переустановите Schai Browser.' : 'Установите Blender 4.3–4.5 с официального сайта.');
       const accepted = await confirm(project.duration, job.controller.signal);
       if (job.stopped) return failed(job.stopped, 'Рендер отменён.');
       if (!accepted) return failed('cancelled', 'Рендер отменён.');
@@ -161,10 +172,11 @@ function createDirectorService({
       const outputPath = path.join(job.dir, 'preview.mp4');
       await fsp.writeFile(inputPath, JSON.stringify(project), { mode: 0o600, flag: 'wx' });
       if (job.stopped) return failed(job.stopped, 'Рендер отменён.');
-      const version = await run(job, executable, ['--version'], 15000);
+      // First launch may include OS verification of the full bundled program.
+      const version = await run(job, executable, ['--version'], resourcesPath ? 90000 : 15000);
       if (job.stopped) return failed(job.stopped, 'Рендер отменён или превышено время ожидания.');
       if (version.code !== 0 || !supportedVersion(version.log)) {
-        return failed('incompatible-blender', 'Нужен Blender 4.3 или 4.5 LTS. Установите совместимую версию.');
+        return failed('incompatible-blender', resourcesPath ? 'Ошибка запуска встроенного Blender. Переустановите Schai Browser.' : 'Нужен Blender 4.3–4.5.');
       }
       const result = await run(job, executable, [
         '--background', '--factory-startup', '--disable-autoexec', '--threads', '2',

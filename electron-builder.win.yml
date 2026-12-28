@@ -23,6 +23,7 @@ files:
   - '!**/node_modules/onnxruntime-node/bin/napi-v3/win32/arm64/**'
   - '!**/node_modules/node-pty/prebuilds/{linux*,darwin*}/**'
   - '!**/node_modules/node-pty/**/*.pdb'
+afterPack: ./scripts/prepare-director-runtime.js
 extraResources:
   - from: electron/director/director-scene.py
     to: director/director-scene.py

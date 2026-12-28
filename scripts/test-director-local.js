@@ -191,3 +191,72 @@ test('closing browser aborts pending confirmation, no process or temp data', asy
   assert.equal(a.calls.length,0);
   assert.deepEqual(await fsp.readdir(a.tmp),[]);
 });
+
+test('Director launcher reuses only a live ordinary editor at the exact URL', () => {
+  const {findDirectorTab} = require('../electron/director/contract');
+  const tab = (url, state = {}) => ({id: 'director', view:{webContents:{
+    getURL:()=>url, isDestroyed:()=>false, isCrashed:()=>false, ...state,
+  }}});
+  const editor=tab(PAGE_URL);
+  const ignored=[null,{},tab(PAGE_URL+'&extra=1'),tab(PAGE_URL+'#panel'),tab('https://schai.ru/persona-gpt'),
+    tab('https://example.com/persona-gpt?studio=director'),tab(PAGE_URL,{isCrashed:()=>true}),
+    tab(PAGE_URL,{isDestroyed:()=>true}),
+    ...['isMask','isIncognito','isSystemAgent','isMessages','isNtp'].map(key=>({...editor,[key]:true}))];
+  assert.equal(findDirectorTab(ignored.values()),null);
+  assert.equal(findDirectorTab([...ignored,editor].values()),editor);
+});
+
+test('packaged Director resolves only a fixed runtime for each target without external fallback', async t => {
+  const { locateBlender } = require('../electron/director/service');
+  const root = fs.realpathSync(await fsp.mkdtemp(path.join(os.tmpdir(), 'schai-runtime-')));
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  for (const [platform, arch, exe] of [
+    ['darwin', 'arm64', 'Blender.app/Contents/MacOS/Blender'],
+    ['darwin', 'x64', 'Blender-x64.app/Contents/MacOS/Blender'],
+    ['win32', 'x64', 'Blender/blender.exe'],
+  ]) {
+    assert.equal(locateBlender(platform, root, arch), null);
+    const file = path.join(root, 'director', exe);
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.writeFile(file, 'fixture', { mode: 0o755 });
+    assert.equal(locateBlender(platform, root, arch), file);
+    if (process.platform !== 'win32') {
+      await fsp.rename(file, file + '.old');
+      await fsp.symlink(file + '.old', file);
+      assert.equal(locateBlender(platform, root, arch), null);
+    }
+  }
+  assert.equal(locateBlender('linux', root), null);
+});
+
+test('both Schai GPT entries share an in-flight lock and recover after errors', async () => {
+  const renderer = path.resolve(__dirname, '../renderer');
+  const html = fs.readFileSync(path.join(renderer, 'system-agent.html'), 'utf8');
+  assert.equal((html.match(/<button[^>]*data-director-open/g) || []).length, 2);
+  assert(html.indexOf('director-entry') < html.indexOf('id="clientsOpen"'));
+  const buttons = Array.from({ length: 2 }, () => ({
+    addEventListener(name, fn) { assert.equal(name, 'click'); this.click = fn; }
+  }));
+  const js = fs.readFileSync(path.join(renderer, 'system-agent.js'), 'utf8');
+  let calls = 0;
+  let reject;
+  const messages = [];
+  require('node:vm').runInNewContext(js.slice(js.indexOf('const directorButtons ='),
+    js.indexOf("document.getElementById('openWebGptBtn').addEventListener")), {
+    document: { querySelectorAll: selector => selector === '[data-director-open]' ? buttons : [] },
+    window: { schaiSystem: { openDirector: () => ++calls === 1 ?
+      new Promise((resolve, fail) => { reject = fail; }) : Promise.resolve({ ok: true }) } },
+    appendStatus: message => messages.push(message),
+  });
+  const first = buttons[0].click();
+  assert(buttons.every(button => button.disabled));
+  await buttons[1].click();
+  assert.equal(calls, 1);
+  reject(Error('fixture'));
+  await first;
+  assert.match(messages[0], /fixture/);
+  assert(buttons.every(button => !button.disabled));
+  await buttons[1].click();
+  assert.equal(calls, 2);
+  assert(buttons.every(button => !button.disabled));
+});

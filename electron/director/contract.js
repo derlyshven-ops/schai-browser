@@ -71,4 +71,14 @@ function trustedDirectorSender(event, tab, activeId, requireActive = false) {
   } catch (_) { return false; }
 }
 
-module.exports = { PAGE_URL, INSTALL_URL, CHANNELS, LIMITS, isDirectorRoute, directorLaunchTarget, normalizeProject, trustedDirectorSender };
+// Reuse a live editor without reloading its timeline or switching into a private session.
+function findDirectorTab(tabs) {
+  for (const tab of tabs) {
+    const wc = tab?.view?.webContents;
+    if (!wc || tab.isMask || tab.isIncognito || tab.isNtp || tab.isSystemAgent || tab.isMessages) continue;
+    if (!wc.isDestroyed() && !wc.isCrashed() && isDirectorRoute(wc.getURL())) return tab;
+  }
+  return null;
+}
+
+module.exports = { findDirectorTab, PAGE_URL, INSTALL_URL, CHANNELS, LIMITS, isDirectorRoute, directorLaunchTarget, normalizeProject, trustedDirectorSender };

@@ -2921,6 +2921,21 @@ async function openDroppedPaths(paths) {
   window.__schaiOpenPath = (p) => openDroppedPaths([p]);
 })();
 
+const directorButtons = document.querySelectorAll('[data-director-open]');
+for (const button of directorButtons) {
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    directorButtons.forEach(b => { b.disabled = true; });
+    try {
+      await window.schaiSystem.openDirector();
+    } catch (error) {
+      appendStatus('Не удалось открыть «Режиссёр». ' + (error.message || String(error)));
+    } finally {
+      directorButtons.forEach(b => { b.disabled = false; });
+    }
+  });
+}
+
 document.getElementById('openWebGptBtn').addEventListener('click', () => {
   window.schaiSystem.openInBrowser({ url: SITE_GPT_URL }).catch((error) =>
     appendStatus(error.message || String(error))
