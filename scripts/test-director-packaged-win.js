@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const net=require('node:net');
 const {setTimeout:delay}=require('node:timers/promises');
 const root=path.join(os.tmpdir(),'schai-director-windows-ci');
-const exe=path.resolve(process.argv[2]);const resources=path.join(path.dirname(exe),'resources');const extract=require('@electron/asar').extractFile;const fss=require('node:fs');for(const file of ['electron/main.js','electron/web-preload.js','electron/director/contract.js','electron/director/service.js','electron/director/preload.js'])assert(extract(path.join(resources,'app.asar'),file).equals(fss.readFileSync(file)),file);assert(fss.readFileSync(path.join(resources,'director','director-scene.py')).equals(fss.readFileSync('electron/director/director-scene.py')));const expectBlender=process.argv[3]==='installed';
+const exe=path.resolve(process.argv[2]);const resources=path.join(path.dirname(exe),'resources');const extract=require('@electron/asar').extractFile;const fss=require('node:fs');for(const file of ['electron/main.js','electron/web-preload.js','electron/director/contract.js','electron/director/service.js','electron/director/preload.js'])assert(extract(path.join(resources,'app.asar'),path.join(...file.split('/'))).equals(fss.readFileSync(file)),file);assert(fss.readFileSync(path.join(resources,'director','director-scene.py')).equals(fss.readFileSync('electron/director/director-scene.py')));const expectBlender=process.argv[3]==='installed';
 const foreign='https://example.invalid/fixture';
 const route='https://schai.ru/persona-gpt?studio=director';
 class CDP{
