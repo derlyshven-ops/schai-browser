@@ -122,15 +122,22 @@ async function test(){
   const bookmarkChecks=[];
   try{
     const shell=await connect(target=>target.url.endsWith('/renderer/index.html'),'Окно Schai');
-    stage='opening panel';
+    stage='first launch';
     await until(()=>shell.eval('typeof window.schai?.setAgentOpen === "function"'),'shell preload');
     await until(()=>shell.eval('document.getElementById("firstVisit")?.open'),'first anonymous launch');
+    await until(()=>shell.eval('document.readyState==="complete" && window.schai.getState().then(s=>s.activeUrl==="schai://agent")'),'стартовая вкладка Schai GPT');
     assert.equal(await shell.eval('document.querySelector("#firstVisit [data-next]").click();document.getElementById("firstVisit").dataset.step'),'1');
     assert.equal(await shell.eval('document.querySelectorAll("#firstVisit [data-answer]")[1].click();document.querySelector("#firstVisit [data-reply]").textContent.includes("онлайн")'),true);
     await shell.eval('document.querySelector("#firstVisit [data-next]").click();document.querySelector("#firstVisit [data-guest]").click()');
     await until(()=>shell.eval('!document.getElementById("firstVisit").open'),'guest browsing');
     assert.equal(await shell.eval('window.schai.claimWelcome()'),false);
     console.log('PASS first visit, interactive demo, guest access and no second tour',mode);
+    // The full-screen Schai GPT tab intentionally has no side panel.
+    // Open a regular fixture before requesting a panel, even on a slow startup.
+    stage='opening first page';
+    const {id:left}=await shell.eval(`window.schai.createTab(${JSON.stringify(origin+'/left')}).then(id=>({id}))`);
+    await until(()=>shell.eval(`window.schai.getState().then(s=>s.activeTabId===${JSON.stringify(left)} && s.activeUrl===${JSON.stringify(origin+'/left')})`),'первая страница активна');
+    stage='opening panel';
     await until(()=>shell.eval('window.schai.setAgentOpen(true).then(()=>true)'),'open panel');
     const panel=await connect(target=>/^https:\/\/(?:www\.)?schai\.ru\/(?:persona-gpt|login|auth)/.test(target.url),'Настоящая боковая панель Schai');
     await until(()=>panel.eval('typeof window.schaiBrowser?.contextForQuestion === "function"'),'preload панели');
@@ -178,7 +185,6 @@ async function test(){
       }finally{clearTimeout(timer);pending=null;}
     }
     stage='creating tabs';
-    const {id:left}=await shell.eval(`window.schai.createTab(${JSON.stringify(origin+'/left')}).then(id=>({id}))`);
     const {id:right}=await shell.eval(`window.schai.createTab(${JSON.stringify(origin+'/right')}).then(id=>({id}))`);
     assert(left && right && left!==right);
     const leftPage=await connect(target=>target.url===origin+'/left','Первая вкладка');
@@ -241,6 +247,7 @@ async function test(){
     await until(()=>shell.eval(`window.schai.getState().then(s=>s.activeUrl===${JSON.stringify(origin+'/harbor-fixture')})`),'открытие найденной закладки');
     const harbor=await connect(target=>target.url===origin+'/harbor-fixture','страница из закладки');
     await until(()=>harbor.eval('document.body?.innerText.includes("HARBOR-862")'),'данные из закладки');
+    await until(()=>shell.eval(`window.schai.getState().then(s=>s.webAgentPanel && s.tabs.some(t=>t.active && !t.loading && t.url===${JSON.stringify(origin+'/harbor-fixture')}))`),'закладка загружена и панель активна');
     await capture(summaries[3]);
     await panel.call('Fetch.disable');
     console.log('PASS bookmark title, URL, empty search, focus return, reopen and opening the result',mode);
