@@ -533,6 +533,7 @@ function collectLaunchTargets(argv = process.argv) {
 
 // Only the trusted, regular Schai tab can request a local render.
 let directorOpening = null;
+let activationOrder = 0;
 async function openDirectorTab() {
   if (directorOpening) return directorOpening;
   directorOpening = (async () => {
@@ -8777,6 +8778,7 @@ function switchTab(id) {
     }
   }
   activeTabId = id;
+  tabs.get(id).lastActivation = ++activationOrder;
   layout();
   emitState();
   const tab = tabs.get(id);

@@ -1689,7 +1689,7 @@ async function ask(value) {
     if (/telegram|телег|макс|max|мессенджер/i.test(text)) document.getElementById('setupBots').click();
     else if (/расписание|автоматизацию/i.test(text)) document.getElementById('automationOpen').click();
     else {
-      await refreshSetup();
+      if (!await refreshSetup()) return;
       setDrawerOpen(true);
       providerPreset.scrollIntoView({block:'center'});
       providerPreset.focus();
@@ -1749,7 +1749,9 @@ document.getElementById('setupMcp').onclick=()=>{
   void window.SchaiLayout.save({panels:true,panelTab:'mcp'});
 };
 
+let setupRevision = 0;
 function setDrawerOpen(open) {
+  if (!open) ++setupRevision;
   els.openSetupBtn.setAttribute('aria-expanded', String(open));
   els.drawer.hidden = !open;
   els.backdrop.hidden = !open;
@@ -1986,11 +1988,38 @@ for (const input of document.querySelectorAll('[data-agent-plugin]')) {
   });
 }
 
+function lockSetup(locked) {
+  for (const item of els.drawer.querySelectorAll('.drawer-block')) item.inert = locked;
+  for (const control of [els.memoryName, els.memoryNotes, els.saveMemoryBtn]) control.disabled = locked;
+}
+
 async function refreshSetup() {
-  const config = await window.schaiSystem.getConfig();
+  const revision = ++setupRevision;
+  const status = document.getElementById('setupLoadStatus');
+  status.hidden = false;
+  status.textContent = 'Загружаю настройки…';
+  lockSetup(true);
+  try {
+    const [config, hosts] = await Promise.all([window.schaiSystem.getConfig(), window.schaiSystem.sshList()]);
+    if (revision !== setupRevision) return false;
+    const memory = config.memory || await window.schaiSystem.getMemory();
+    if (revision !== setupRevision) return false;
+    renderSetup(config, memory, hosts);
+    lockSetup(false);
+    status.hidden = true;
+    return true;
+  } catch (error) {
+    if (revision === setupRevision) {
+      status.textContent = 'Не удалось загрузить настройки. Откройте их ещё раз.';
+      appendStatus('Настройки: ' + error.message);
+    }
+    return false;
+  }
+}
+
+function renderSetup(config, memory, hosts) {
   syncAgentPlugins(config);
   showExternalProviders(config);
-  const memory = config.memory || (await window.schaiSystem.getMemory());
   els.setupWorkspace.textContent = config.workspace || '—';
   els.workspaceLabel.textContent = `Workspace: ${config.workspace || '—'}`;
   els.memoryName.value = memory.displayName || '';
@@ -2003,7 +2032,6 @@ async function refreshSetup() {
       ? 'Вход через schai.ru. Расход идёт с вашего тарифа.'
       : 'Откройте тарифы на schai.ru, чтобы пользоваться агентом.';
   }
-  const hosts = await window.schaiSystem.sshList();
   els.sshList.innerHTML = '';
   void window.SchaiPanels?.refreshTargets?.();
   for (const host of hosts || []) {
@@ -2220,7 +2248,7 @@ els.openSetupBtn.addEventListener('click', () => {
   setDrawerOpen(true);
   els.drawer.scrollTop = 0;
   els.closeSetupBtn.focus({ preventScroll: true });
-  refreshSetup().catch(error => appendStatus('Настройки: ' + error.message));
+  void refreshSetup();
 });
 els.drawer.querySelectorAll('[data-settings-target]').forEach(button => {
   button.addEventListener('click', () => {
@@ -2276,6 +2304,7 @@ els.pickWorkspaceBtn.addEventListener('click', async () => {
   if (active) { await applyActiveProject(active); await loadActiveChat(); }
 });
 els.saveMemoryBtn.addEventListener('click', async () => {
+  if (els.saveMemoryBtn.disabled || els.drawer.hidden) return;
   await window.schaiSystem.saveMemory({
     displayName: els.memoryName.value.trim(),
     notes: els.memoryNotes.value,
@@ -2461,7 +2490,7 @@ window.schaiSystem.onSettingsPane(async (pane) => {
   await agentReady;
   if (pane === 'bots') return document.getElementById('setupBots').click();
   if (document.getElementById('automation').open) document.getElementById('automation').close();
-  await refreshSetup();
+  if (!await refreshSetup()) return;
   setDrawerOpen(true);
   els.setupModelSelect.scrollIntoView({ block: 'center' });
   els.setupModelSelect.focus();

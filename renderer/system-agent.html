@@ -406,6 +406,7 @@
         <button type="button" class="btn-ghost" id="closeSetupBtn">Закрыть</button>
       </div>
 
+      <span id="setupLoadStatus" role="status" class="muted" hidden></span>
       <nav class="settings-links" aria-label="Разделы настроек">
         <button type="button" class="btn-secondary" id="clientsOpen" aria-haspopup="dialog">Мои подписки</button>
         <button type="button" class="btn-secondary" id="automationOpen" aria-haspopup="dialog">Автоматизация</button>
@@ -497,13 +498,13 @@
         </p>
         <label>
           Как обращаться
-          <input id="memoryName" type="text" placeholder="Имя" />
+          <input id="memoryName" disabled type="text" placeholder="Имя" />
         </label>
         <label>
           Заметки о вас
-          <textarea id="memoryNotes" rows="4" placeholder="Предпочтения, контекст, важные детали…"></textarea>
+          <textarea id="memoryNotes" disabled rows="4" placeholder="Предпочтения, контекст, важные детали…"></textarea>
         </label>
-        <button type="button" class="btn-secondary" id="saveMemoryBtn">Сохранить память</button>
+        <button type="button" class="btn-secondary" id="saveMemoryBtn" disabled>Сохранить память</button>
       </section>
 
       <section class="drawer-block">

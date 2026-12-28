@@ -359,3 +359,18 @@ test('restored Director reuses the same tab before guard, during load and after 
     else assert.equal(ctx.findDirectorTab(tabs.values()), null);
   }
 });
+
+test('last active live Director takes priority over earlier restored and loading editors', () => {
+  const { findDirectorTab } = require('../electron/director/contract');
+  const editor = (id, lastActivation, url = PAGE_URL) => ({ id, lastActivation, url: PAGE_URL,
+    view: { webContents: { isDestroyed: () => false, isCrashed: () => false, getURL: () => url } } });
+  const cold = { id: 'one', url: PAGE_URL, deferredUrl: PAGE_URL, lastActivation: 10 };
+  const loading = { ...editor('two', 20, ''), directorStarting: true };
+  const a = editor('three', 5);
+  const b = editor('four', 6);
+  assert.equal(findDirectorTab([cold, loading, a, b]), b);
+  a.lastActivation = 7;
+  assert.equal(findDirectorTab([cold, loading, a, b]), a);
+  assert.equal(findDirectorTab([cold, loading]), loading);
+  assert.equal(findDirectorTab([{ ...cold, isMask: true }, { ...b, _closing: true }]), null);
+});

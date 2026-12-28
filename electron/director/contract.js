@@ -73,18 +73,24 @@ function trustedDirectorSender(event, tab, activeId, requireActive = false) {
 
 // Reuse a live editor without reloading its timeline or switching into a private session.
 function findDirectorTab(tabs) {
+  let live = null, loading = null, deferred = null;
+  const newer = (current, tab) => !current || (tab.lastActivation || 0) > (current.lastActivation || 0) ? tab : current;
   for (const tab of tabs) {
     const wc = tab?.view?.webContents;
     if (!tab || tab._closing || tab.isMask || tab.isIncognito || tab.isNtp ||
         tab.isSystemAgent || tab.isMessages || tab.directorFailed) continue;
-    if (isDirectorRoute(tab.deferredUrl) && isDirectorRoute(tab.url) && !wc) return tab;
-    if (!wc || wc.isDestroyed() || wc.isCrashed()) continue;
+    if (!wc) {
+      if (isDirectorRoute(tab.deferredUrl) && isDirectorRoute(tab.url)) deferred = newer(deferred, tab);
+      continue;
+    }
+    if (wc.isDestroyed() || wc.isCrashed()) continue;
     if (tab.pendingUrl && !isDirectorRoute(tab.pendingUrl)) continue;
     const url = wc.getURL();
-    if (isDirectorRoute(url) || (tab.directorStarting && isDirectorRoute(tab.url) &&
-        (!url || url === 'about:blank'))) return tab;
+    if (isDirectorRoute(url)) live = newer(live, tab);
+    else if (tab.directorStarting && isDirectorRoute(tab.url) &&
+        (!url || url === 'about:blank')) loading = newer(loading, tab);
   }
-  return null;
+  return live || loading || deferred;
 }
 
 module.exports = { findDirectorTab, PAGE_URL, INSTALL_URL, CHANNELS, LIMITS, isDirectorRoute, directorLaunchTarget, normalizeProject, trustedDirectorSender };

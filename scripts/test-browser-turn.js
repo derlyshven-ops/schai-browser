@@ -255,3 +255,40 @@ test('the two chat surfaces use automatic browser context and only settings expo
   assert.equal(planPage(ctx(task)).target.id, consoleTab.id);
   assert.equal(planPage({...ctx(task),canControlPage:()=>false}), null);
 });
+
+test('delayed or stale settings cannot save empty notes or overwrite loaded memory', async () => {
+  const js = require('node:fs').readFileSync(require('node:path').join(__dirname, '../renderer/system-agent.js'), 'utf8');
+  const pending = [], writes = [];
+  let save;
+  const els = { drawer: { hidden: true, querySelectorAll: () => [] }, backdrop: {},
+    openSetupBtn: { setAttribute() {} }, memoryName: { value: '' }, memoryNotes: { value: '' },
+    saveMemoryBtn: { addEventListener(_event, cb) { save = cb; } } };
+  const context = { els, document: { getElementById: () => ({}) }, appendStatus() {},
+    window: { schaiSystem: { getConfig: () => new Promise(resolve => pending.push(resolve)),
+      sshList: async () => [], saveMemory: async data => writes.push(data) } },
+    renderSetup: (_, memory) => {
+      els.memoryName.value = memory.displayName;
+      els.memoryNotes.value = memory.notes;
+    } };
+  require('node:vm').runInNewContext(
+    js.slice(js.indexOf('let setupRevision ='), js.indexOf('let externalProviders =')) +
+    js.slice(js.indexOf('function lockSetup('), js.indexOf('function renderSetup(')) +
+    js.slice(js.indexOf('els.saveMemoryBtn.addEventListener'), js.indexOf('function showSshAuth(')), context);
+  context.setDrawerOpen(true);
+  const slow = context.refreshSetup();
+  assert(els.memoryName.disabled && els.memoryNotes.disabled && els.saveMemoryBtn.disabled);
+  await save();
+  assert.equal(writes.length, 0);
+  context.setDrawerOpen(false);
+  context.setDrawerOpen(true);
+  const fresh = context.refreshSetup();
+  pending[1]({ memory: { displayName: 'Current', notes: 'Keep this' } });
+  await fresh;
+  els.memoryName.value = 'Updated';
+  pending[0]({ memory: { displayName: 'Old', notes: 'Outdated' } });
+  await slow;
+  await save();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].displayName, 'Updated');
+  assert.equal(writes[0].notes, 'Keep this');
+});
