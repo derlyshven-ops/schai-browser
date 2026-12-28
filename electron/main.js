@@ -496,6 +496,7 @@ try {
 
 /** Pending file/URL targets until the main window is ready. */
 let pendingOpenTargets = [];
+let sessionTabsReady = false;
 
 function isLaunchTargetArg(arg) {
   const a = String(arg || '').trim();
@@ -568,6 +569,10 @@ function queueOrOpenTargets(targets) {
   for (const url of list) {
     const target = directorLaunchTarget(url);
     if (target === DIRECTOR_PAGE) {
+      if (!sessionTabsReady) {
+        if (!pendingOpenTargets.includes(DIRECTOR_PAGE)) pendingOpenTargets.push(DIRECTOR_PAGE);
+        continue;
+      }
       void openDirectorTab().catch(() => pushChatEvent({ type: 'status', content: 'Не удалось открыть «Режиссёр 3D».' }));
     } else void createTab(target, { activate: true });
   }
@@ -5260,11 +5265,14 @@ function attachTabEvents(tab) {
       });
     }
   });
-  wc.on('did-navigate', (_e, url) => {
-    // Preload is installed on full document loads, never on pushState alone.
-    tab.directorDocumentId = isDirectorRoute(url) ? wc.id : null;
+  wc.on('did-navigate', (event, url, status) => {
+    // Only a successful full document load can supply the editor's preload.
+    // HTTP error pages can commit at the same URL. Never reuse them as scenes.
+    const director = isDirectorRoute(url ?? event?.url);
+    const responseCode = Number(status ?? event?.httpResponseCode);
+    tab.directorFailed = director && responseCode >= 400;
+    tab.directorDocumentId = director && !tab.directorFailed ? wc.id : null;
     tab.directorStarting = false;
-    tab.directorFailed = false;
     try {
       pageControl.invalidateRefs(wc);
       void invalidatePageAgentRefs(wc);
@@ -8675,6 +8683,8 @@ async function restoreSessionTabs() {
     }
   } finally {
     restoringTabs = false;
+    sessionTabsReady = true;
+    flushPendingOpenTargets();
     persistOpenTabs();
   }
 }
@@ -9302,6 +9312,7 @@ async function runChatMessage(
 
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return;
+  sessionTabsReady = false;
   try {
     const cfg = loadConfig(userData());
     if (cfg.agentWidth) agentWidth = Math.max(280, Math.min(720, Number(cfg.agentWidth) || AGENT_WIDTH_DEFAULT));

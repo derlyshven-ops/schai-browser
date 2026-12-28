@@ -384,3 +384,38 @@ test('last active live Director takes priority over earlier restored and loading
   assert.equal(findDirectorTab([cold, loading]), loading);
   assert.equal(findDirectorTab([{ ...cold, isMask: true }, { ...b, _closing: true }]), null);
 });
+
+test('a failed HTTP document is skipped on retry and cold deep links wait for the restored scene', async () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../electron/main.js'), 'utf8');
+  const vm = require('node:vm');
+  const slice = (a, b) => main.slice(main.indexOf(a), main.indexOf(b, main.indexOf(a)));
+  let activated;
+  const tabs = new Map();
+  const ctx = {
+    tabs, pendingOpenTargets: [], sessionTabsReady: false, DIRECTOR_PAGE: PAGE_URL, directorLaunchTarget,
+    findDirectorTab: require('../electron/director/contract').findDirectorTab,
+    mainWindow: { isDestroyed: () => false, isMinimized: () => false, show() {}, focus() {} },
+    switchTab: id => { activated = id; },
+    loadConfig: () => ({}), userData() {}, urlNeedsAutoMask: () => false,
+    createTab: async () => 'retry',
+  };
+  const queue = slice('function queueOrOpenTargets(targets)', '\n}') + '\n}';
+  const flush = slice('function flushPendingOpenTargets()', '\n}') + '\n}';
+  vm.runInNewContext(slice('let directorOpening =', 'function queueOrOpenTargets(') + queue + flush, ctx);
+  ctx.queueOrOpenTargets(['schai://director', PAGE_URL]);
+  assert.equal(ctx.pendingOpenTargets.length, 1);
+  const wc = { id: 42, isDestroyed: () => false, isCrashed: () => false, getURL: () => PAGE_URL };
+  const tab = { id: 'scene', url: PAGE_URL, view: { webContents: wc } };
+  tabs.set(tab.id, tab);
+  const navigate = vm.runInNewContext('(event, url, status) => {' +
+    slice('// Only a successful full document load', '    try {') + '}', { wc, tab, isDirectorRoute });
+  navigate({}, PAGE_URL, 200);
+  vm.runInNewContext(slice('sessionTabsReady = true;', '    persistOpenTabs();'), ctx);
+  assert.equal(activated, tab.id);
+  assert.equal(ctx.pendingOpenTargets.length, 0);
+  await new Promise(resolve => setImmediate(resolve));
+  navigate({}, PAGE_URL, 503);
+  assert.equal(await ctx.openDirectorTab(), 'retry');
+  navigate({ url: PAGE_URL, httpResponseCode: 200 });
+  assert.equal(await ctx.openDirectorTab(), tab.id);
+});
