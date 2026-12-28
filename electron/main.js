@@ -1387,7 +1387,7 @@ async function pageContextForQuestion(question) {
     if (!isCurrentTab() || wc.isLoadingMainFrame()) return null;
     const current = wc.getURL();
     if (!/^https?:/i.test(current) || pageControl.denyReasonForUrl(current)) return null;
-    if (/^https?:/i.test(initial) && new URL(initial).origin !== new URL(current).origin) return null;
+    if (/^https?:/i.test(initial) && initial !== current) return null;
     const snap = await pageControl.readChatContext(wc);
     if (!snap || !isCurrentTab() || wc.getURL() !== current) return null;
     const heading = matchingPageHeading(question, [snap.selection, ...snap.headings]);

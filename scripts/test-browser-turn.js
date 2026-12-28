@@ -348,5 +348,34 @@ test('panel waits for an explicit slow reload only while the original page remai
   assert.equal(await ask(() => { current = {}; }), null);
   assert.equal(await ask(() => { tab.chatContextNavigation++; }), null);
   assert.equal(await ask(() => { url = 'https://other.test/card'; }), null);
+  assert.equal(await ask(() => { url = 'https://example.test/other'; }), null);
+  assert.equal(await ask(() => { url += '?id=2'; }), null);
   assert.equal(reads, 1);
+});
+
+test('a stalled page read only extends explicit questions and stops waiting on abort', async () => {
+  const { installPanelChatContext } = require('../electron/browser/panel-chat-context');
+  const { questionUsesPage } = require('../electron/browser/page-read-intent');
+  const pending = new Map();
+  const window = {
+    addEventListener() {},
+    fetch: async (_, init) => init,
+    schaiBrowser: { questionUsesPage, contextForQuestion: () => new Promise(() => {}) },
+  };
+  require('node:vm').runInNewContext('(' + installPanelChatContext.toString() + ')()', {
+    window, location: new URL('https://schai.ru/'), URL, Request,
+    document: { addEventListener() {} },
+    setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
+    clearTimeout(fn) { pending.delete(fn); },
+  });
+  for (const [text, ms, abort] of [['Привет!', 1800, false], ['Что на этой странице?', 6000, true]]) {
+    const controller = new AbortController();
+    const init = { method: 'POST', body: JSON.stringify({ text }), signal: controller.signal };
+    const result = window.fetch('/api/persona-gpt/chat-stream', init);
+    assert.deepEqual([...pending.values()], [ms]);
+    if (abort) controller.abort();
+    else pending.keys().next().value();
+    assert.equal(await result, init);
+    assert.equal(pending.size, 0);
+  }
 });

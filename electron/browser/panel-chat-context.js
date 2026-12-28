@@ -15,7 +15,8 @@ function installPanelChatContext() {
 
   const composer = '[data-composer-input="true"]';
   const preparedLifetimeMs = 1800;
-  const contextReadTimeoutMs = 6000;
+  const ordinaryTimeoutMs = 1800;
+  const pageTimeoutMs = 6000;
   let prepared = null;
 
   function readContext(question) {
@@ -63,11 +64,12 @@ function installPanelChatContext() {
           const fromComposer = prepared?.question === question && Date.now() - prepared.at < preparedLifetimeMs;
           const context = fromComposer ? prepared.context : readContext(question);
           if (prepared?.question === question) prepared = null;
+          const timeoutMs = window.schaiBrowser?.questionUsesPage?.(question) ? pageTimeoutMs : ordinaryTimeoutMs;
           let timer;
           let stopWaiting;
           const maxWait = new Promise((resolve) => {
             stopWaiting = () => resolve(null);
-            timer = setTimeout(stopWaiting, contextReadTimeoutMs);
+            timer = setTimeout(stopWaiting, timeoutMs);
             if (signal?.aborted) stopWaiting();
             else signal?.addEventListener?.('abort', stopWaiting, { once: true });
           });
