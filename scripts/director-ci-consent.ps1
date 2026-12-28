@@ -23,4 +23,10 @@ for ($i=0;$i -lt 100;$i++) {
   }
   Start-Sleep -Milliseconds 300
 }
+foreach($win in $root.FindAll($children,$pidCondition)){
+  Write-Output ('FIXTURE_WINDOW ' + $win.Current.Name + ' ' + $win.Current.ClassName)
+  foreach($btn in $win.FindAll($descendants,[System.Windows.Automation.PropertyCondition]::new($kindProp,[System.Windows.Automation.ControlType]::Button))){
+    Write-Output ('FIXTURE_BUTTON ' + $btn.Current.Name)
+  }
+}
 throw 'Native consent button not found in isolated test process'

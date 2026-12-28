@@ -23,7 +23,7 @@ async function run(){
  const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
  const args=['--user-data-dir='+profile,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1','--disable-gpu','--proxy-server=http://127.0.0.1:1','schai://director'];
  await fs.writeFile(path.join(profile,'schai-config.json'),JSON.stringify({workspace:profile,autoUpdate:false,importOnboardingSeen:true,bundledClaudeSeeded:true,bundledVpnSeeded:true,osNotifyPrimed:true}));
- const env={...process.env,SCHAI_E2E:'1'};delete env.GITHUB_TOKEN;delete env.GH_TOKEN;delete env.ACTIONS_RUNTIME_TOKEN;
+ const env={...process.env,SCHAI_E2E:'1'};if(expectBlender)delete env.SCHAI_E2E;delete env.GITHUB_TOKEN;delete env.GH_TOKEN;delete env.ACTIONS_RUNTIME_TOKEN;
  const proc=spawn(exe,args,{env,stdio:['ignore','ignore','pipe']});
  const tabs=[];let tail='';const procClosed=new Promise(r=>proc.once('close',r));
  proc.stderr.on('data',x=>tail=(tail+String(x)).slice(-1200));
@@ -68,7 +68,7 @@ async function run(){
    v.addEventListener('error',()=>{window.__directorQA={ok:false,code:'decode'};});
   }).catch(e=>{window.__directorQA={ok:false,code:String(e)};});return true;})()`);
   console.log('READY_FOR_NATIVE_CONFIRM',proc.pid);
-  const button=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',path.resolve('scripts/director-ci-consent.ps1'),'-BrowserPid',String(proc.pid)],{stdio:'inherit'});const result=await new Promise((r,j)=>{button.once('close',r);button.once('error',j)});assert.equal(result,0,'actual native consent did not succeed');
+  const button=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',path.resolve('scripts/director-ci-consent.ps1'),'-BrowserPid',String(proc.pid)],{stdio:'inherit'});const result=await new Promise((r,j)=>{button.once('close',r);button.once('error',j)});if(result!==0){console.log('RENDER_STATE_AFTER_CONSENT_FAILURE',JSON.stringify(await c.eval('window.__directorQA')));throw Error('Actual native consent did not succeed');}
   let reply;
   try {reply=await until(async()=>{const q=await c.eval('window.__directorQA');return q==='waiting'?null:q;},'native confirmation and render',300000);}
   catch(e){const cancelled=await c.eval('window.schaiDirector.cancel()');console.log('PACKAGED_NATIVE_CANCEL',JSON.stringify(cancelled));reply=await until(async()=>{const q=await c.eval('window.__directorQA');return q==='waiting'?null:q;},'cancel result',15000);}
