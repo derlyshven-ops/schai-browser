@@ -198,6 +198,7 @@ test('Director launcher reuses only a live ordinary editor at the exact URL', ()
     getURL:()=>url, isDestroyed:()=>false, isCrashed:()=>false, ...state,
   }}});
   const editor=tab(PAGE_URL);
+  editor.directorDocumentId=editor.view.webContents.id=1;
   const ignored=[null,{},tab(PAGE_URL+'&extra=1'),tab(PAGE_URL+'#panel'),tab('https://schai.ru/persona-gpt'),
     tab('https://example.com/persona-gpt?studio=director'),tab(PAGE_URL,{isCrashed:()=>true}),
     tab(PAGE_URL,{isDestroyed:()=>true}),
@@ -321,12 +322,13 @@ test('restored Director reuses the same tab before guard, during load and after 
     const tabs = new Map();
     const noop = () => {};
     let releaseGuard, commit, url = '', loads = 0;
-    const wc = { isCrashed: () => false, isDestroyed: () => false, getURL: () => url,
+    const wc = { id: 9, isCrashed: () => false, isDestroyed: () => false, getURL: () => url,
       loadURL: async dest => {
         loads++;
         await new Promise(resolve => { commit = resolve; });
         if (scenario === 'failed') throw Error('fixture');
         url = dest;
+        tabs.get(id).directorDocumentId = wc.id;
       } };
     const ctx = {
       DIRECTOR_PAGE: PAGE_URL, findDirectorTab: require('../electron/director/contract').findDirectorTab,
@@ -368,6 +370,14 @@ test('last active live Director takes priority over earlier restored and loading
   const loading = { ...editor('two', 20, ''), directorStarting: true };
   const a = editor('three', 5);
   const b = editor('four', 6);
+  a.directorDocumentId = a.view.webContents.id = 3;
+  b.directorDocumentId = b.view.webContents.id = 4;
+  const sameDocument = editor('spa', 50);
+  assert.equal(findDirectorTab([sameDocument]), null);
+  assert.equal(findDirectorTab([sameDocument, b]), b);
+  sameDocument.view.webContents.id = 5;
+  sameDocument.directorDocumentId = a.view.webContents.id;
+  assert.equal(findDirectorTab([sameDocument]), null);
   assert.equal(findDirectorTab([cold, loading, a, b]), b);
   a.lastActivation = 7;
   assert.equal(findDirectorTab([cold, loading, a, b]), a);

@@ -1501,7 +1501,9 @@ function bindChromeTip(el, getText) {
 }
 
 function renderAgentPageButton(state) {
-  const on = state?.agentPageControl === true;
+  const on = state?.agentPagePermission === true;
+  const checkbox = document.getElementById('agentPageToggle');
+  if (checkbox && !checkbox.disabled) checkbox.checked = on;
   const acting = state?.agentActing || {};
   document.getElementById('agentPageStatus').textContent = on ? 'Агент' : 'Управление страницами выключено';
   const line = document.getElementById('agentActingLine');
@@ -2396,7 +2398,7 @@ async function openPanel(kind) {
           </label>
           <label class="check-row">
             <input id="agentPageToggle" type="checkbox" ${
-              state.agentPageControl === true ? 'checked' : ''
+              state.agentPagePermission === true ? 'checked' : ''
             } />
             Агент работает с открытой вкладкой (клик / ввод). Снимите галочку, чтобы не трогать страницу.
           </label>
@@ -2681,13 +2683,19 @@ async function openPanel(kind) {
       appendMsg('status', e.target.checked ? 'Safe Browsing включён.' : 'Safe Browsing выключен.');
     });
     document.getElementById('agentPageToggle')?.addEventListener('change', async (e) => {
-      await window.schai.setAgentPageControl?.(e.target.checked);
-      appendMsg(
-        'status',
-        e.target.checked
-          ? 'Агент может управлять открытой страницей.'
-          : 'Управление страницей выключено.'
-      );
+      const toggle = e.target;
+      const wanted = toggle.checked;
+      toggle.disabled = true;
+      try {
+        const response = await window.schai.setAgentPageControl(wanted);
+        if (!response?.ok) throw new Error(response?.error || 'Разрешение не сохранено.');
+        toggle.checked = response.agentPageControl === true;
+      } catch (error) {
+        toggle.checked = !wanted;
+        appendMsg('status', error.message);
+      } finally {
+        toggle.disabled = false;
+      }
     });
     const defaultBrowserStatusEl = document.getElementById('defaultBrowserStatus');
     const describeDefaultBrowser = (st) => {

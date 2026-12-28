@@ -86,7 +86,7 @@ function findDirectorTab(tabs) {
     if (wc.isDestroyed() || wc.isCrashed()) continue;
     if (tab.pendingUrl && !isDirectorRoute(tab.pendingUrl)) continue;
     const url = wc.getURL();
-    if (isDirectorRoute(url)) live = newer(live, tab);
+    if (isDirectorRoute(url) && tab.directorDocumentId != null && tab.directorDocumentId === wc.id) live = newer(live, tab);
     else if (tab.directorStarting && isDirectorRoute(tab.url) &&
         (!url || url === 'about:blank')) loading = newer(loading, tab);
   }

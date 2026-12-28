@@ -68,7 +68,7 @@ const {
   wantsExternalSearch,
 } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
-const { CHANNELS: DIRECTOR_CHANNELS, PAGE_URL: DIRECTOR_PAGE, findDirectorTab, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
+const { CHANNELS: DIRECTOR_CHANNELS, PAGE_URL: DIRECTOR_PAGE, findDirectorTab, isDirectorRoute, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
 const { createDirectorService } = require('./director/service');
 const directorChannelSet = new Set(Object.values(DIRECTOR_CHANNELS));
 let directorService = null;
@@ -1819,7 +1819,7 @@ function layoutAgentPanelView() {
       }
       const bounds = extensionPanelBounds();
       // Keep the browser-owned controls above the remote web chat.
-      const headerHeight = 76;
+      const headerHeight = 48;
       placeView(agentPanelView, true, { ...bounds, y: bounds.y + headerHeight, height: Math.max(1, bounds.height - headerHeight) });
     } else {
       placeView(agentPanelView, false);
@@ -2955,6 +2955,7 @@ function publicStateExtras(cfg) {
     messagesUnread: Math.max(0, Number(messagesUnread) || 0),
     agentWidth,
     panelWidth,
+    agentPagePermission: !agentPageControlUserOff(),
     agentPageControl: agentPanelFailure && shouldReserveAgentSlot() && !extensionPanelVisible
       ? !agentPageControlUserOff() : agentPageControlEnabled(),
     agentActing: {
@@ -5260,6 +5261,8 @@ function attachTabEvents(tab) {
     }
   });
   wc.on('did-navigate', (_e, url) => {
+    // Preload is installed on full document loads, never on pushState alone.
+    tab.directorDocumentId = isDirectorRoute(url) ? wc.id : null;
     tab.directorStarting = false;
     tab.directorFailed = false;
     try {

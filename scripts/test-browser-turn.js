@@ -292,3 +292,28 @@ test('delayed or stale settings cannot save empty notes or overwrite loaded memo
   assert.equal(writes[0].displayName, 'Updated');
   assert.equal(writes[0].notes, 'Keep this');
 });
+
+test('page permission reflects the stored choice with a hidden agent panel', () => {
+  const read = name => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', name), 'utf8');
+  const main = read('electron/main.js');
+  const app = read('renderer/app.js');
+  const vm = require('node:vm');
+  const checkbox = {};
+  let config = {};
+  const context = {
+    peekConfig: () => config,
+    shouldShowAgentPanelView: () => false,
+    document: { getElementById: id => id === 'agentPageToggle' ? checkbox : id === 'agentPageStatus' ? {} : null },
+  };
+  vm.runInNewContext(main.slice(main.indexOf('function agentPageControlUserOff('),
+    main.indexOf('function agentPageReadEnabled(')) +
+    app.slice(app.indexOf('function renderAgentPageButton('), app.indexOf('\n}', app.indexOf('function renderAgentPageButton(')) + 2), context);
+  assert(main.includes('agentPagePermission: !agentPageControlUserOff()'));
+  assert(app.includes("state.agentPagePermission === true ? 'checked'"));
+  for (const expected of [true, false, false, true]) {
+    config = { agentPageControlUserSet: true, agentPageControl: expected };
+    assert.equal(context.agentPageControlEnabled(), false);
+    context.renderAgentPageButton({ agentPagePermission: !context.agentPageControlUserOff(), agentPageControl: false });
+    assert.equal(checkbox.checked, expected);
+  }
+});
