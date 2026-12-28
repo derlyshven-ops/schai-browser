@@ -2951,7 +2951,7 @@ directorButton.addEventListener('click', async () => {
   try {
     await window.schaiSystem.openDirector();
   } catch (error) {
-    appendStatus('Не удалось открыть «Режиссёр». ' + (error.message || String(error)));
+    appendStatus('Не удалось открыть «Blender». ' + (error.message || String(error)));
   } finally {
     directorButton.disabled = false;
   }

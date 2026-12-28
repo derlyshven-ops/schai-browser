@@ -547,7 +547,7 @@ async function openDirectorTab() {
       const choice = await dialog.showMessageBox(mainWindow, {
         type: 'question', buttons: ['Отмена', 'Открыть обычную вкладку'],
         defaultId: 0, cancelId: 0, noLink: true,
-        message: 'Открыть «Режиссёр 3D» без «Маски»?',
+        message: 'Открыть «Blender» без «Маски»?',
         detail: 'Для schai.ru включена «Авто-Маска». Рендер доступен только в обычной вкладке с вашим основным профилем. Настройки других вкладок сохранятся.',
       });
       if (choice.response !== 1) return null;
@@ -573,7 +573,7 @@ function queueOrOpenTargets(targets) {
         if (!pendingOpenTargets.includes(DIRECTOR_PAGE)) pendingOpenTargets.push(DIRECTOR_PAGE);
         continue;
       }
-      void openDirectorTab().catch(() => pushChatEvent({ type: 'status', content: 'Не удалось открыть «Режиссёр 3D».' }));
+      void openDirectorTab().catch(() => pushChatEvent({ type: 'status', content: 'Не удалось открыть «Blender».' }));
     } else void createTab(target, { activate: true });
   }
   try {

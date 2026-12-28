@@ -164,7 +164,7 @@ function createDirectorService({
       const accepted = await confirm(project.duration, job.controller.signal);
       if (job.stopped) return failed(job.stopped, 'Рендер отменён.');
       if (!accepted) return failed('cancelled', 'Рендер отменён.');
-      if (!authorize(job.event, true)) return failed('wrong-page', 'Откройте активную вкладку Студии режиссёра.');
+      if (!authorize(job.event, true)) return failed('wrong-page', 'Откройте вкладку «Blender» в Schai GPT и оставьте её активной.');
       job.dir = await fsp.mkdtemp(path.join(tempRoot, 'schai-director-'));
       // mkdtemp is owner-private on POSIX. Only these fixed filenames are used.
       await fsp.chmod(job.dir, 0o700);
@@ -206,7 +206,7 @@ function createDirectorService({
   }
 
   function render(event, raw) {
-    if (!authorize(event, true)) return Promise.resolve(failed('wrong-page', 'Откройте активную вкладку Студии режиссёра.'));
+    if (!authorize(event, true)) return Promise.resolve(failed('wrong-page', 'Откройте вкладку «Blender» в Schai GPT и оставьте её активной.'));
     if (active) return Promise.resolve(failed('busy', 'Дождитесь завершения или отмените предыдущий рендер.'));
     const project = normalizeProject(raw);
     if (!project) return Promise.resolve(failed('invalid-project', 'Некорректная сцена Blender.'));
