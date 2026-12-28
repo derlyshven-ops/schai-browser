@@ -12997,7 +12997,8 @@ if (gotTheLock) app.whenReady().then(async () => {
     log: claudeAuthLog,
   });
   registerClaudeOffscreenIpc();
-  try {
+  // Isolated packaged E2E fixtures must not change the owner's OS browser choices.
+  if (!E2E_HIDDEN_WINDOW) try {
     claimProtocolClient('schai');
     if (process.platform === 'darwin') {
       for (const scheme of WEB_PROTOCOL_SCHEMES) claimProtocolClient(scheme);

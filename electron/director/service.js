@@ -13,7 +13,10 @@ const CHECK_MS = 500;
 const FILENAME = 'schai-director.mp4';
 
 function blenderCandidates(platform = process.platform, env = process.env) {
-  if (platform === 'darwin') return ['/Applications/Blender.app/Contents/MacOS/Blender'];
+  if (platform === 'darwin') return [
+    '/Applications/Blender.app/Contents/MacOS/Blender',
+    path.posix.join(os.homedir(), 'Applications', 'Blender.app', 'Contents', 'MacOS', 'Blender'),
+  ];
   if (platform !== 'win32') return [];
   const root = env.ProgramW6432 || env.ProgramFiles || 'C:\\Program Files';
   if (!path.win32.isAbsolute(root)) return [];
