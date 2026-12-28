@@ -14,3 +14,9 @@ Includes Hermes Agent and selected development skills from Nous Research
 MIT. See electron/licenses/hermes-LICENSE.txt and per-skill front matter.
 The embedded archive includes upstream licenses for Hermes Agent, Python,
 DeepSeek Harness, Node.js and their installed dependencies.
+
+Schai Director's independently executed Blender Python scene script
+(electron/director/director-scene.py) is licensed under GNU GPL-3.0-or-later;
+complete source and the GNU GPL text are included under electron/director/.
+Blender is not distributed with Schai. It is an independent application
+available from https://www.blender.org/releases/4-5/.

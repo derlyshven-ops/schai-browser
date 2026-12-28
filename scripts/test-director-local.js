@@ -1,0 +1,193 @@
+'use strict';
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+const { PAGE_URL, CHANNELS, LIMITS, isDirectorRoute, directorLaunchTarget,
+  normalizeProject, trustedDirectorSender } = require('../electron/director/contract');
+const { createDirectorService, supportedVersion, blenderCandidates, validMp4,
+  childEnvironment, MAX_BYTES } = require('../electron/director/service');
+
+const SCRIPT = '/trusted/director-scene.py';
+const scene = () => ({ version: 1, duration: 2, fps: 24,
+  keys: [{ time: 0, pose: Object.fromEntries(Object.keys(LIMITS).map(key => [key, 0])) }] });
+const frame = () => {
+  const sender = new EventEmitter();
+  sender.mainFrame = { url: PAGE_URL };
+  sender.getURL = () => sender.mainFrame.url;
+  sender.isDestroyed = () => false;
+  const event = { sender, senderFrame: sender.mainFrame };
+  const tab = { id: 'one', view: { webContents: sender } };
+  return { sender, event, tab };
+};
+function atom(type, content) {
+  let data = Buffer.alloc(8 + content.length);
+  data.writeUInt32BE(data.length);
+  data.write(type, 4); content.copy(data, 8);
+  return data;
+}
+const mp4 = Buffer.concat([atom('ftyp', Buffer.alloc(12)), atom('mdat', Buffer.from('data')), atom('moov', Buffer.from('meta'))]);
+
+test('Director route and OS deep link accept only one exact trusted route', () => {
+  assert.ok(isDirectorRoute(PAGE_URL));
+  for (const url of [
+    'https://evil.invalid/persona-gpt?studio=director', 'https://dev.schai.ru/persona-gpt?studio=director',
+    'https://www.schai.ru/persona-gpt?studio=director','http://schai.ru/persona-gpt?studio=director',
+    'https://schai.ru.evil.invalid/persona-gpt?studio=director','https://schai.ru:8443/persona-gpt?studio=director',
+    'https://user@schai.ru/persona-gpt?studio=director','https://schai.ru/persona-gpt',
+    'https://schai.ru/persona-gpt?studio=director&next=/','https://schai.ru/persona-gpt?studio=director&studio=video',
+    'https://schai.ru/persona-gpt?studio=director#other','about:blank',
+  ]) assert.ok(!isDirectorRoute(url), url);
+  assert.equal(directorLaunchTarget('schai://director'), PAGE_URL);
+  assert.equal(directorLaunchTarget('schai://director?url=x'), 'schai://director?url=x');
+  assert.equal(directorLaunchTarget('schai://agent'),'schai://agent');
+});
+test('top-level normal owned tab required; reject iframe, shell, private/masked and absent frame', () => {
+  const { sender,event,tab } = frame();
+  assert.ok(trustedDirectorSender(event, tab, 'one', true));
+  assert.ok(!trustedDirectorSender(event, tab, 'two', true));
+  assert.ok(!trustedDirectorSender(event, null, 'one'));
+  assert.ok(!trustedDirectorSender({ sender }, tab, 'one'));
+  assert.ok(!trustedDirectorSender({ sender, senderFrame: { url: PAGE_URL } }, tab, 'one'));
+  for (const k of ['isIncognito','isMask','isNtp','isSystemAgent']) {
+    assert.ok(!trustedDirectorSender(event, { ...tab, [k]: true }, 'one'), k);
+  }
+  sender.mainFrame.url = 'https://schai.ru/messages';
+  assert.ok(!trustedDirectorSender(event, tab, 'one'));
+});
+test('fixed finite schema rejects unexpected fields, paths, script and non-finite numbers', () => {
+  assert.deepEqual(normalizeProject(scene()), scene());
+  const invalid = [
+    { ...scene(), path: '../other' },
+    { ...scene(), script: 'user input' },
+    { ...scene(), duration: Infinity },
+    { ...scene(), duration: 11 },
+    { ...scene(), fps: 24.001 },
+    { ...scene(), keys: Array.from({length:61},(_,i)=>({ ...scene().keys[0], time: i/60 })) },
+    { ...scene(), keys: [scene().keys[0], scene().keys[0]] },
+    { ...scene(), keys: [{ ...scene().keys[0], path:'../other' }] },
+    { ...scene(), keys: [{ ...scene().keys[0], pose: { ...scene().keys[0].pose, headYaw:'1' } }] },
+    { ...scene(), keys: [{ ...scene().keys[0], pose: { ...scene().keys[0].pose, headYaw:66 } }] },
+    { ...scene(), keys: [{ ...scene().keys[0], pose: { ...scene().keys[0].pose, blink:NaN } }] },
+  ];
+  invalid.forEach(x=>assert.equal(normalizeProject(x),null));
+});
+test('fixed platform install locations, supported versions and bounded MP4', () => {
+  assert.equal(blenderCandidates('darwin')[0], '/Applications/Blender.app/Contents/MacOS/Blender');
+  assert.equal(blenderCandidates('win32', { ProgramFiles:'C:\\Program Files' })[0], 'C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe');
+  assert.deepEqual(blenderCandidates('linux'), []);
+  ['Blender 4.3.2','Blender 4.5.17\n'].forEach(s=>assert.ok(supportedVersion(s)));
+  ['Blender 4.2.0','Blender 5.2.5','Blender 4.10.1','garbage'].forEach(s=>assert.ok(!supportedVersion(s)));
+  assert.ok(validMp4(mp4));
+  assert.ok(!validMp4(Buffer.from('not an MP4')));
+  assert.ok(!validMp4(Buffer.concat([mp4, Buffer.from([1])])));
+  assert.ok(!validMp4(atom('ftyp',Buffer.alloc(30))));
+  assert.ok(!validMp4(Buffer.alloc(MAX_BYTES+1)));
+  const env = childEnvironment('/private-job', 'darwin');
+  assert.equal(env.HOME, '/private-job');
+  assert.equal(env.BLENDER_USER_CONFIG, '/private-job');
+  assert.ok(!('FAL_KEY' in env)); assert.ok(!('PYTHONPATH' in env));
+});
+
+async function fixture(t, opts={}) {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(),'director-test-'));
+  t.after(()=>fsp.rm(tmp,{recursive:true,force:true}));
+  const identity = frame();
+  const calls = [];
+  let renderStartedResolve;
+  const renderStarted = new Promise(r=>{renderStartedResolve=r;});
+  const spawnProcess = (exe, args, settings) => {
+    calls.push({exe,args,settings});
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { child.killed = true; setImmediate(()=>child.emit('close',null,'SIGKILL')); return true; };
+    if (args[0] === '--version') {
+      setImmediate(()=>{child.stdout.write(opts.version || 'Blender 4.5.17\n'); child.emit('close',0);});
+    } else {
+      renderStartedResolve();
+      if (opts.waitForever) return child;
+      setImmediate(()=>{ fs.writeFileSync(args.at(-1), opts.invalidOutput ? Buffer.from('not mp4') : mp4); child.emit('close',0);});
+    }
+    return child;
+  };
+  const service=createDirectorService({
+    platform: opts.platform || 'darwin', scriptPath:SCRIPT, tempRoot:tmp,
+    findBlender:()=>opts.missing ? null : '/fixed/blender',
+    authorize:(event,active)=>trustedDirectorSender(event, identity.tab, 'one', active),
+    confirm:opts.confirm || (async()=>true), spawnProcess, timeoutMs:opts.timeout || 200,
+    checkMs:5,
+  });
+  return { tmp, calls, service, identity, renderStarted };
+}
+test('native run uses fixed executable and argv, own paths, cleanup and output bytes', async t=>{
+  const {tmp,calls,service,identity}=await fixture(t);
+  const reply = await service.render(identity.event, scene());
+  assert.equal(reply.ok,true);
+  assert.equal(reply.mime,'video/mp4');
+  assert.equal(reply.filename,'schai-director.mp4');
+  assert.deepEqual(Buffer.from(reply.video),mp4);
+  assert.equal(reply.byteLength,mp4.length);
+  assert.equal(calls.length,2);
+  const run=calls[1];
+  assert.equal(run.exe,'/fixed/blender'); assert.equal(run.settings.shell,false);
+  assert.deepEqual(run.args.slice(0,11), ['--background','--factory-startup','--disable-autoexec','--threads','2','--python-exit-code','1','--python',SCRIPT,'--',path.join(run.settings.cwd,'scene.json')]);
+  assert.equal(run.args.at(-1),path.join(run.settings.cwd,'preview.mp4'));
+  assert.deepEqual(await fsp.readdir(tmp),[]);
+  assert.ok(!service.hasActive());
+});
+test('unavailable/unsupported or native cancellation never spawns', async t=>{
+  const a=await fixture(t,{missing:true});
+  assert.equal(a.service.capability().available,false);
+  assert.equal((await a.service.render(a.identity.event,scene())).code,'blender-not-installed');
+  assert.equal(a.calls.length,0);
+  const b=await fixture(t,{platform:'linux'});
+  assert.equal(b.service.capability().reason,'unsupported-platform');
+  assert.equal((await b.service.render(b.identity.event,scene())).code,'unsupported-platform');
+  const c=await fixture(t,{confirm:async()=>false});
+  assert.equal((await c.service.render(c.identity.event,scene())).code,'cancelled');
+  assert.equal(c.calls.length,0);
+});
+test('incompatible Blender or invalid output fail and clean up', async t=>{
+  const a=await fixture(t,{version:'Blender 5.2.0'});
+  assert.equal((await a.service.render(a.identity.event,scene())).code,'incompatible-blender');
+  assert.equal(a.calls.length,1);
+  assert.deepEqual(await fsp.readdir(a.tmp),[]);
+  const b=await fixture(t,{invalidOutput:true});
+  assert.equal((await b.service.render(b.identity.event,scene())).code,'bad-output');
+  assert.deepEqual(await fsp.readdir(b.tmp),[]);
+});
+test('one job, only owning frame can cancel; hung render terminates and clears directory',async t=>{
+  const a=await fixture(t,{waitForever:true});
+  const wait=a.service.render(a.identity.event,scene());
+  await a.renderStarted;
+  assert.equal((await a.service.render(a.identity.event,scene())).code,'busy');
+  assert.equal(a.service.cancel(frame().event).ok,false);
+  assert.equal(a.service.cancel(a.identity.event).ok,true);
+  assert.equal((await wait).code,'cancelled');
+  assert.deepEqual(await fsp.readdir(a.tmp),[]);
+  const b=await fixture(t,{waitForever:true,timeout:30});
+  assert.equal((await b.service.render(b.identity.event,scene())).code,'timeout');
+  assert.deepEqual(await fsp.readdir(b.tmp),[]);
+});
+test('navigation cancels local render and blocks results from stale route', async t=>{
+  const a=await fixture(t,{waitForever:true});
+  const wait=a.service.render(a.identity.event,scene());
+  await a.renderStarted;
+  a.identity.sender.mainFrame.url='https://schai.ru/messages';
+  a.identity.sender.emit('did-navigate-in-page');
+  assert.equal((await wait).code,'wrong-page');
+  assert.deepEqual(await fsp.readdir(a.tmp),[]);
+});
+test('closing browser aborts pending confirmation, no process or temp data', async t=>{
+  const a=await fixture(t,{confirm:(_,signal)=>new Promise(r=>signal.addEventListener('abort',()=>r(false),{once:true}))});
+  const wait=a.service.render(a.identity.event,scene());
+  await a.service.shutdown();
+  assert.equal((await wait).code,'cancelled');
+  assert.equal(a.calls.length,0);
+  assert.deepEqual(await fsp.readdir(a.tmp),[]);
+});

@@ -68,6 +68,10 @@ const {
   wantsExternalSearch,
 } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
+const { CHANNELS: DIRECTOR_CHANNELS, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
+const { createDirectorService } = require('./director/service');
+const directorChannelSet = new Set(Object.values(DIRECTOR_CHANNELS));
+let directorService = null;
 const browserData = require('./browser-data');
 const sessionTabs = require('./session-tabs');
 const spellRu = require('./spell-ru');
@@ -537,7 +541,7 @@ function queueOrOpenTargets(targets) {
     return;
   }
   for (const url of list) {
-    void createTab(url, { activate: true });
+    void createTab(directorLaunchTarget(url), { activate: true });
   }
   try {
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -10080,8 +10084,29 @@ function registerIpc() {
     if (/claude\.ai/i.test(url)) return true;
     return !url;
   };
+  const authorizeDirector = (event, active = false) => trustedDirectorSender(event, senderTab(event), activeTabId, active);
+  directorService = createDirectorService({
+    scriptPath: app.isPackaged ? path.join(process.resourcesPath, 'director', 'director-scene.py')
+      : path.join(__dirname, 'director', 'director-scene.py'),
+    authorize: authorizeDirector,
+    confirm: async (seconds, signal) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const answer = await dialog.showMessageBox(mainWindow, {
+        type: 'question', title: 'Локальный рендер Schai', signal,
+        buttons: ['Отмена', 'Создать видео'], defaultId: 0, cancelId: 0, noLink: true,
+        message: 'Разрешить Blender создать MP4 на этом компьютере?',
+        detail: `Сцена ${seconds} с. Blender использует ресурсы вашего компьютера. Фотографии и аудио не передаются, видео можно скачать локально.`,
+      });
+      return answer.response === 1;
+    },
+  });
   ipcMain.handle = (channel, listener) =>
     rawHandle(channel, async (event, ...args) => {
+      // The Director bridge is separate and always denied outside its exact top-level route.
+      if (directorChannelSet.has(channel)) {
+        if (!authorizeDirector(event, channel === DIRECTOR_CHANNELS.render)) throw new Error('Forbidden Director IPC');
+        return listener(event, ...args);
+      }
       const fromShell = !!mainWindow && event.sender === mainWindow.webContents;
       const fromVpnPanel =
         !!vpnPanelWin &&
@@ -10118,6 +10143,10 @@ function registerIpc() {
       if (!allowed) throw new Error(`Forbidden IPC channel: ${channel}`);
       return listener(event, ...args);
     });
+
+  ipcMain.handle(DIRECTOR_CHANNELS.capability, () => directorService.capability());
+  ipcMain.handle(DIRECTOR_CHANNELS.render, (event, project) => directorService.render(event, project));
+  ipcMain.handle(DIRECTOR_CHANNELS.cancel, (event) => directorService.cancel(event));
 
   ipcMain.handle('schai:get-state', async () => {
     const active = activeTab();
@@ -13085,7 +13114,15 @@ if (gotTheLock) app.whenReady().then(async () => {
 app.on('will-quit', () => { void updater.installStagedOnQuit(); });
 
 let closingTerminals = false;
+let closingDirector = false;
 app.on('before-quit', event => {
+  if (closingDirector) return event.preventDefault();
+  if (directorService?.hasActive()) {
+    event.preventDefault();
+    closingDirector = true;
+    void directorService.shutdown().finally(() => { closingDirector = false; setImmediate(() => app.quit()); });
+    return;
+  }
   try { require('./agent/automation').get(userData()).stop(); } catch {}
   isQuitting = true;
   const terminals = require('./agent/terminal-sessions');

@@ -39,6 +39,8 @@ files:
   - '!**/node_modules/node-pty/prebuilds/{linux*,win*}/**'
   - '!**/node_modules/node-pty/**/*.pdb'
 extraResources:
+  - from: electron/director/director-scene.py
+    to: director/director-scene.py
   - from: build/engines.tar.gz
     to: engines.tar.gz
   - from: build/engines.json
