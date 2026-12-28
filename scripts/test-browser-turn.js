@@ -317,3 +317,36 @@ test('page permission reflects the stored choice with a hidden agent panel', () 
     assert.equal(checkbox.checked, expected);
   }
 });
+
+test('panel waits for an explicit slow reload only while the original page remains active', async () => {
+  const source = require('node:fs').readFileSync(require.resolve('../electron/main.js'), 'utf8');
+  const fn = source.slice(source.indexOf('async function pageContextForQuestion('), source.indexOf('const lastPageDrive'));
+  const tab = { chatContextNavigation: 1 };
+  let now, current, url, reads = 0;
+  const wc = {
+    getURL: () => url, isDestroyed: () => false, isLoadingMainFrame: () => now < 2350,
+  };
+  async function ask(change = () => {}, question = 'Что на этой странице?') {
+    now = 0;
+    current = tab;
+    url = 'https://example.test/card';
+    const read = require('node:vm').runInNewContext('(' + fn.trim() + ')', {
+      ...require('../electron/browser/page-read-intent'), URL,
+      activeTab: () => current, liveWebContents: () => wc,
+      Date: { now: () => now }, waitMs: async ms => { now += ms; if (now === 300) change(); },
+      pageControl: {
+        denyReasonForUrl: () => false,
+        readChatContext: async () => { reads++; return { selection: '', headings: [], textPreview: 'CARD-2350' }; },
+      },
+    });
+    return read(question);
+  }
+  assert.match((await ask()).block, /CARD-2350/);
+  assert.equal(now, 2350);
+  assert.equal(await ask(undefined, 'Привет!'), null);
+  assert.equal(now, 900);
+  assert.equal(await ask(() => { current = {}; }), null);
+  assert.equal(await ask(() => { tab.chatContextNavigation++; }), null);
+  assert.equal(await ask(() => { url = 'https://other.test/card'; }), null);
+  assert.equal(reads, 1);
+});

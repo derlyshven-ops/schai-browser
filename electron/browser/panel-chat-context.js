@@ -14,7 +14,8 @@ function installPanelChatContext() {
   }
 
   const composer = '[data-composer-input="true"]';
-  const contextTimeoutMs = 1800;
+  const preparedLifetimeMs = 1800;
+  const contextReadTimeoutMs = 6000;
   let prepared = null;
 
   function readContext(question) {
@@ -59,11 +60,17 @@ function installPanelChatContext() {
           latest?.role === 'user' ? String(latest.content || '') : typeof body.text === 'string' ? body.text : '',
         ).slice(0, 4000);
         if (question) {
-          const fromComposer = prepared?.question === question && Date.now() - prepared.at < contextTimeoutMs;
+          const fromComposer = prepared?.question === question && Date.now() - prepared.at < preparedLifetimeMs;
           const context = fromComposer ? prepared.context : readContext(question);
           if (prepared?.question === question) prepared = null;
           let timer;
-          const maxWait = new Promise((resolve) => { timer = setTimeout(resolve, contextTimeoutMs); });
+          let stopWaiting;
+          const maxWait = new Promise((resolve) => {
+            stopWaiting = () => resolve(null);
+            timer = setTimeout(stopWaiting, contextReadTimeoutMs);
+            if (signal?.aborted) stopWaiting();
+            else signal?.addEventListener?.('abort', stopWaiting, { once: true });
+          });
           let page;
           try {
             page = await Promise.race([
@@ -72,6 +79,7 @@ function installPanelChatContext() {
             ]);
           } finally {
             clearTimeout(timer);
+            signal?.removeEventListener?.('abort', stopWaiting);
           }
           if (page?.block && !signal?.aborted) {
             const content = (value) => withoutAutomaticSearch(String(value)) + '\n\n' + page.block;

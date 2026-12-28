@@ -1374,19 +1374,22 @@ async function pageContextForQuestion(question) {
   const wc = liveWebContents(tab);
   if (!wc) return null;
   try {
-    const isCurrentTab = () => activeTab() === tab && !wc.isDestroyed() && liveWebContents(tab) === wc;
+    const navigation = tab.chatContextNavigation;
+    const isCurrentTab = () => activeTab() === tab && !wc.isDestroyed() && liveWebContents(tab) === wc
+      && tab.chatContextNavigation === navigation && !tab.isIncognito && !tab.isMask;
     const explicitlyUsesPage = questionUsesPage(question, '');
-    // Leave time for the DOM snapshot before the panel's 1.8 s fetch deadline.
-    const deadline = Date.now() + (explicitlyUsesPage ? 1500 : 900);
+    // Explicit page questions can wait for a slow reload. Other messages keep the short deadline.
+    const deadline = Date.now() + (explicitlyUsesPage ? 5000 : 900);
+    const initial = wc.getURL();
     while (isCurrentTab() && wc.isLoadingMainFrame() && Date.now() < deadline) {
       await waitMs(50);
     }
     if (!isCurrentTab() || wc.isLoadingMainFrame()) return null;
     const current = wc.getURL();
     if (!/^https?:/i.test(current) || pageControl.denyReasonForUrl(current)) return null;
-    const navigation = tab.chatContextNavigation;
+    if (/^https?:/i.test(initial) && new URL(initial).origin !== new URL(current).origin) return null;
     const snap = await pageControl.readChatContext(wc);
-    if (!snap || !isCurrentTab() || wc.getURL() !== current || tab.chatContextNavigation !== navigation) return null;
+    if (!snap || !isCurrentTab() || wc.getURL() !== current) return null;
     const heading = matchingPageHeading(question, [snap.selection, ...snap.headings]);
     if (!heading && !questionUsesPage(question, snap.selection)) return null;
     const url = new URL(current);

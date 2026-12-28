@@ -12,7 +12,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 const executable=path.resolve(process.argv[2]);
 const reportPath=path.resolve(process.argv[3]);
 const mode=process.platform;
-const reloadDelayMs=1320;
+const reloadDelayMs=2350;
 const summaries=[
   {name:'left',route:'/left',title:'Север — карточка QA',code:'NORTH-418',amount:'2740'},
   {name:'right',route:'/right',title:'Юг — карточка QA',code:'SOUTH-726',amount:'5310'},
