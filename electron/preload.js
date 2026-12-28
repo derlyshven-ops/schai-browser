@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('schaiPlatform', {
 });
 
 contextBridge.exposeInMainWorld('schai', {
+  claimWelcome: () => ipcRenderer.invoke('schai:claim-welcome'),
   getState: () => ipcRenderer.invoke('schai:get-state'),
   createTab: (url) => ipcRenderer.invoke('schai:create-tab', url),
   newAgentTab: () => ipcRenderer.invoke('schai:new-agent-tab'),

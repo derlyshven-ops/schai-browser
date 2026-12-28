@@ -1076,6 +1076,7 @@ let tabSeq = 1;
 let measuredChromeHeight = 0;
 /** @type {null | 'menu' | 'panel' | 'prompt'} — HTML overlays sit under WebContentsView; shift/hide page */
 let uiOverlay = null;
+let welcomePending = false;
 /** Omnibox list: child BrowserWindow. WebContentsView on macOS paints on top
  *  but gives clicks to the tab underneath — so pick also runs from the tab's
  *  before-mouse-event, not only from the popup's own HTML. */
@@ -2865,6 +2866,7 @@ function publicStateExtras(cfg) {
   const tokens = loadTokens(userData());
   return {
     workspace: cfg.workspace,
+    signedInToSchai: !!tokens?.access_token,
     authed: !!(tokens?.access_token || tokens?.api_key || cfg.profileAvatar || cfg.profileName),
     authEmail: tokens?.email || cfg.authEmail || '',
     model: cfg.model || 'schai-gpt',
@@ -10226,6 +10228,13 @@ function registerIpc() {
   ipcMain.handle(DIRECTOR_CHANNELS.render, (event, project) => directorService.render(event, project));
   ipcMain.handle(DIRECTOR_CHANNELS.cancel, (event) => directorService.cancel(event));
 
+  ipcMain.handle('schai:claim-welcome', (event) => {
+    if (!welcomePending || event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return false;
+    welcomePending = false;
+    // An API key, saved display name or avatar isn't a Schai.ru login.
+    return !loadTokens(userData())?.access_token && !activeTab()?.isIncognito;
+  });
+
   ipcMain.handle('schai:get-state', async () => {
     const active = activeTab();
     const cfg = loadConfig(userData());
@@ -11736,7 +11745,7 @@ function registerIpc() {
       hideAutofillOverlay();
     }
     layout();
-    if (process.platform === 'win32' && next === 'prompt') mainWindow?.webContents.focus();
+    if (next === 'prompt') mainWindow?.webContents.focus();
     emitState();
     return uiOverlay;
   });
@@ -12724,6 +12733,10 @@ if (gotTheLock) app.whenReady().then(async () => {
   } catch (_) {
     /* Keychain deny — files stay; next launch can retry */
   }
+
+  // Startup persists a config even for a brand-new profile. Check before that write
+  // so updates and subsequent launches (including after logout) never restart the tour.
+  welcomePending = !fs.existsSync(path.join(userData(), 'schai-config.json'));
 
   // One-time migration: remove legacy plaintext API keys from config JSON.
   const legacyConfig = loadConfig(userData());

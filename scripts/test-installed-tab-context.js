@@ -124,6 +124,13 @@ async function test(){
     const shell=await connect(target=>target.url.endsWith('/renderer/index.html'),'Окно Schai');
     stage='opening panel';
     await until(()=>shell.eval('typeof window.schai?.setAgentOpen === "function"'),'shell preload');
+    await until(()=>shell.eval('document.getElementById("firstVisit")?.open'),'first anonymous launch');
+    assert.equal(await shell.eval('document.querySelector("#firstVisit [data-next]").click();document.getElementById("firstVisit").dataset.step'),'1');
+    assert.equal(await shell.eval('document.querySelectorAll("#firstVisit [data-answer]")[1].click();document.querySelector("#firstVisit [data-reply]").textContent.includes("онлайн")'),true);
+    await shell.eval('document.querySelector("#firstVisit [data-next]").click();document.querySelector("#firstVisit [data-guest]").click()');
+    await until(()=>shell.eval('!document.getElementById("firstVisit").open'),'guest browsing');
+    assert.equal(await shell.eval('window.schai.claimWelcome()'),false);
+    console.log('PASS first visit, interactive demo, guest access and no second tour',mode);
     await until(()=>shell.eval('window.schai.setAgentOpen(true).then(()=>true)'),'open panel');
     const panel=await connect(target=>/^https:\/\/(?:www\.)?schai\.ru\/(?:persona-gpt|login|auth)/.test(target.url),'Настоящая боковая панель Schai');
     await until(()=>panel.eval('typeof window.schaiBrowser?.contextForQuestion === "function"'),'preload панели');

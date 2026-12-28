@@ -690,6 +690,7 @@ function scrollActiveTabIntoView() {
 
 function renderTabs(state) {
   latestState = state;
+  if (state.signedInToSchai) window.schaiWelcome?.close();
   shellEl.classList.toggle('tabs-compact', state.tabsLayout !== 'full');
   const prevScroll = tabsAreCompact() ? 0 : tabsEl?.scrollLeft || 0;
   tabsEl.innerHTML = '';
@@ -1344,6 +1345,7 @@ function syncOverlay() {
   // (update / text-prompt); panel mode only carves space beside the page.
   // Address suggestions use a native WebContentsView — never shift the page.
   if (
+    document.getElementById('firstVisit')?.open ||
     isUpdateDialogOpen() ||
     isDownloadDangerOpen() ||
     isDialogOpen('checkoutExceptionDialog') ||
@@ -4432,6 +4434,31 @@ async function maybeShowImportOnboarding() {
   backdrop.classList.remove('hidden');
 }
 
+async function offerWelcome() {
+  try {
+    if (await window.schai.claimWelcome() && !latestState?.signedInToSchai &&
+        !currentPanel && !isUpdateDialogOpen() && !isBookmarksModalOpen()) {
+      window.schaiWelcome.open(async action => {
+        try {
+          await syncOverlay();
+          if (action === 'login') await window.schai.openProfile();
+          if (action === 'import') {
+            await openPanel('settings');
+            const profile = document.getElementById('importProfileSelect');
+            profile?.scrollIntoView({ block: 'center' });
+            profile?.focus({ preventScroll: true });
+          }
+        } catch {
+          showChromeToast({text: 'Не удалось открыть раздел. Попробуйте ещё раз через меню браузера.'});
+        }
+      });
+      await syncOverlay();
+    }
+  } catch (_) {
+    window.schaiWelcome?.close();
+  }
+}
+
 async function init() {
   bind();
   bindWidthResizers();
@@ -4441,6 +4468,10 @@ async function init() {
   document.getElementById('importOnboarding')?.classList.add('hidden');
   document.getElementById('maskSuggestion')?.classList.add('hidden');
   welcome();
+  // A renderer reload can leave the native page hidden by the previous dialog.
+  // Let the local tour start before any account/network refresh.
+  void syncOverlay();
+  void offerWelcome();
   await loadConfigForm();
   document.title = 'Schai';
   try {
@@ -4473,10 +4504,6 @@ async function init() {
   } catch (_) {
     /* ignore */
   }
-  // Импорт из другого браузера больше НЕ всплывает сам при запуске — он доступен
-  // по явному действию в Настройках → «Импорт из браузера». Первый запуск должен
-  // быть чистым, без диалога про доступ к данным.
-  // (setTimeout maybeShowImportOnboarding отключён намеренно.)
 }
 
 init();

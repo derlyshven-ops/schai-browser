@@ -16,6 +16,7 @@
     />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="rich-chat.css" />
+    <link rel="stylesheet" href="welcome.css" />
   </head>
   <body>
     <div class="shell agent-closed">
@@ -422,6 +423,61 @@
     <script src="markdown.js"></script>
     <script src="rich-cards.js"></script>
     <script src="search-query.js"></script>
+    <dialog id="firstVisit" aria-labelledby="visitTitle" aria-describedby="visitText">
+      <div class="visit-frame">
+        <div class="visit-top">
+          <span class="visit-brand"><img src="assets/logo.svg" alt="" width="36" height="36">Schai Browser</span>
+          <button type="button" data-skip>Пропустить <span aria-hidden="true">×</span></button>
+        </div>
+        <div class="visit-copy">
+          <div data-progress role="group">
+            <button type="button" data-index="0" aria-label="Знакомство"></button>
+            <button type="button" data-index="1" aria-label="Пример работы агента"></button>
+            <button type="button" data-index="2" aria-label="Вход и синхронизация"></button>
+          </div>
+          <h1 id="visitTitle" tabindex="-1"></h1>
+          <p data-description id="visitText"></p>
+          <div class="visit-actions">
+            <button type="button" data-back aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+            <button type="button" data-next><span></span><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+          </div>
+          <button type="button" data-guest>Продолжить без входа</button>
+        </div>
+        <div class="visit-visual">
+          <div class="visit-scene" data-page="0" aria-hidden="true">
+            <div class="visit-orbit"><i></i><i></i></div>
+            <div class="visit-orbit visit-orbit-two"><i></i></div>
+            <div class="visit-emblem"><div></div></div>
+          </div>
+          <div class="visit-scene visit-example" data-page="1" hidden>
+            <div class="visit-paper">
+              <small><b></b> Конференция по дизайну</small>
+              <strong>Дизайн будущего</strong>
+              <span>12 июня · 11:00 · Онлайн</span>
+            </div>
+            <div class="visit-chat">
+              <small><img src="assets/logo.svg" width="26" height="26" alt="">Агент <em>Пример</em></small>
+              <div class="visit-questions">
+                <button type="button" aria-pressed="true" data-answer="Конференция пройдёт 12 июня в 11:00.">Когда начало?</button>
+                <button type="button" aria-pressed="false" data-answer="Встреча пройдёт онлайн. Ехать никуда не нужно.">Где пройдёт?</button>
+              </div>
+              <div data-reply aria-live="polite">Конференция пройдёт 12 июня в 11:00.</div>
+            </div>
+          </div>
+          <div class="visit-scene visit-sync" data-page="2" hidden aria-hidden="true">
+            <div class="visit-window"><i></i><i></i><i></i>
+              <div class="visit-message">Идеи для проекта</div>
+              <img src="assets/logo.svg" alt="" width="34" height="34">
+              <div class="visit-lines"></div>
+            </div>
+            <div class="visit-phone"><img src="assets/logo.svg" alt="" width="54" height="54"><div class="visit-lines"></div></div>
+            <div class="visit-sync-icon"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-3L4 9m0-5v5h5m-5 5a8 8 0 0 0 14 3l2-2m0 5v-5h-5"/></svg></div>
+          </div>
+        </div>
+        <button class="visit-transfer" type="button" data-import><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>Перенести данные из другого браузера</button>
+      </div>
+    </dialog>
+    <script src="welcome.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

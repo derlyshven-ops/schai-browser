@@ -153,6 +153,7 @@ async function test() {
     await shell(closeBookmarks);
     assert(await shell('document.getElementById("bookmarksModal").classList.contains("hidden")'));
     assert(await shell(openBookmarks), 'Bookmark search opens again after dismissal');
+    assert.equal(await shell('document.getElementById("firstVisit").open'),false,'Existing profiles skip first visit');
     const bookmarksReady = 'document.activeElement?.id === "bookmarksModalSearch" && Boolean(document.querySelector(".bm-modal-main"))';
     for (let i = 0; i < 80 && !(await shell(bookmarksReady)); i++) await sleep(100);
     assert(await shell(bookmarksReady), 'Bookmark list loaded and the search field received focus');
