@@ -7,92 +7,38 @@
  */
 
 const { exposeSchaiBrowser } = require('./schai-browser-bridge');
-const { ipcRenderer, contextBridge } = require('electron');
+const { contextBridge } = require('electron');
 const { installPanelChatContext } = require('./browser/panel-chat-context');
 
 exposeSchaiBrowser('https://schai.ru/');
 contextBridge.executeInMainWorld({ func: installPanelChatContext });
 
-function installPageSkillCloseButton() {
-  let closed = false;
-  const sync = () => {
-    const labels = [...document.querySelectorAll('span')].filter(
-      (el) => el.childNodes.length === 1 && String(el.textContent || '').trim() === 'Вкладка'
-    );
-    for (const label of labels) {
-      const chip = label.parentElement;
-      if (!chip || !String(chip.textContent || '').includes('Вкладка')) continue;
-      if (closed) {
-        chip.style.display = 'none';
-        continue;
-      }
-      if (chip.querySelector('[data-schai-page-skill-close]')) continue;
-      const close = document.createElement('button');
-      close.type = 'button';
-      close.textContent = '✕';
-      close.title = 'Закрыть навык «Вкладка»';
-      close.setAttribute('aria-label', 'Отключить навык «Вкладка»');
-      close.setAttribute('data-schai-page-skill-close', 'true');
-      close.className =
-        'ml-0.5 rounded-full px-1 text-[var(--text-muted)] hover:bg-[rgba(0,0,0,0.25)] hover:text-[var(--text-main)]';
-      close.addEventListener(
-        'click',
-        async (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          try {
-            const result = await ipcRenderer.invoke('schai:set-agent-page-control', false);
-            if (result?.ok) {
-              closed = true;
-              chip.style.display = 'none';
-            }
-          } catch (_) {
-            /* keep the chip visible if desktop rejected the action */
-          }
-        },
-        true
-      );
-      chip.appendChild(close);
+// The hosted panel may still render its legacy manual tab skill. Only hide
+// those two decorations. The context bridge and permission stay independent.
+function simplifyPanel(root) {
+  const selector = 'span.rounded-full > span.truncate, button.rounded-xl > div > span.font-semibold';
+  const labels = Array.from(root.querySelectorAll(selector));
+  if (root.matches?.(selector)) labels.unshift(root);
+  for (const label of labels) {
+    const group = label.parentElement;
+    if (label.textContent.trim() === 'Вкладка' && group.matches('span.inline-flex.rounded-full') &&
+        group.firstElementChild?.matches('span[aria-hidden]') && group.children.length === 2) {
+      group.style.display = 'none';
     }
-  };
-  const start = () => {
-    // Show the chip only while the panel may really act on the page (not merely read it).
-    ipcRenderer
-      .invoke('schai:page-status')
-      .then((status) => {
-        if (status && status.pageControl === false) {
-          closed = true;
-          sync();
-        }
-      })
-      .catch(() => {});
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-    setInterval(async () => {
-      if (!closed) return;
-      try {
-        const status = await ipcRenderer.invoke('schai:page-status');
-        if (status?.pageControl) {
-          closed = false;
-          for (const label of document.querySelectorAll('span')) {
-            if (label.childNodes.length !== 1 || String(label.textContent || '').trim() !== 'Вкладка') {
-              continue;
-            }
-            if (label.parentElement) label.parentElement.style.display = '';
-          }
-          sync();
-        }
-      } catch (_) {
-        /* panel may be navigating */
-      }
-    }, 1500);
-  };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
+    if (label.textContent.trim() === 'Работа с вкладкой браузера' &&
+        group.parentElement?.matches('button.rounded-xl.text-left') &&
+        group.firstElementChild?.matches('span[aria-hidden]')) {
+      group.parentElement.style.display = 'none';
+    }
   }
 }
-
-installPageSkillCloseButton();
+function watchPanel() {
+  simplifyPanel(document);
+  new MutationObserver(records => {
+    for (const record of records) {
+      for (const node of record.addedNodes) if (node.nodeType === 1) simplifyPanel(node);
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchPanel, { once: true });
+else watchPanel();

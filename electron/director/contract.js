@@ -75,8 +75,10 @@ function trustedDirectorSender(event, tab, activeId, requireActive = false) {
 function findDirectorTab(tabs) {
   for (const tab of tabs) {
     const wc = tab?.view?.webContents;
-    if (!wc || tab.isMask || tab.isIncognito || tab.isNtp || tab.isSystemAgent || tab.isMessages) continue;
-    if (wc.isDestroyed() || wc.isCrashed() || tab.directorFailed) continue;
+    if (!tab || tab._closing || tab.isMask || tab.isIncognito || tab.isNtp ||
+        tab.isSystemAgent || tab.isMessages || tab.directorFailed) continue;
+    if (isDirectorRoute(tab.deferredUrl) && isDirectorRoute(tab.url) && !wc) return tab;
+    if (!wc || wc.isDestroyed() || wc.isCrashed()) continue;
     if (tab.pendingUrl && !isDirectorRoute(tab.pendingUrl)) continue;
     const url = wc.getURL();
     if (isDirectorRoute(url) || (tab.directorStarting && isDirectorRoute(tab.url) &&

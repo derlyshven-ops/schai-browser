@@ -174,9 +174,9 @@ async function test() {
     await sleep(1500);
     await agent('agentReady.then(()=>true)');
     assert(await agent(`typeof window.schaiSystem.openDirector === 'function' &&
-      document.querySelectorAll('[data-director-open]').length === 2 &&
+      document.querySelectorAll('[data-director-open]').length === 1 &&
       document.querySelector('.director-entry').getBoundingClientRect().height > 0 &&
-      document.querySelector('.act[data-director-open]').getBoundingClientRect().width > 0`),
+      !document.querySelector('#agentTargetTab, .rail #clientsOpen, .rail #automationOpen, [data-open-setup]')`),
       'Director controls and preload');
     assert(await agent("typeof window.SchaiModelSources?.sync==='function' && document.querySelector('#sourceButton').dataset.source==='schai'"),'Model sources initialized before local agent');
     assert.equal(await agent('window.schaiSystem.platform'), 'win32');
@@ -186,6 +186,12 @@ async function test() {
     assert(await agent('!!document.getElementById("termTarget") && !!document.getElementById("termConnect")'));
     assert(await agent('!!document.getElementById("cloudChats")'));
     assert(await agent('!!document.querySelector("#setupModelSelect option[value=gpt-astra]")'));
+    assert(await shell("!document.querySelector('#agentPageTarget, #openLocalAgent')"));
+    await agent("document.querySelector('#topSettingsBtn').click()");
+    assert(await agent("!document.querySelector('#setupDrawer').hidden && !!document.querySelector('#setupDrawer #clientsOpen')"));
+    await agent("document.querySelector('#automationOpen').click()");
+    assert(await agent("document.querySelector('#automation').open && document.querySelector('#setupDrawer').hidden"));
+    await agent("document.querySelector('#autoClose').click(); document.querySelector('#topSettingsBtn').click()");
     await agent('document.getElementById("setupBots").click()');
     for(let i=0;i<40 && !(await agent('document.querySelectorAll("#autoContent article").length===2'));i++) await sleep(100);
     assert(await agent('document.querySelector("#automation").open && document.getElementById("autoContent").textContent.includes("Получить код") && document.getElementById("autoContent").textContent.includes("Подключить MAX")'));

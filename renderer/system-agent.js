@@ -18,7 +18,7 @@ const els = {
   send: document.getElementById('sendBtn'),
   model: document.getElementById('modelSelect'),
   newChatBtn: document.getElementById('newChatBtn'),
-  openSetupBtn: document.getElementById('openSetupBtn'),
+  openSetupBtn: document.getElementById('topSettingsBtn'),
   closeSetupBtn: document.getElementById('closeSetupBtn'),
   drawer: document.getElementById('setupDrawer'),
   backdrop: document.getElementById('drawerBackdrop'),
@@ -140,7 +140,7 @@ function showWorkingPage(page) {
     link.type = 'button';
     link.addEventListener('click', async () => {
       if (!await window.schaiSystem.showPage(link.dataset.tabId).catch(() => false)) {
-        link.textContent = 'Вкладка недоступна · выберите другую';
+        link.textContent = 'Вкладка недоступна · укажите сайт в чате';
         link.disabled = true;
       }
     });
@@ -192,7 +192,7 @@ function renderSshIndicators() {
     st.innerHTML = '';
     if (!sshHostsCache.length) {
       st.textContent = 'SSH: нет';
-      st.title = 'SSH-серверов нет — добавьте в «ПК · SSH · Память»';
+      st.title = 'SSH-серверов нет — добавьте в «Настройки» → «SSH-серверы»';
     } else {
       const states = sshHostsCache.map((h) => sshDotClass(h.id));
       const overall = states.includes('checking') ? 'checking' : states.every((x) => x === 'ok') ? 'ok' : states.includes('fail') ? 'fail' : 'unknown';
@@ -437,7 +437,6 @@ async function handleProjectAction(act) {
       appendStatus(`Открыта рабочая копия Git · ${branch}`);
       return;
     }
-    if (act === 'add-ssh') await openSshSettings();
   } catch (error) {
     appendStatus(`Проект: ${error?.message || error}`);
   }
@@ -1688,7 +1687,7 @@ async function ask(value) {
     els.input.value = '';
     autosizeComposer();
     if (/telegram|телег|макс|max|мессенджер/i.test(text)) document.getElementById('setupBots').click();
-    else if (/расписание|автоматизацию/i.test(text)) document.getElementById('autoRail').click();
+    else if (/расписание|автоматизацию/i.test(text)) document.getElementById('automationOpen').click();
     else {
       await refreshSetup();
       setDrawerOpen(true);
@@ -1723,7 +1722,6 @@ async function ask(value) {
     await window.schaiSystem.ask({
       cloud,
       text,
-      tabId: document.getElementById('agentTargetTab').value,
       visibleModel: els.model?.value,
       attachments,
       ideContext: buildIdeContext(),
@@ -1752,6 +1750,7 @@ document.getElementById('setupMcp').onclick=()=>{
 };
 
 function setDrawerOpen(open) {
+  els.openSetupBtn.setAttribute('aria-expanded', String(open));
   els.drawer.hidden = !open;
   els.backdrop.hidden = !open;
 }
@@ -2217,9 +2216,18 @@ document.addEventListener('mousedown', (event) => {
   if (els.projectMenu.contains(event.target) || els.newProjectBtn?.contains(event.target)) return;
   setProjectMenuOpen(false);
 });
-els.openSetupBtn.addEventListener('click', async () => {
-  await refreshSetup();
+els.openSetupBtn.addEventListener('click', () => {
   setDrawerOpen(true);
+  els.drawer.scrollTop = 0;
+  els.closeSetupBtn.focus({ preventScroll: true });
+  refreshSetup().catch(error => appendStatus('Настройки: ' + error.message));
+});
+els.drawer.querySelectorAll('[data-settings-target]').forEach(button => {
+  button.addEventListener('click', () => {
+    const section = document.getElementById(button.dataset.settingsTarget);
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start' });
+  });
 });
 els.closeSetupBtn.addEventListener('click', () => setDrawerOpen(false));
 els.backdrop.addEventListener('click', () => setDrawerOpen(false));
@@ -2274,12 +2282,6 @@ els.saveMemoryBtn.addEventListener('click', async () => {
   });
   appendStatus('Память сохранена локально на этом ПК');
 });
-async function openSshSettings() {
-  await refreshSetup();
-  setDrawerOpen(true);
-  els.sshList.closest('section').scrollIntoView({block:'start'});
-}
-
 function showSshAuth() {
   const fields = els.sshForm.elements;
   const key = fields.namedItem('auth').value === 'key';
@@ -2643,14 +2645,6 @@ function syncProjectName() {
       else window.SchaiPanels?.setTab?.(tab);
     });
   });
-  document.querySelectorAll('[data-open-setup]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (btn.dataset.openSetup === 'ssh') void openSshSettings();
-      else els.openSetupBtn?.click();
-    });
-  });
-  document.getElementById('topSettingsBtn')?.addEventListener('click', () => els.openSetupBtn?.click());
-  document.getElementById('topProjectBtn')?.addEventListener('click', () => document.getElementById('newProjectBtn')?.click());
   document.getElementById('profileChip')?.addEventListener('click', () => {
     void window.schaiSystem.openInBrowser({ url: 'https://schai.ru/profile' });
   });
@@ -2921,49 +2915,21 @@ async function openDroppedPaths(paths) {
   window.__schaiOpenPath = (p) => openDroppedPaths([p]);
 })();
 
-const directorButtons = document.querySelectorAll('[data-director-open]');
-for (const button of directorButtons) {
-  button.addEventListener('click', async () => {
-    if (button.disabled) return;
-    directorButtons.forEach(b => { b.disabled = true; });
-    try {
-      await window.schaiSystem.openDirector();
-    } catch (error) {
-      appendStatus('Не удалось открыть «Режиссёр». ' + (error.message || String(error)));
-    } finally {
-      directorButtons.forEach(b => { b.disabled = false; });
-    }
-  });
-}
+const directorButton = document.querySelector('[data-director-open]');
+directorButton.addEventListener('click', async () => {
+  if (directorButton.disabled) return;
+  directorButton.disabled = true;
+  try {
+    await window.schaiSystem.openDirector();
+  } catch (error) {
+    appendStatus('Не удалось открыть «Режиссёр». ' + (error.message || String(error)));
+  } finally {
+    directorButton.disabled = false;
+  }
+});
 
 document.getElementById('openWebGptBtn').addEventListener('click', () => {
   window.schaiSystem.openInBrowser({ url: SITE_GPT_URL }).catch((error) =>
     appendStatus(error.message || String(error))
   );
 });
-
-const agentTargetTab = document.getElementById('agentTargetTab');
-async function refreshAgentTabs() {
-  const tabs = await window.schaiSystem.listTabs();
-  const chosen = agentTargetTab.value;
-  const options = tabs.map((tab) => {
-    const option = new Option(tab.title || tab.url, tab.id);
-    option.title = tab.url;
-    return option;
-  });
-  const current = tabs.find(tab => tab.selected);
-  const automatic = new Option(current ? 'Авто · ' + (current.title || current.url) : 'Авто · нет страницы', '');
-  automatic.title = current?.url || 'Откройте сайт в обычной вкладке';
-  agentTargetTab.replaceChildren(automatic, ...options);
-  if (chosen && !tabs.some((tab) => tab.id === chosen)) {
-    const unavailable = new Option('Вкладка закрыта', chosen);
-    unavailable.disabled = true;
-    agentTargetTab.add(unavailable);
-  }
-  agentTargetTab.value = chosen;
-}
-window.addEventListener('focus', () => refreshAgentTabs().catch(() => {}));
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshAgentTabs().catch(() => {});
-});
-refreshAgentTabs().catch(() => {});

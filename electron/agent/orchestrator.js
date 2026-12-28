@@ -2868,7 +2868,7 @@ async function runApiAgent(ctx, selection) {
       const tab = await ctx.helpers.switchTab(id);
       throwIfAborted(ctx);
       if (new URL(tab.url).origin !== new URL(url).origin) {
-        return emitAgentStop(ctx, 'Вкладка перешла на другой сайт. Проверьте адрес и выберите вкладку для продолжения.');
+        return emitAgentStop(ctx, 'Вкладка перешла на другой сайт. Проверьте адрес и повторите задачу с названием сайта или ссылкой.');
       }
       ctx.tabContext = { ...tab, selection: ctx.tabContext?.id === id ? ctx.tabContext.selection : '' };
     } else {

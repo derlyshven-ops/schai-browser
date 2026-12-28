@@ -957,47 +957,7 @@ summary,
 .agent-acting-badge.hidden {
   display: none;
 }
-.agent-page-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-  cursor: pointer;
-  user-select: none;
-}
-.agent-page-toggle input {
-  accent-color: #ff4d6d;
-}
-#agentPageTarget {
-  box-sizing: border-box;
-  display: block;
-  flex: 0 0 28px;
-  margin: 0 8px;
-  height: 28px;
-  width: calc(100% - 16px);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--text);
-  background: var(--panel);
-  font-size: 12px;
-  text-overflow: ellipsis;
-}
-.shell.ext-slot #agentPageTarget { display: none; }
-.agent-local-btn {
-  flex: none;
-  padding: 3px 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
+.agent-heading { font-size: 12px; font-weight: 600; }
 .shell.web-agent-panel .agent-head {
   box-sizing: border-box;
   height: 48px;

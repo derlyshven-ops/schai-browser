@@ -9,6 +9,8 @@ module.exports=async function exercise({agent,sleep,install=false}) {
     }
     throw Error('Timeout '+label+' '+await agent("document.querySelector('#clientNotice').textContent"));
   };
+  await click('#topSettingsBtn');
+  await wait("!document.getElementById('setupDrawer').hidden", 'settings');
   await click('#clientsOpen');
   await wait("document.querySelectorAll('#clientCards article').length===2",'clients');
   for (const id of ['codex','claude']) {

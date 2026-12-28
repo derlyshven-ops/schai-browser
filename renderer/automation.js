@@ -204,7 +204,7 @@
     } catch(e){error(e);}
   }
   for(const b of modal.querySelectorAll('[data-pane]'))b.onclick=()=>show(b.dataset.pane);
-  for(const id of ['autoRail','automationOpen']) $(id).onclick=()=>{modal.showModal();void show('jobs');};
+  $('automationOpen').onclick=()=>{$('closeSetupBtn').click();modal.showModal();void show('jobs');};
   $('setupBots').onclick=()=>{
     $('closeSetupBtn').click();
     modal.showModal();

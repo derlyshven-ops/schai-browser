@@ -238,3 +238,20 @@ test('do not loop or retry a denial or a conclusive command result',async()=>{
   assert.equal(r.prompts.length,3);
   assert.equal(r.commands.length,1);
 });
+
+test('the two chat surfaces use automatic browser context and only settings exposes preferences', () => {
+  const read = name => require('node:fs').readFileSync(require('node:path').join(__dirname, '../renderer', name), 'utf8');
+  const agent = read('system-agent.html');
+  assert.doesNotMatch(agent + read('system-agent.js'), /agentTargetTab|refreshAgentTabs|data-open-setup|id="openSetupBtn"|id="autoRail"/);
+  assert.doesNotMatch(read('index.html') + read('app.js'), /agentPageTarget|openLocalAgent|agentPageHeadToggle/);
+  const drawer = agent.slice(agent.indexOf('id="setupDrawer"')).split('</aside>')[0];
+  for (const id of ['clientsOpen','automationOpen','setupPc','setupMemory','setupSsh','setupModels']) {
+    assert.equal(agent.split('id="' + id + '"').length, 2);
+    assert(drawer.includes('id="' + id + '"'));
+  }
+  for (const section of ['editor','explorer','panels'])
+    assert.equal(agent.split('data-layout-toggle="' + section + '"').length, 2);
+  assert.equal(planPage(ctx('Что на этой странице?')).target.id, other.id);
+  assert.equal(planPage(ctx(task)).target.id, consoleTab.id);
+  assert.equal(planPage({...ctx(task),canControlPage:()=>false}), null);
+});

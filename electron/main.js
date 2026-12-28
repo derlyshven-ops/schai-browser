@@ -5757,12 +5757,8 @@ async function createTab(
       showBlockedInterstitial(tab, targetUrl, blockedGate.verdict);
     } else {
       syncAuthUserAgent(view.webContents, targetUrl);
-      if (targetUrl === DIRECTOR_PAGE) {
-        tab.directorStarting = true;
-        void view.webContents.loadURL(targetUrl).catch(() => {
-          if (tab.directorStarting) tab.directorFailed = true;
-        }).finally(() => { tab.directorStarting = false; });
-      } else view.webContents.loadURL(targetUrl);
+      if (targetUrl === DIRECTOR_PAGE) void loadDirectorPage(tab, view.webContents);
+      else view.webContents.loadURL(targetUrl);
     }
   }
 
@@ -8710,6 +8706,26 @@ function ensureTabView(tab) {
   return view;
 }
 
+async function loadDirectorPage(tab, wc, restored = false) {
+  tab.directorStarting = true;
+  try {
+    if (restored) {
+      const gate = await guardNavigation(DIRECTOR_PAGE);
+      if (liveWebContents(tab) !== wc || !tab.directorStarting || tab._closing) return;
+      if (!gate.ok || gate.blocked) {
+        tab.directorFailed = true;
+        if (gate.blocked) showBlockedInterstitial(tab, DIRECTOR_PAGE, gate.verdict);
+        return;
+      }
+    }
+    await wc.loadURL(DIRECTOR_PAGE);
+  } catch (_) {
+    if (tab.directorStarting) tab.directorFailed = true;
+  } finally {
+    tab.directorStarting = false;
+  }
+}
+
 function hydrateDeferredTab(tab) {
   if (!tab?.deferredUrl) return;
   const next = String(tab.deferredUrl || '');
@@ -8718,6 +8734,7 @@ function hydrateDeferredTab(tab) {
   const view = ensureTabView(tab);
   const wc = view?.webContents;
   if (!wc) return;
+  if (next === DIRECTOR_PAGE) return loadDirectorPage(tab, wc, true);
   return (async () => {
     try {
       const gate = await guardNavigation(next);
@@ -11158,7 +11175,7 @@ function registerIpc() {
     const t0 = Date.now();
     try {
       if (!readOnly && !agentPageControlEnabled()) {
-        throw new Error('Управление страницей выключено пользователем (крестик на «Вкладка» или переключатель «Агент управляет страницей»). Читать страницу можно, а кликать и заполнять — нет. Скажи пользователю включить переключатель «Агент управляет страницей» в шапке панели Schai.');
+        throw new Error('Управление страницей выключено пользователем. Разрешение можно изменить в настройках браузера в разделе «Безопасность».');
       }
       if (readOnly && !agentPageReadEnabled()) {
         throw new Error('Нет открытой вкладки сайта для чтения.');
@@ -11230,7 +11247,7 @@ function registerIpc() {
       if (privateHost) throw new Error('Агент не открывает локальные и внутренние адреса (localhost, домашняя сеть). Откройте такой адрес сами.');
     }
     if (!agentPageControlEnabled()) {
-      throw new Error('Управление страницей выключено пользователем (переключатель «Агент управляет страницей» в шапке панели Schai). Скажи пользователю включить его.');
+      throw new Error('Управление страницей выключено пользователем. Разрешение можно изменить в настройках браузера в разделе «Безопасность».');
     }
     const t0 = Date.now();
     const id = await createTab(url, { activate: true });

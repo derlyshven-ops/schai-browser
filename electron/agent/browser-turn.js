@@ -63,10 +63,10 @@ function planPage(ctx, previous) {
   const exact= requested && task.includes('://');
   const named = exact ? tabs.find(t=>t.url===requested) : findSite(tabs,task);
   let target = ctx.explicitTabId ? tabs.find(t=>t.id===ctx.explicitTabId) : null;
-  if (ctx.explicitTabId && !target) return {blocked:'Выбранная вкладка закрыта или недоступна. Выберите вкладку и повторите запрос.'};
+  if (ctx.explicitTabId && !target) return {blocked:'Выбранная вкладка закрыта или недоступна. Повторите запрос с названием сайта или ссылкой.'};
   if (!ctx.explicitTabId && again && previous) {
     target = tabs.find(t=>t.id===previous.id && origin(t.url)===previous.origin);
-    if (!target) return { blocked:'Вкладка задачи закрыта или перешла на другой сайт. Выберите нужную страницу в поле «Вкладка» и напишите «продолжай».' };
+    if (!target) return { blocked:'Вкладка задачи закрыта или перешла на другой сайт. Повторите задачу с названием сайта или ссылкой.' };
   }
   target ||= named;
   if (!target && !again && currentPage.test(task))

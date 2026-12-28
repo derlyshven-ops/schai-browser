@@ -142,6 +142,7 @@
     if (active===previous) clear('Вход завершён. Проверьте статус аккаунта.');
   };
   $('clientsOpen').onclick=async()=>{
+    $('closeSetupBtn').click();
     dialog.showModal();
     if (active) { fit(); active.term.focus(); }
     else if (!busy) { notice('Проверяем подключение…'); try { await picker(); notice(''); } catch(e){ notice(e.message); } }

@@ -229,34 +229,34 @@ test('packaged Director resolves only a fixed runtime for each target without ex
   assert.equal(locateBlender('linux', root), null);
 });
 
-test('both Schai GPT entries share an in-flight lock and recover after errors', async () => {
+test('one Director entry stays in the rail, handles double clicks and recovers after errors', async () => {
   const renderer = path.resolve(__dirname, '../renderer');
   const html = fs.readFileSync(path.join(renderer, 'system-agent.html'), 'utf8');
-  assert.equal((html.match(/<button[^>]*data-director-open/g) || []).length, 2);
+  assert.equal((html.match(/<button[^>]*data-director-open/g) || []).length, 1);
   assert(html.indexOf('director-entry') < html.indexOf('id="clientsOpen"'));
-  const buttons = Array.from({ length: 2 }, () => ({
+  const buttons = Array.from({ length: 1 }, () => ({
     addEventListener(name, fn) { assert.equal(name, 'click'); this.click = fn; }
   }));
   const js = fs.readFileSync(path.join(renderer, 'system-agent.js'), 'utf8');
   let calls = 0;
   let reject;
   const messages = [];
-  require('node:vm').runInNewContext(js.slice(js.indexOf('const directorButtons ='),
+  require('node:vm').runInNewContext(js.slice(js.indexOf('const directorButton ='),
     js.indexOf("document.getElementById('openWebGptBtn').addEventListener")), {
-    document: { querySelectorAll: selector => selector === '[data-director-open]' ? buttons : [] },
+    document: { querySelector: selector => selector === '[data-director-open]' ? buttons[0] : null },
     window: { schaiSystem: { openDirector: () => ++calls === 1 ?
       new Promise((resolve, fail) => { reject = fail; }) : Promise.resolve({ ok: true }) } },
     appendStatus: message => messages.push(message),
   });
   const first = buttons[0].click();
   assert(buttons.every(button => button.disabled));
-  await buttons[1].click();
+  await buttons[0].click();
   assert.equal(calls, 1);
   reject(Error('fixture'));
   await first;
   assert.match(messages[0], /fixture/);
   assert(buttons.every(button => !button.disabled));
-  await buttons[1].click();
+  await buttons[0].click();
   assert.equal(calls, 2);
   assert(buttons.every(button => !button.disabled));
 });
@@ -309,4 +309,53 @@ test('Director IPC coalesces launches, asks before leaving Auto-Mask and reuses 
   await open();
   assert.equal(created, 4);
   assert.equal(prompts, 2);
+});
+
+test('restored Director reuses the same tab before guard, during load and after commit', async () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../electron/main.js'), 'utf8');
+  const slice = (from, to) => main.slice(main.indexOf(from), main.indexOf(to, main.indexOf(from)));
+  const source = slice('let directorOpening =', 'function queueOrOpenTargets(') +
+    slice('async function createTab(', 'async function refreshMaskTabs(') +
+    slice('function ensureTabView(', 'function closeTab(');
+  for (const scenario of ['success', 'denied', 'failed']) {
+    const tabs = new Map();
+    const noop = () => {};
+    let releaseGuard, commit, url = '', loads = 0;
+    const wc = { isCrashed: () => false, isDestroyed: () => false, getURL: () => url,
+      loadURL: async dest => {
+        loads++;
+        await new Promise(resolve => { commit = resolve; });
+        if (scenario === 'failed') throw Error('fixture');
+        url = dest;
+      } };
+    const ctx = {
+      DIRECTOR_PAGE: PAGE_URL, findDirectorTab: require('../electron/director/contract').findDirectorTab,
+      tabSeq: 1, tabs, activeTabId: null, devtoolsOpen: false, htmlFullscreenTabId: null,
+      userData: noop, loadConfig: () => ({}), urlNeedsAutoMask: () => false,
+      isYandexAccountSyncUrl: noop, isSilentOAuthUrl: noop, isAuthMaskExemptUrl: noop,
+      extensionHostAccess: { isClaudeOAuthUrl: noop }, tabIsCollapsed: noop, setTimeout: noop,
+      mainWindow: { isDestroyed: () => false, contentView: { addChildView: noop } },
+      layout: noop, emitState: noop, persistOpenTabs: noop, attachTabEvents: noop,
+      rememberAgentPageTab: noop, makeTabView: () => ({ webContents: wc }),
+      liveWebContents: tab => tab.view.webContents,
+      guardNavigation: () => new Promise(resolve => { releaseGuard = resolve; }),
+    };
+    require('node:vm').runInNewContext(source, ctx);
+    const id = await ctx.createTab(PAGE_URL, { deferLoad: true, activate: false });
+    assert.equal(await ctx.openDirectorTab(), id);
+    assert.equal(ctx.activeTabId, id);
+    assert.equal(await ctx.openDirectorTab(), id);
+    releaseGuard({ ok: scenario !== 'denied' });
+    await new Promise(resolve => setImmediate(resolve));
+    if (scenario !== 'denied') {
+      assert.equal(await ctx.openDirectorTab(), id);
+      commit();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(loads, scenario === 'denied' ? 0 : 1);
+    assert.equal(tabs.size, 1);
+    assert.equal(tabs.get(id).directorStarting, false);
+    if (scenario === 'success') assert.equal(await ctx.openDirectorTab(), id);
+    else assert.equal(ctx.findDirectorTab(tabs.values()), null);
+  }
 });
