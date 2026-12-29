@@ -4,5 +4,5 @@ under the GNU GPL. See GPL-3.0.txt and the licenses supplied with Blender.
 Corresponding source: https://download.blender.org/source/blender-4.5.17.tar.xz
 Release files: https://download.blender.org/release/Blender4.5/
 Blender is a registered trademark of the Blender Foundation.
-The independent Schai scene script director-scene.py is supplied in source
+The independent Schai scripts director-scene.py, portrait-scene.py and portrait-export.py are supplied in source
 form under GPL-3.0-or-later. Schai is not endorsed by Blender Foundation.

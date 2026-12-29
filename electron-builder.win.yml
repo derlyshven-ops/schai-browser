@@ -25,6 +25,10 @@ files:
   - '!**/node_modules/node-pty/**/*.pdb'
 afterPack: ./scripts/prepare-director-runtime.js
 extraResources:
+  - from: electron/director/portrait-scene.py
+    to: director/portrait-scene.py
+  - from: electron/director/portrait-export.py
+    to: director/portrait-export.py
   - from: electron/director/director-scene.py
     to: director/director-scene.py
   - from: build/engines.tar.gz

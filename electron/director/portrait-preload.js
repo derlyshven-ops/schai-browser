@@ -1,0 +1,15 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const call = (action, data) => ipcRenderer.invoke('schai:portrait', action, data);
+contextBridge.exposeInMainWorld('studio', {
+  full: () => call('full'),
+  scene: data => call('scene',data),
+  voice: text => call('voice',text),
+  start: options => call('start',options),
+  frame: frame => call('frame',frame),
+  finish: () => call('finish'),
+  save: () => call('save'),
+  discard: () => call('discard'),
+  cancel: () => call('cancel'),
+  character: () => call('character')
+});

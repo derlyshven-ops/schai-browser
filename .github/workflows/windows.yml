@@ -9,6 +9,9 @@ on:
       - 'scripts/test-installed-win.js'
       - 'scripts/test-first-visit.js'
       - 'scripts/test-director-bundle.js'
+      - 'scripts/test-installed-portrait.js'
+      - 'scripts/test-portrait-*.js'
+      - 'renderer/portrait/**'
       - 'scripts/prepare-director-runtime.js'
       - 'electron/director/**'
       - 'scripts/test-installed-tab-context.js'
@@ -62,7 +65,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test scripts/test-first-visit.js scripts/test-director-local.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
+      - run: node --test scripts/test-portrait-motion.js scripts/test-first-visit.js scripts/test-director-local.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
       - run: node scripts/build-win-ui.js --fixture
       - run: node scripts/build-win-ui.js
       - run: node scripts/test-windows-ui.js
@@ -108,6 +111,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installed tab context test failed' }
           node scripts/test-director-bundle.js (Join-Path $dest 'resources')
           if ($LASTEXITCODE -ne 0) { throw 'Packaged Blender smoke failed' }
+          $blender = Join-Path $dest 'resources\director\Blender\blender.exe'
+          node scripts/test-portrait-export.js $blender
+          if ($LASTEXITCODE -ne 0) { throw 'Local MP4 tests failed' }
+          node scripts/test-portrait-scene.js $blender
+          if ($LASTEXITCODE -ne 0) { throw 'Local scene tests failed' }
+          node scripts/test-installed-portrait.js (Join-Path $dest 'Schai.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed portrait tests failed' }
           Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
       - uses: actions/upload-artifact@v4
         with:

@@ -71,6 +71,8 @@ const { isAgentPanelOrigin } = require('./agent-panel-origin');
 const { CHANNELS: DIRECTOR_CHANNELS, PAGE_URL: DIRECTOR_PAGE, findDirectorTab, isDirectorRoute, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
 const { createDirectorService } = require('./director/service');
 const directorChannelSet = new Set(Object.values(DIRECTOR_CHANNELS));
+const {registerPortrait} = require('./director/portrait-window');
+let portraitStudio;
 let directorService = null;
 const browserData = require('./browser-data');
 const sessionTabs = require('./session-tabs');
@@ -10030,6 +10032,10 @@ function registerIpc() {
   // Default-deny IPC: privileged channels are callable only by the trusted
   // shell renderer. Website and NTP channels get narrow, explicit access.
   const rawHandle = ipcMain.handle.bind(ipcMain);
+  portraitStudio = registerPortrait({
+    handle:rawHandle, isAgent:e=>!!senderTab(e)?.isSystemAgent, openCharacter:openDirectorTab,
+    getMain:()=>mainWindow, e2e:E2E_HIDDEN_WINDOW,
+  });
   const pageChannels = new Set([
     'schai:pw-offer',
     'schai:pw-autofill',
@@ -13213,6 +13219,12 @@ let closingTerminals = false;
 let closingDirector = false;
 app.on('before-quit', event => {
   if (closingDirector) return event.preventDefault();
+  if (portraitStudio?.active()) {
+    event.preventDefault();
+    closingDirector = true;
+    void portraitStudio.shutdown().catch(()=>{}).finally(() => { closingDirector = false; setImmediate(() => app.quit()); });
+    return;
+  }
   if (directorService?.hasActive()) {
     event.preventDefault();
     closingDirector = true;
