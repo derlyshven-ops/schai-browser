@@ -72,6 +72,8 @@ async function test(){
   const port=await reservedPort();
   const browser=spawn(executable,[
     '--user-data-dir='+testDir,'--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1','--use-angle=swiftshader','--mute-audio','--disable-background-networking',
+    // Keep the hidden CI window's synthetic media clock running.
+    '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows',
     '--use-fake-device-for-media-stream','--proxy-server=http://127.0.0.1:1',
     ...(process.argv[3]?[path.resolve(process.argv[3])]:[]),
   ],{env:{...process.env,SCHAI_E2E:'1'},stdio:['ignore','ignore','pipe'],windowsHide:true});
@@ -143,13 +145,22 @@ async function test(){
     await run('suspend();late(lateStream);navigator.mediaDevices.getUserMedia=device');
     await until(()=>run('lateStream.getTracks()[0].readyState==="ended" && !document.getElementById("camera").disabled && document.getElementById("wait").hidden'),'camera was hidden during permission prompt');
     console.log('PASS stopped active and pending camera on suspend');
+    await run('choose("duration","8")');
     // A virtual camera with the synthetic face tests the full landmark-to-track path.
     await run('const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); const input=document.createElement("canvas");input.width=input.height=640;const image=new Image();image.src="./example.png";const sourceTimer=setInterval(()=>{if(image.naturalWidth)input.getContext("2d").drawImage(image,0,0,640,640)},60);const fixture=input.captureStream(15); navigator.mediaDevices.getUserMedia=async()=>fixture;');
     await click('camera');
     await until(()=>run('document.querySelector("#tracking").textContent.includes("Лицо в кадре")'),'live tracking');
+    // The virtual camera can be slow on a software-only Windows runner.
+    // Record for 8 s and verify the saved poses, not the refresh rate.
+    await run('const cameraStarted=performance.now()');
     await click('record');
-    await until(()=>run('document.querySelector("#webcam").srcObject===null && document.querySelectorAll("#keys button").length>2'),'capture');
-    await run('clearInterval(sourceTimer);navigator.mediaDevices.getUserMedia=original;document.querySelector("[data-panel=sound]").click()');
+    await until(()=>run('document.querySelector("#webcam").srcObject===null'),'capture');
+    const captured=await run('({count:document.querySelectorAll("#keys button").length,elapsed:Math.round(performance.now()-cameraStarted),status:document.querySelector("#status").textContent})');
+    console.log('Virtual capture',captured);
+    assert.match(captured.status,/Мимика записана/);
+    assert.ok(captured.count>2);
+    assert.ok(captured.elapsed>=7900);
+    await run('clearInterval(sourceTimer);navigator.mediaDevices.getUserMedia=original;choose("duration","2");document.querySelector("[data-panel=sound]").click()');
     await click('mic');
     await until(()=>run('document.querySelector("#mic").textContent.includes("Остановить")'),'mic');
     await delay(550);await click('mic');await until(()=>run('!document.getElementById("audioInfo").hidden'),'audio');
