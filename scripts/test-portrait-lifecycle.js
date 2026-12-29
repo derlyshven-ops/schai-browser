@@ -1,0 +1,95 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const {EventEmitter}=require('node:events');
+const {pathToFileURL}=require('node:url');
+
+async function fixture(t) {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'schai-portrait-life-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const handlers={}, signals=[], sent=[];
+  let win, save;
+  class Window extends EventEmitter {
+    constructor(){
+      super();
+      win=this;
+      this.webContents=Object.assign(new EventEmitter(),{
+        send:event=>sent.push(event),setWindowOpenHandler(){},isDestroyed:()=>false,
+        getURL:()=>this.url,
+      });
+    }
+    isDestroyed(){return false;}
+    setMenu(){}
+    show(){}
+    isVisible(){return true;}
+    isMinimized(){return false;}
+    loadURL(url){this.url=url;this.webContents.mainFrame={url};}
+  }
+  const dependencies={
+    'electron':{app:{isPackaged:false},BrowserWindow:Window,dialog:{showSaveDialog:async()=>({filePath:save})},
+      protocol:{registerSchemesAsPrivileged(){}},session:{fromPartition:()=>({
+        protocol:{handle(){}},webRequest:{onBeforeRequest(){}},setPermissionCheckHandler(){},setPermissionRequestHandler(){}
+      })}},
+    './service':{locateBlender:()=>'/fixture'},
+    './portrait-export':{createPortraitExporter:()=>({cancel:async()=>{},finish:async()=>Buffer.from('sample')})},
+    './portrait-scene':{createPortraitScene:({signal})=>wait(signal)},
+    './portrait-voice':{synthesize:(_,signal)=>wait(signal)}
+  };
+  function wait(signal){
+    const deferred=Promise.withResolvers();
+    signals.push({signal,...deferred});
+    return deferred.promise;
+  }
+  const folder=path.resolve(__dirname,'../electron/director');
+  const source=await fs.readFile(path.join(folder,'portrait-window.js'),'utf8');
+  const mod={};
+  const compile=require('node:vm').compileFunction(source,['require','module','__dirname']);
+  compile(id=>dependencies[id]??require(id),mod,folder);
+  const api=mod.exports.registerPortrait({handle:(name,fn)=>{handlers[name]=fn;},isAgent:()=>true});
+  const frame={url:pathToFileURL(path.resolve(folder,'../../renderer/system-agent.html')).href};
+  await handlers['schai:portrait-open']({sender:{mainFrame:frame},senderFrame:frame});
+  const event={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+  return {api,win,sent,dir,signals,setSave:value=>{save=value;},call:key=>handlers['schai:portrait'](event,key)};
+}
+test('a hidden or minimized portrait editor must suspend capture', async t=>{
+  const {api,win,sent}=await fixture(t);
+  win.emit('minimize');win.emit('hide');
+  assert.deepEqual(sent,['schai:portrait-suspend','schai:portrait-suspend']);
+  await api.shutdown();
+});
+for(const closeFirst of [true,false])test('quit waits for child close and cleanup, editor already closed = '+closeFirst,async t=>{
+  const {api,win,signals,call}=await fixture(t);
+  const calls=Promise.allSettled([call('scene'),call('voice')]);
+  if(closeFirst)win.emit('closed');
+  assert.equal(api.active(),true);
+  let done=false;
+  const pending=api.shutdown().then(()=>{done=true;});
+  assert.equal(signals.length,2);
+  assert.ok(signals.every(entry=>entry.signal.aborted));
+  signals[0].reject(Error('cancelled'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(done,false);
+  signals[1].reject(Error('cancelled'));
+  await Promise.all([calls,pending]);
+  assert.equal(api.active(),false);
+});
+test('failed writes and an implicit .mp4 extension preserve an existing file',async t=>{
+  const {dir,api,setSave,call}=await fixture(t);
+  const target=path.join(dir,'sample.mp4');
+  await fs.writeFile(target,'original');
+  await call('finish');
+  setSave(target.slice(0,-4));
+  await assert.rejects(call('save'));
+  setSave(target);
+  const write=t.mock.method(fs,'writeFile',async()=>{throw Error('disk full');});
+  await assert.rejects(call('save'),/disk full/);
+  write.mock.restore();
+  assert.equal(await fs.readFile(target,'utf8'),'original');
+  assert.equal(await call('save'),true);
+  assert.equal(await fs.readFile(target,'utf8'),'sample');
+  assert.deepEqual(await fs.readdir(dir),['sample.mp4']);
+  await api.shutdown();
+});

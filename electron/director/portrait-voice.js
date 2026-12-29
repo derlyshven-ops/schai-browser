@@ -32,8 +32,10 @@ async function synthesize(text, signal) {
       {SystemRoot:process.env.SystemRoot,windir:process.env.SystemRoot,TEMP:dir,TMP:dir,SCHAI_WAV:output,SCHAI_LANG:lang};
     const code = await new Promise((resolve,reject)=>{
       const child=spawn(exe,args,{env,cwd:dir,windowsHide:true,timeout:20000,signal,stdio:['pipe','ignore','ignore']});
-      child.once('error', reject);
-      child.once('close', resolve);
+      // Abort can emit 'error' before the process has released its WAV.
+      let failure;
+      child.once('error', error=>{failure=error;});
+      child.once('close', code=>failure?reject(failure):resolve(code));
       child.stdin.on('error',()=>{});
       const line = text.replace(/[\[\]\x00-\x1f]/g,' ').trim();
       child.stdin.end(mac ? line : Buffer.from(line).toString('base64')+'\n');

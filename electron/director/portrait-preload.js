@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const call = (action, data) => ipcRenderer.invoke('schai:portrait', action, data);
 contextBridge.exposeInMainWorld('studio', {
+  onSuspend: fn => {ipcRenderer.on('schai:portrait-suspend',()=>fn());},
   full: () => call('full'),
   scene: data => call('scene',data),
   voice: text => call('voice',text),

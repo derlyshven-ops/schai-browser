@@ -136,8 +136,13 @@ async function test(){
     await run('document.querySelector("[data-panel=capture]").click()');
     await click('camera');
     await until(()=>run('!!document.querySelector("#webcam").srcObject && !document.querySelector("#record").hidden'),'synthetic camera');
+    await run('const activeTrack=document.getElementById("webcam").srcObject.getTracks()[0];const suspend=()=>{Object.defineProperty(document,"hidden",{configurable:true,value:true});document.dispatchEvent(new Event("visibilitychange"));delete document.hidden;};suspend()');
+    assert.equal(await run('document.querySelector("#webcam").srcObject===null && activeTrack.readyState==="ended"'),true);
+    await run('const device=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);let late;const lateStream=document.createElement("canvas").captureStream();navigator.mediaDevices.getUserMedia=()=>new Promise(r=>{late=r});');
     await click('camera');
-    assert.equal(await run('document.querySelector("#webcam").srcObject===null'),true);
+    await run('suspend();late(lateStream);navigator.mediaDevices.getUserMedia=device');
+    await until(()=>run('lateStream.getTracks()[0].readyState==="ended" && !document.getElementById("camera").disabled && document.getElementById("wait").hidden'),'camera was hidden during permission prompt');
+    console.log('PASS stopped active and pending camera on suspend');
     // A virtual camera with the synthetic face tests the full landmark-to-track path.
     await run('const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); const input=document.createElement("canvas");input.width=input.height=640;const image=new Image();image.src="./example.png";const sourceTimer=setInterval(()=>{if(image.naturalWidth)input.getContext("2d").drawImage(image,0,0,640,640)},60);const fixture=input.captureStream(15); navigator.mediaDevices.getUserMedia=async()=>fixture;');
     await click('camera');

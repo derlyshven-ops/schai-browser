@@ -236,14 +236,22 @@ function selectPanel(id) {
     ui(button.dataset.panel).hidden=!active;
   }
 }
+let mediaGeneration=0;
 async function devices(type) {
+  const generation=mediaGeneration;
+  let input;
   try {
-    return await navigator.mediaDevices.getUserMedia(type==='video' ?
+    input=await navigator.mediaDevices.getUserMedia(type==='video' ?
       {video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:24}},audio:false} :
       {video:false,audio:true});
   } catch {
     throw Error(type==='video'?'Проверьте доступ Schai к камере в настройках системы и закройте другие видеозвонки.':'Проверьте доступ к микрофону в настройках системы.');
   }
+  if(generation!==mediaGeneration){
+    input.getTracks().forEach(t=>t.stop());
+    throw Error('Окно было скрыто. Включите камеру или микрофон заново.');
+  }
+  return input;
 }
 function endMic(){
   if(!recorder || recorder.state==='inactive')return;
@@ -299,6 +307,7 @@ async function toggleCamera() {
       track.onended=()=>{if(stream?.getVideoTracks()[0]===track)stopCamera();};
       camera.hidden=false;
       camera.srcObject=stream;await camera.play();
+      if(!stream)return;
       status('Камера включена. Нажмите «Записать мимику».');
       let lastTime=-1;
       const tick=()=>{
@@ -446,11 +455,14 @@ listen('save',async()=>{
   try {if(await studio.save())ui('saved').textContent='Видео сохранено.';}
   catch {ui('saved').textContent='Не удалось сохранить видео. Выберите другое имя или папку.';}
 });
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden) {stopPlay();stopCamera();endMic();}
-});
+function suspendMedia(){
+  mediaGeneration++;
+  stopPlay();stopCamera();endMic();
+}
+studio.onSuspend(suspendMedia);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendMedia();});
 window.addEventListener('pagehide',()=>{
-  stopPlay();stopCamera();endMic();portrait?.dispose();model?.close();audioCtx?.close();
+  suspendMedia();portrait?.dispose();model?.close();audioCtx?.close();
 });
 const past=[],future=[];
 let previousEdit='',editTime=0;

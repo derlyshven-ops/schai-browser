@@ -7,6 +7,20 @@ const {locateBlender} = require('./service');
 const {createPortraitExporter} = require('./portrait-export');
 const {synthesize} = require('./portrait-voice');
 
+// Write beside the destination and replace only after a complete write.
+// An auto-appended extension must never silently replace an existing file.
+async function saveOutput(chosen,suffix,data) {
+  const target=chosen.toLowerCase().endsWith(suffix) ? chosen : chosen+suffix;
+  const temp=await fs.mkdtemp(path.join(path.dirname(target),'.schai-output-'));
+  const file=path.join(temp,'output'+suffix);
+  try {
+    await fs.writeFile(file,data,{mode:0o600,flag:'wx',flush:true});
+    if(target===chosen)await fs.rename(file,target);
+    else await fs.link(file,target);
+    return target;
+  } finally {await fs.rm(temp,{recursive:true,force:true,maxRetries:5});}
+}
+
 const ORIGIN = 'schai-portrait://studio';
 const PAGE = ORIGIN + '/index.html';
 const files = new Set(['index.html','studio.css','studio.js','motion.js','mesh.js','example.png',
@@ -19,6 +33,15 @@ protocol.registerSchemesAsPrivileged([{scheme:'schai-portrait',privileges:{
 
 function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
   let current, partition;
+  // Includes work from any previously closed editor, until child processes
+  // have exited and the job's private temporary files have been removed.
+  const pending=new Set();
+  function track(work) {
+    pending.add(work);
+    const done=()=>pending.delete(work);
+    work.then(done,done);
+    return work;
+  }
   function localSession() {
     if (partition) return partition;
     partition = session.fromPartition('schai-portrait-local',{cache:false});
@@ -33,7 +56,7 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
       } catch {return new Response(null,{status:404});}
     });
     partition.webRequest.onBeforeRequest((req,done)=>done({cancel:!req.url.startsWith(ORIGIN+'/') && !req.url.startsWith('blob:'+ORIGIN+'/') && !req.url.startsWith('data:')}));
-    const owns = wc => !!current && !current.win.isDestroyed() && wc === current.win.webContents && wc.getURL()===PAGE;
+    const owns = wc => !!current && !current.win.isDestroyed() && wc === current.win.webContents && wc.getURL()===PAGE && (e2e || (current.win.isVisible() && !current.win.isMinimized()));
     partition.setPermissionCheckHandler((wc,perm)=>perm==='media' && owns(wc));
     partition.setPermissionRequestHandler((wc,perm,respond,details)=>{
       respond(perm==='media' && owns(wc) && details.isMainFrame!==false &&
@@ -45,7 +68,7 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
     if(current===job) current=null;
     job.result=null;
     job.abort.abort();
-    return job.encoder.cancel();
+    return track(job.encoder.cancel());
   }
   async function launch(job,scene) {
     if(job.launching)return false;
@@ -75,6 +98,11 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
       blenderPath:locateBlender(process.platform,root),
       scriptPath:path.join(root ? path.join(root,'director'):__dirname,'portrait-export.py')
     })};
+    const stopMedia=()=>{
+      if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('schai:portrait-suspend');
+    };
+    win.on('hide',stopMedia);
+    win.on('minimize',stopMedia);
     win.setMenu(null);
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     win.webContents.on('will-navigate',e=>e.preventDefault());
@@ -97,14 +125,13 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
         job.abort.signal.addEventListener('abort',abort,{once:true});
         try {
           const {createPortraitScene}=require('./portrait-scene');
-          const data=await createPortraitScene({blenderPath:job.executable,
-            scriptPath:path.join(job.dir,'portrait-scene.py'),signal:controller.signal},payload);
+          const data=await track(createPortraitScene({blenderPath:job.executable,
+            scriptPath:path.join(job.dir,'portrait-scene.py'),signal:controller.signal},payload));
           if(controller.signal.aborted || job!==current)return false;
           const dest=await dialog.showSaveDialog(job.win,{defaultPath:'Schai-portrait.blend',
             title:'Сохранить проект с фото и звуком и открыть в Blender',filters:[{name:'Blender',extensions:['blend']}]});
           if(dest.canceled||!dest.filePath||controller.signal.aborted||job!==current)return false;
-          const file=dest.filePath.toLowerCase().endsWith('.blend')?dest.filePath:dest.filePath+'.blend';
-          await fs.writeFile(file,data,{mode:0o600,flag:file===dest.filePath?'w':'wx'});
+          const file=await track(saveOutput(dest.filePath,'.blend',data));
           if(controller.signal.aborted||job!==current)return false;
           return launch(job,file);
         } finally {
@@ -121,7 +148,7 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
       case 'voice':
         if(job.busyVoice)throw Error('Подождите, идёт озвучка.');
         job.busyVoice=true;
-        try {return await synthesize(payload,job.abort.signal);} finally {job.busyVoice=false;}
+        try {return await track(synthesize(payload,job.abort.signal));} finally {job.busyVoice=false;}
       case 'start':job.result=null;return job.encoder.start(payload);
       case 'frame':return job.encoder.frame(payload);
       case 'cancel':job.scene?.abort();return job.encoder.cancel();
@@ -134,14 +161,19 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
         try {
           const dest=await dialog.showSaveDialog(job.win,{defaultPath:'Schai-portrait.mp4',filters:[{name:'MP4',extensions:['mp4']}]});
           if(dest.canceled || !dest.filePath || current!==job || data!==job.result)return false;
-          const output=dest.filePath.toLowerCase().endsWith('.mp4')?dest.filePath:dest.filePath+'.mp4';
-          await fs.writeFile(output,data,{mode:0o600,flag:output===dest.filePath?'w':'wx'});
+          await track(saveOutput(dest.filePath,'.mp4',data));
           return true;
         } finally {job.saving=false;}
       }
       default:throw Error('Неизвестное действие');
     }
   });
-  return {shutdown:()=>current?dispose(current):Promise.resolve(),active:()=>!!current};
+  return {
+    active:()=>!!current || pending.size>0,
+    async shutdown(){
+      if(current)dispose(current);
+      await Promise.allSettled([...pending]);
+    }
+  };
 }
 module.exports={registerPortrait};
