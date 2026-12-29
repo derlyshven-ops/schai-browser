@@ -217,9 +217,34 @@ async function test(){
     await click('resetSync');
     assert.equal(await run('lip.value'),'');
     console.log('PASS timed voice and manual 24 fps lip corrections');
+    await run(`
+      choose('time',0);
+      const viewButtons=document.getElementById('views');
+      const face=document.getElementById('face');
+      const encode=face.toDataURL.bind(face);
+      const untouched=encode('image/jpeg',.95);
+      lip.value="A";
+      lip.dispatchEvent(new Event("change"));
+      const corrected=encode('image/jpeg',.95);
+      const beforeExport=document.querySelector('#keys').innerHTML;
+      let probe=null;
+      face.toDataURL=(...args)=>{
+        const frame=encode(...args);
+        if(!probe) {
+          viewButtons.querySelector('[data-view="90"]').click();
+          document.getElementById('spin').click();
+          probe=[viewButtons.inert,untouched!==corrected,frame===corrected,
+            document.querySelector('#keys').innerHTML===beforeExport,
+            +document.getElementById('yaw').value===0];
+        }
+        return frame;
+      };
+    `);
     const start=Date.now();
     await click('export');
     await until(()=>run('document.getElementById("result").open && document.getElementById("movie").readyState>=1'),'Blender MP4',90000);
+    assert.deepEqual(await run('delete face.toDataURL;probe'),[true,true,true,true,true]);
+    console.log('PASS preserved lip correction and locked 3D controls during export');
     console.log('MP4 export ms',Date.now()-start);
     const info=await run('(()=>{let v=document.querySelector("#movie");return [v.videoWidth,v.videoHeight,v.duration,v.src.startsWith("blob:")]})()');
     assert.equal(info[0],640);assert.equal(info[1],640);assert(info[2]>=1.98 && info[2]<10.2 && info[3]);
@@ -229,13 +254,19 @@ async function test(){
     }
     await click('back');
     if(process.argv[3] && process.env.PORTRAIT_SCENE_TEST){
-      await click('scene');
+      assert.equal(await run('document.getElementById("scene").click();viewButtons.inert'),true);
       await until(()=>run('document.getElementById("status").textContent.includes("Проект сохранён")'),'scene',90000);
       await delay(4500);
       await click('full');
       await until(()=>run('document.getElementById("status").textContent.includes("Открывается полный")'),'full GUI');
       await delay(4500);
     }
+    await click('mute');
+    await run('document.querySelector("[data-panel=motion]").click()');
+    assert.deepEqual(await run('const mouthRange=document.getElementById("mouth");[mouthRange.disabled,mouthRange.title]'),[false,'']);
+    await run('choose("mouth",.64)');
+    assert.equal(await run('document.getElementById("mouthValue").textContent'),'64%');
+    console.log('PASS editable mouth immediately after mute');
     await click('clear');
     assert.equal(await run('document.querySelector("#export").disabled'),true);
     console.log('PASS local speech, Blender MP4 preview, clear, offline',info);

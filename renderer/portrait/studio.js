@@ -57,13 +57,13 @@ function controls() {
 async function task(label,fn,canCancel=false) {
   if(busy)return;
   busy=true;cancelled=false;stopPlay();
-  for(const node of document.querySelectorAll('header,.left > :not(#stage),.right,#empty'))node.inert=true;
+  for(const node of document.querySelectorAll('header,.left > :not(#stage),.right,#empty,#views'))node.inert=true;
   ui('wait').hidden=false;ui('cancel').hidden=!canCancel;
   progress(label);
   try {await fn();}
   finally {
     ui('wait').hidden=true;
-    for(const node of document.querySelectorAll('header,.left > :not(#stage),.right,#empty'))node.inert=false;
+    for(const node of document.querySelectorAll('header,.left > :not(#stage),.right,#empty,#views'))node.inert=false;
     busy=false;controls();
   }
 }
@@ -502,7 +502,7 @@ ui('audioFile').onchange=()=>{
   if(file.size>32*1024*1024)return status('Выберите аудиофайл до 32 МБ.',true);
   void task('Подготовка записи…',async()=>readAudio(await file.arrayBuffer())).catch(problem);
 };
-listen('mute',()=>{setAudio(null);status('Звук убран.');});
+listen('mute',()=>{setAudio(null);controls();status('Звук убран.');});
 listen('mic',mic);
 listen('camera',toggleCamera);
 listen('record',()=>{
@@ -658,11 +658,13 @@ listen('volume',()=>mode(true));
 listen('flat',()=>mode(false));
 for(const button of document.querySelectorAll('[data-view]')){
   button.onclick=()=>{
+    if(!portrait||busy||stream||recorder||!head)return;
     addPose({...poseAt(keys,time),yaw:+button.dataset.view,pitch:0,roll:0});
     status(button.textContent+' · поза сохранена на '+fmt(time)+' с. Сдвиньте указатель времени и задайте следующую позу.');
   };
 }
 listen('spin',()=>{
+  if(!portrait||busy||stream||recorder||!head)return;
   stopPlay();mark();
   const start=poseAt([],0);
   keys=[{time:0,pose:{...start,yaw:-180}},{time:duration,pose:{...start,yaw:180}}];
