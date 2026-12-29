@@ -13,14 +13,21 @@ async function saveOutput(chosen,suffix,data,signal) {
   const target=chosen.toLowerCase().endsWith(suffix) ? chosen : chosen+suffix;
   const temp=await fs.mkdtemp(path.join(path.dirname(target),'.schai-output-'));
   const file=path.join(temp,'output'+suffix);
+  const output={saved:false,cleanupFailed:false,target};
   try {
     await fs.writeFile(file,data,{mode:0o600,flag:'wx',flush:true});
     // Atomic commit point. Before this, cancellation preserves the old file.
-    if(signal?.aborted)return null;
-    if(target===chosen)await fs.rename(file,target);
-    else await fs.link(file,target);
-    return target;
-  } finally {await fs.rm(temp,{recursive:true,force:true,maxRetries:5});}
+    if(!signal?.aborted) {
+      if(target===chosen)await fs.rename(file,target);
+      else await fs.link(file,target);
+      output.saved=true;
+    }
+  } finally {
+    // A busy filesystem after the atomic commit cannot undo a completed save.
+    try {await fs.rm(temp,{recursive:true,force:true,maxRetries:5});}
+    catch {output.cleanupFailed=true;}
+  }
+  return output;
 }
 
 const ORIGIN = 'schai-portrait://studio';
@@ -133,11 +140,10 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
           const dest=await dialog.showSaveDialog(job.win,{defaultPath:'Schai-portrait.blend',
             title:'Сохранить проект с фото и звуком и открыть в Blender',filters:[{name:'Blender',extensions:['blend']}]});
           if(dest.canceled||!dest.filePath||controller.signal.aborted||job!==current)return false;
-          const file=await track(saveOutput(dest.filePath,'.blend',data,controller.signal));
-          if(!file)return false;
-          if(controller.signal.aborted||job!==current)return {saved:true,opened:false};
-          const opened=await launch(job,file).catch(()=>false);
-          return {saved:true,opened};
+          const {saved,cleanupFailed,target}=await track(saveOutput(dest.filePath,'.blend',data,controller.signal));
+          const opened=saved && !controller.signal.aborted && job===current &&
+            await launch(job,target).catch(()=>false);
+          return {saved,opened,cleanupFailed};
         } finally {
           job.abort.signal.removeEventListener('abort',abort);job.scene=null;
         }
@@ -165,7 +171,8 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
         try {
           const dest=await dialog.showSaveDialog(job.win,{defaultPath:'Schai-portrait.mp4',filters:[{name:'MP4',extensions:['mp4']}]});
           if(dest.canceled || !dest.filePath || current!==job || data!==job.result)return false;
-          return !!(await track(saveOutput(dest.filePath,'.mp4',data,job.abort.signal)));
+          const {saved,cleanupFailed}=await track(saveOutput(dest.filePath,'.mp4',data,job.abort.signal));
+          return {saved,cleanupFailed};
         } finally {job.saving=false;}
       }
       default:throw Error('Неизвестное действие');

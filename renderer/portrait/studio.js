@@ -452,8 +452,16 @@ listen('export',render);
 listen('cancel',async()=>{cancelled=true;ui('cancel').hidden=true;progress('Остановка…');await studio.cancel();});
 listen('back',()=>ui('result').close());
 ui('result').onclose=releaseMovie;
+function saveMessage(result,kind) {
+  let message='Сохранение отменено.';
+  if(result?.saved)message=kind==='movie'?'Видео сохранено.':
+    result.opened?'Проект сохранён. Blender открывает сцену.':
+    'Проект сохранён. Откройте файл .blend в полном Blender.';
+  if(result?.cleanupFailed)message+=' В папке назначения осталась временная папка .schai-output-.';
+  return message;
+}
 listen('save',async()=>{
-  try {if(await studio.save())ui('saved').textContent='Видео сохранено.';}
+  try {ui('saved').textContent=saveMessage(await studio.save(),'movie');}
   catch {ui('saved').textContent='Не удалось сохранить видео. Выберите другое имя или папку.';}
 });
 function suspendMedia(){
@@ -537,9 +545,7 @@ async function makeScene() {
     progress('Сборка проекта Blender…');
     try {
       const result=await studio.scene({duration,jpeg,wav:wav(),frames,uv,triangles});
-      if(!result?.saved)return status('Сохранение отменено.');
-      status(result.opened?'Проект сохранён. Blender открывает сцену.':
-        'Проект сохранён. Откройте файл .blend в полном Blender.');
+      status(saveMessage(result,'scene'),!!result?.cleanupFailed);
     }catch(e){if(!cancelled)throw e;status('Экспорт отменён.');}
   },true);
 }

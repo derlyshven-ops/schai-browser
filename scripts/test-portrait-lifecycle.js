@@ -88,7 +88,7 @@ test('failed writes and an implicit .mp4 extension preserve an existing file',as
   await assert.rejects(call('save'),/disk full/);
   write.mock.restore();
   assert.equal(await fs.readFile(target,'utf8'),'original');
-  assert.equal(await call('save'),true);
+  assert.equal((await call('save')).saved,true);
   assert.equal(await fs.readFile(target,'utf8'),'sample');
   assert.deepEqual(await fs.readdir(dir),['sample.mp4']);
   await api.shutdown();
@@ -113,9 +113,42 @@ for(const before of [true,false])test('cancelling a project save '+(before?'befo
   release.resolve();
   const result=await saving;
   mock.mock.restore();
-  if(before)assert.equal(result,false);
+  if(before)assert.equal(result.saved,false);
   else {assert.equal(result.saved,true);assert.equal(result.opened,false);}
   assert.equal(await fs.readFile(target,'utf8'),before?'old':'new');
   assert.deepEqual(await fs.readdir(dir),['example.blend']);
+  await api.shutdown();
+});
+
+for(const scene of [true,false])test('cleanup error after commit preserves '+(scene?'project':'movie')+' success',async t=>{
+  const {dir,api,setSave,call,signals}=await fixture(t);
+  const target=path.join(dir,scene?'sample.blend':'sample.mp4');
+  setSave(target);
+  await fs.writeFile(target,'old');
+  const mock=t.mock.method(fs,'rm',async()=>{
+    await call('cancel');
+    throw Object.assign(new Error('busy'),{code:'EBUSY'});
+  });
+  let result;
+  try {
+    if(scene){
+      const saving=call('scene');
+      signals[0].resolve(Buffer.from('sample'));
+      result=await saving;
+      assert.equal(result.opened,false);
+    } else {
+      await call('finish');
+      result=await call('save');
+    }
+  } finally {mock.mock.restore();}
+  assert.equal(result.saved,true);
+  assert.equal(result.cleanupFailed,true);
+  assert.equal(await fs.readFile(target,'utf8'),'sample');
+  const source=await fs.readFile(path.resolve(__dirname,'../renderer/portrait/studio.js'),'utf8');
+  const format=require('node:vm').runInNewContext('('+source.slice(source.indexOf('function saveMessage('),source.indexOf("listen('save',"))+')');
+  const text=format(result,scene?'scene':'movie');
+  assert.match(text,scene?/Проект сохранён/:/Видео сохранено/);
+  assert.match(text,/временная папка/);
+  assert.doesNotMatch(text,/отменено/);
   await api.shutdown();
 });
