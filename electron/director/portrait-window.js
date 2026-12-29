@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const {pathToFileURL} = require('node:url');
 const {locateBlender} = require('./service');
 const {createPortraitExporter} = require('./portrait-export');
-const {synthesize} = require('./portrait-voice');
+const {synthesize,synthesizeTimed} = require('./portrait-voice');
 
 // Write beside the destination and replace only after a complete write.
 // An auto-appended extension must never silently replace an existing file.
@@ -32,7 +32,7 @@ async function saveOutput(chosen,suffix,data,signal) {
 
 const ORIGIN = 'schai-portrait://studio';
 const PAGE = ORIGIN + '/index.html';
-const files = new Set(['index.html','studio.css','studio.js','motion.js','mesh.js','example.png',
+const files = new Set(['index.html','studio.css','studio.js','motion.js','mesh.js','head.js','lips.js','example.png',
   'vendor/vision_bundle.mjs','vendor/vision_wasm_internal.js','vendor/vision_wasm_internal.wasm','vendor/face_landmarker.task']);
 const mime = {html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',png:'image/png',wasm:'application/wasm'};
 const agentUrl = pathToFileURL(path.join(__dirname,'../../renderer/system-agent.html')).href;
@@ -155,10 +155,11 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
         if(id){main.show(); main.focus();}
         return !!id;
       }
+      case 'timed':
       case 'voice':
         if(job.busyVoice)throw Error('Подождите, идёт озвучка.');
         job.busyVoice=true;
-        try {return await track(synthesize(payload,job.abort.signal,app.isPackaged?job.dir:path.resolve(__dirname,'../../vendor')));} finally {job.busyVoice=false;}
+        try {return await track((action==='timed'?synthesizeTimed:synthesize)(payload,job.abort.signal,app.isPackaged?job.dir:path.resolve(__dirname,'../../vendor')));} finally {job.busyVoice=false;}
       case 'start':job.result=null;return job.encoder.start(payload);
       case 'frame':return job.encoder.frame(payload);
       case 'cancel':job.scene?.abort();return job.encoder.cancel();

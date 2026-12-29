@@ -6,7 +6,7 @@ const clamp = (x, min = 0, max = 1) => Number.isFinite(x) ? Math.min(max, Math.m
 function bounded(pose) {
   const result = {};
   for (const key of channels) {
-    const limit = ['yaw', 'pitch', 'roll'].includes(key) ? 18 : 1;
+    const limit = key === 'pitch' ? 90 : ['yaw', 'roll'].includes(key) ? 180 : 1;
     result[key] = clamp(pose[key], key === 'blink' || key === 'mouth' ? 0 : -limit, limit);
   }
   return result;
@@ -47,13 +47,17 @@ function gesture(text) {
     if (/глаз|\beye/.test(text)) return move('глаза', { blink: closed ? 1 : 0 });
     if (/рот|рта|\bmouth/.test(text)) return move('рот', { mouth: closed ? 0 : amount });
   }
+  const degrees = text.match(/(\d{1,3})\s*(?:°|градус|deg)/);
+  const angle = fallback => degrees ? Number(degrees[1]) : fallback * amount;
+  if (/затыл|спиной|back view/.test(text)) return move('затылок', { yaw: 180, pitch: 0, roll: 0 });
+  if (/профил|profile/.test(text)) return move('профиль', { yaw: (horizontal || 1) * 90, pitch: 0, roll: 0 });
   if (horizontal || vertical) {
     if (/смотр|взгляд|взгля|глаз|глянь|\b(look|glance|gaze|eyes)/.test(text))
       return move('взгляд', { lookX: horizontal * amount, lookY: vertical * amount });
     if (horizontal && /наклон|склон|\b(tilt|lean)/.test(text))
-      return move('наклон', { roll: horizontal * 12 * amount });
+      return move('наклон', { roll: horizontal * angle(12) });
     if (/повер|повор|голов|лицо|оберни|развер|\b(turn|head|face)/.test(text))
-      return move('поворот', { yaw: horizontal * 15 * amount, pitch: vertical * 12 * amount });
+      return move('поворот', { yaw: horizontal * angle(15), pitch: vertical * angle(12) });
   }
   return null;
 }
@@ -92,7 +96,7 @@ function inferGesture(text) {
 
 const ordinals = ['нулевой','первой','второй','третьей','четвертой','пятой','шестой','седьмой','восьмой','девятой','десятой'];
 const numbers = { одну: 1, две: 2, три: 3, четыре: 4, пять: 5, one: 1, two: 2, three: 3, four: 4, five: 5 };
-const timing = /(?:^|\s)(на|в|через|at|after)\s+(?:(\d+(?:\.\d+)?|[а-я]+ой|третьей|одну|две|три|четыре|пять|one|two|three|four|five)(?:\s*(?:секунд[а-я]*|сек|с|s(?:ec(?:onds?)?)?))?|секунду)(?=\s|$)/;
+const timing = /(?:^|\s)(на|в|через|at|after)\s+(?!\d+\s*(?:градус|°|deg))(?:(\d+(?:\.\d+)?|[а-я]+ой|третьей|одну|две|три|четыре|пять|one|two|three|four|five)(?:\s*(?:секунд[а-я]*|сек|с|s(?:ec(?:onds?)?)?))?|секунду)(?=\s|$)/;
 const pause = /(?:^|\s)(?:пауза|подожди|жди|wait|pause)(?=\s|$)(?:\s+(?:на|for))?\s*(\d+(?:\.\d+)?|одну|две|три|четыре|пять|one|two|three|four|five)?/;
 const negative = /(^|\s)(не|без|никогда|no|not|never|without|don['’]?t)(?=\s)/;
 
@@ -133,6 +137,7 @@ function cues(input, speech) {
       pending = undefined;
       continue;
     }
+    // Don't take «на 90 градусов» for an absolute timestamp.
     const cue = part.match(timing);
     if (cue) {
       const word = cue[2] ?? '1';

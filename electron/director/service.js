@@ -74,9 +74,9 @@ function childEnvironment(dir, platform = process.platform) {
   return env;
 }
 
-function validMp4(bytes) {
+function validMp4(bytes, maxBytes = MAX_BYTES) {
   // Bounded top-level ISO-BMFF structure check; do not parse arbitrary media files.
-  if (!Buffer.isBuffer(bytes) || bytes.length < 32 || bytes.length > MAX_BYTES) return false;
+  if (!Buffer.isBuffer(bytes) || bytes.length < 32 || bytes.length > maxBytes) return false;
   let offset = 0;
   const seen = new Set();
   for (let n = 0; offset < bytes.length && n < 1024; n++) {

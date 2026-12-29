@@ -123,7 +123,7 @@ async function testPortrait() {
     {yaw:-15,pitch:-5,roll:-7,brow:.7,smile:.7,mouth:.6,lookX:1,lookY:.8}];
   const sheet = document.createElement('canvas');
   sheet.width = 1280;
-  sheet.height = 640;
+  sheet.height = 1600;
   poses.forEach((pose,i) => {
     portrait.draw(pose);
     sheet.getContext('2d').drawImage(output, i%4*320, Math.floor(i/4)*320, 320,320);
@@ -144,19 +144,93 @@ async function testPortrait() {
   const ms = (performance.now()-start)/24;
   portrait.draw({yaw:NaN});
   check(same(original,pixels()), 'Restoring neutral failed');
+  const head = portrait.headGeometry();
+  check(head.vertices.length > 478 && head.vertices.length <= 2400 &&
+    head.triangles.length <= 5000 && head.uv.length === head.vertices.length, 'Head dimensions');
+  check(head.palette.length > 1 && head.palette.length <= 16 &&
+    head.palette.every(rgb => rgb.length === 3 && rgb.every(c => Number.isInteger(c) && c>=0 && c<=255)),
+    'Invalid head palette');
+  check(head.materialIndices.length === head.triangles.length && head.materialIndices.includes(0) &&
+    head.materialIndices.some(Boolean) && head.materialIndices.every(m => Number.isInteger(m) && m>=0 && m<head.palette.length),
+    'Invalid head materials');
+  const sides = new Set();
+  for (const face of head.triangles) {
+    check(face.length===3 && new Set(face).size===3, 'Malformed head triangle');
+    face.forEach((id,i) => {
+      check(Number.isInteger(id) && id>=0 && id<head.vertices.length, 'Head landmark out of range');
+      const side = id+':'+face[(i+1)%3];
+      check(!sides.has(side), 'Duplicate directed head edge '+side);
+      sides.add(side);
+    });
+  }
+  for (const side of sides) check(sides.has(side.split(':').reverse().join(':')), 'Open head edge '+side);
+  check(new Set(head.triangles.flat()).size === head.vertices.length &&
+    head.vertices.length - sides.size/2 + head.triangles.length === 2, 'Incomplete head surface');
+  const headAt = pose => portrait.headGeometry(pose).vertices;
+  const profile = headAt({yaw:90}), back = headAt({yaw:180});
+  check(profile[1][0]>500 && close(profile[1][0],320-head.vertices[1][2]) &&
+    close(back[1][2],-head.vertices[1][2]), 'Yaw clamped or missing full rotation');
+  check(close(headAt({pitch:90})[1][1],320-head.vertices[1][2]) &&
+    close(headAt({roll:-180})[1][1],640-head.vertices[1][1]), 'Head pitch or roll clamped');
+  const open = headAt({mouth:1}), closed = headAt({mouth:1,press:1,teeth:1});
+  check(open[14][1]-open[13][1]>18 && equal(closed[14],closed[13]), 'Lip opening or contact missing');
+  const widthAt = v => v[291][0]-v[61][0];
+  const rounded = headAt({mouth:1,round:1}), wide = headAt({mouth:1,wide:1});
+  check(widthAt(rounded)<widthAt(open)-10 && rounded[13][2]<open[13][2]-5 &&
+    widthAt(wide)>widthAt(open)+10, 'Missing lip rounding, protrusion or widening');
+  check(headAt({mouth:1,teeth:1})[13][1]<open[13][1], 'Upper teeth never exposed');
+  check(headAt({lookX:1})[468][0] > head.vertices[468][0] &&
+    close(headAt({blink:1})[159][1],headAt({blink:1})[145][1]), 'Head expression missing');
+  const orbit = [{}, {yaw:45}, {yaw:90}, {yaw:135}, {yaw:180}, {yaw:-90}, {pitch:90}, {pitch:-90},
+    {mouth:1}, {mouth:.65,round:1}, {mouth:.6,wide:1,teeth:1}, {yaw:-30,smile:.8,blink:1}];
+  let drawTime = 0;
+  orbit.forEach((pose,i) => {
+    const posed = portrait.headGeometry(pose);
+    check(equal(head.uv,posed.uv) && equal(head.palette,posed.palette) &&
+      equal(head.triangles,posed.triangles) && equal(head.materialIndices,posed.materialIndices),
+      'Head topology or materials drifted');
+    check(posed.vertices.every(row => row.length===3 && row.every(x => Number.isFinite(x) && Math.abs(x)<=2048)),
+      'Invalid head coordinates');
+    const start = performance.now();
+    portrait.drawHead(pose);
+    drawTime += performance.now()-start;
+    const data = pixels();
+    check(same([23,28,39,255],data) && !same([23,28,39,255],data.subarray((320*640+320)*4)),
+      'Head missing or wrong background');
+    sheet.getContext('2d').drawImage(output,i%4*320,640+Math.floor(i/4)*320,320,320);
+  });
+  const headMs = drawTime/orbit.length;
+  portrait.drawHead({yaw:180});
+  const rear = pixels();
+  portrait.drawHead({});
+  check(!same(rear,pixels()), 'Back identical to face');
+  portrait.drawHead({yaw:-180});
+  check(same(rear,pixels()), 'Discontinuous rotation at 180 degrees');
+  portrait.draw(poses.at(-1));
+  check(same(projected,pixels()), 'Photo animation changed after head rendering');
+  portrait.draw({});
+  check(same(original,pixels()), 'Photo mode changed after head rendering');
+  const snapshot = portrait.headGeometry();
+  snapshot.triangles[0][0] = snapshot.palette[0][0] = snapshot.uv[0][0] = snapshot.materialIndices[0] = -1;
+  check(equal(head,portrait.headGeometry()), 'Head export leaked mutable state');
   portrait.dispose();
   portrait.dispose();
   let rejected = false;
   try { portrait.draw({}); } catch { rejected = true; }
   check(rejected, 'Disposed renderer still drew a frame');
-  return { ms, sheet: sheet.toDataURL('image/jpeg', .87) };
+  for (const key of ['drawHead','headGeometry']) {
+    let rejected = false;
+    try { portrait[key](); } catch { rejected = true; }
+    check(rejected, 'Disposed renderer accepted '+key);
+  }
+  return { ms, headMs, sheet: sheet.toDataURL('image/jpeg', .87) };
 }
 
 async function run() {
   const ses = session.fromPartition('portrait-test');
   const directory = path.resolve(__dirname,'../renderer/portrait');
   const assets = {
-    '/mesh.js':'text/javascript', '/example.png':'image/png', '/vendor/vision_bundle.mjs':'text/javascript',
+    '/head.js':'text/javascript', '/mesh.js':'text/javascript', '/example.png':'image/png', '/vendor/vision_bundle.mjs':'text/javascript',
     '/vendor/vision_wasm_internal.js':'text/javascript', '/vendor/vision_wasm_internal.wasm':'application/wasm',
     '/vendor/face_landmarker.task':'application/octet-stream',
   };
@@ -171,8 +245,8 @@ async function run() {
   ses.webRequest.onBeforeRequest({urls:['http://*/*','ws://*/*','wss://*/*']},(request,complete)=>complete({cancel:true}));
   const window = new BrowserWindow({ show:false, webPreferences: { session:ses, sandbox:true, nodeIntegration:false } });
   await window.loadURL('https://portrait.invalid/');
-  const {ms,sheet} = await window.webContents.executeJavaScript('('+testPortrait.toString()+')().catch(e=>{throw Error(e.stack)})');
-  console.log('Portrait mesh passed, mean frame '+ms.toFixed(1)+' ms');
+  const {ms,headMs,sheet} = await window.webContents.executeJavaScript('('+testPortrait.toString()+')().catch(e=>{throw Error(e.stack)})');
+  console.log('Portrait mesh passed, mean frame '+ms.toFixed(1)+' ms, head '+headMs.toFixed(1)+' ms/frame');
   if (process.argv.includes('--preview')) console.log(sheet);
   window.destroy();
 }

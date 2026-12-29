@@ -1,11 +1,13 @@
 import {FaceLandmarker} from './vendor/vision_bundle.mjs';
 import {createPortrait} from './mesh.js';
-import {parseMotion,poseAt,lipEnvelope,cameraPose} from './motion.js';
+import {parseMotion,poseAt,cameraPose} from './motion.js';
+
+import {analyseSpeech,shapes} from './lips.js';
 
 const ui=id=>document.getElementById(id);
 const studio=window.studio, canvas=ui('face'), camera=ui('webcam');
 const fx=[
-  ['yaw','Поворот',-18,18],['pitch','Кивок',-18,18],['roll','Наклон',-18,18],
+  ['yaw','Поворот',-180,180],['pitch','Кивок',-90,90],['roll','Наклон',-180,180],
   ['smile','Улыбка',-1,1],['mouth','Открытие рта',0,1],['blink','Закрыть глаза',0,1],
   ['brow','Брови',-1,1],['lookX','Взгляд ↔',-1,1],['lookY','Взгляд ↕',-1,1],
 ];
@@ -13,7 +15,9 @@ const keysNear=t=>keys.find(k=>Math.abs(t-k.time)<.001);
 const fmt=n=>n.toFixed(2).replace('.',',');
 let original;
 let keys=[], time=0, duration=5, model, portrait, busy=false, cancelled=false, playId=0, source, audioCtx;
-let audio=null, mouth=()=>0, stream=null, camId=0, capture=null, recorder=null, savedUrl;
+const maxDuration=120;
+let head=true, track=null, corrections=new Map();
+let audio=null, stream=null, camId=0, capture=null, recorder=null, savedUrl;
 function status(msg,error=false) { ui('status').textContent=msg; ui('status').classList.toggle('error',error); }
 const listen=(id,fn)=>ui(id).addEventListener('click',async()=>{
   try {await fn();} catch(e){problem(e);}
@@ -30,10 +34,14 @@ function controls() {
   for(const id of ['play','key','reset','export','apply','speak','audio','time','duration','neutral','mute'])ui(id).disabled=!ready;
   ui('remove').disabled=!ready||!keysNear(time);
   for(const id of ['scene','prev','next'])ui(id).disabled=!ready;
-  ui('timeline').inert=!ready;
+  for(const id of ['timeline','views','modes','sync'])ui(id).inert=!ready;
+  ui('views').hidden=!head||!ready;
+  canvas.classList.toggle('orbit',head&&ready);
   ui('timeline').toggleAttribute('is-disabled',!ready);
   ui('full').disabled=!!stream||!!recorder;
   ui('sliders').inert=!ready;
+  ui('mouth').disabled=!!audio;
+  ui('mouth').title=audio?'Редактируйте форму губ в разделе «Голос»':'';
   ui('motion').inert=!ready;
   updateHistory();
   ui('record').hidden=!stream;
@@ -105,9 +113,10 @@ async function loadPhoto(file) {
       const next=framePhoto(bitmap);
       portrait?.dispose(); portrait=next;
       ui('name').textContent=file?'Ваш портрет':'Пример · вымышленное лицо';
+      past.length=future.length=0;
       if(!file) keys=parseMotion('Улыбнись, моргни и поверни голову слегка вправо',duration).keys;
       redrawKeys(); seek(0);
-      status(file?'Портрет готов. Добавьте движение или включите камеру.':'Попробуйте ▶ на примере или загрузите свой портрет.');
+      status(head?'Потяните за лицо или нажмите «Профиль». Форма ушей, волос и затылка приблизительна.':'Фото готово. Для полного поворота выберите «3D-голова».');
     } finally { bitmap.close(); }
   });
 }
@@ -130,23 +139,66 @@ function adjustDuration(length) {
   ui('time').max=duration;ui('duration').value=duration;
   redrawKeys();seek(time);
 }
+const frameAt=t=>Math.min(duration*24-1,Math.round(t*24));
+const draw=value=>head?portrait.drawHead(value):portrait.draw(value);
+const shapeLabels={REST:'Покой',MBP:'М, Б, П · сомкнуть',FV:'Ф, В · зубы',A:'А',E:'Э',I:'И',O:'О',U:'У',S:'С, З',SH:'Ш, Ж',T:'Т, Д',L:'Л',R:'Р',K:'К, Г'};
+for(const id of Object.keys(shapes))ui('viseme').add(new Option(shapeLabels[id]||id,id));
+
 function pose(t) {
   const value=poseAt(keys,t);
-  value.mouth=Math.max(value.mouth,mouth(t));
-  return value;
+  if(!track || t>=audio.duration)return value;
+  // Manual corrections use the same 24 fps frame number in all three outputs.
+  const edit=corrections.get(frameAt(t));
+  return Object.assign(value,edit?shapes[edit]:track.at(t));
 }
+function cueAt(t){
+  let lo=0,hi=track.cues.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(track.cues[mid].time<=t+.000001)lo=mid+1;else hi=mid;
+  }
+  return lo-1;
+}
+function showSound(){
+  if(!track)return;
+  const index=cueAt(time), cue=track.cues[index];
+  const edit=corrections.get(frameAt(time));
+  ui('viseme').disabled=time>=audio.duration||frameAt(time)/24>=audio.duration;
+  ui('viseme').value=edit||'';
+  ui('phoneme').textContent=fmt(time)+' с · '+(time>=audio.duration?'Конец речи':
+    edit?shapeLabels[edit]+' ✎':cue?.phoneme||shapeLabels[cue?.shape]||'Пауза');
+  ui('resetSync').disabled=!corrections.size;
+  ui('prevSound').disabled=index<0||index===0&&time<=cue.time+.001;
+  ui('nextSound').disabled=index>=track.cues.length-1;
+}
+listen('nextSound',()=>{stopPlay();seek(track.cues[cueAt(time)+1].time);});
+listen('prevSound',()=>{
+  stopPlay();
+  const index=cueAt(time);
+  seek(track.cues[time>track.cues[index].time+.001?index:index-1].time);
+});
+ui('viseme').onfocus=stopPlay;
+ui('viseme').onchange=()=>{
+  const id=ui('viseme').value;
+  stopPlay();
+  const frame=frameAt(time);
+  if(id)corrections.set(frame,id);else corrections.delete(frame);
+  seek(frame/24);
+};
+listen('resetSync',()=>{stopPlay();corrections.clear();seek(time);});
 function seek(t) {
   time=Math.min(duration,Math.max(0,t));
   ui('cursor').style.setProperty('--pos',time/duration*100+'%');
   ui('time').value=time;ui('clock').textContent=fmt(time);
-  portrait?.draw(pose(time));
-  const original=poseAt(keys,time);
+  const original=pose(time);
+  if(portrait)draw(original);
+  showSound();
   for (const [prop,,,max] of fx) {
     const slider=ui(prop);
     slider.value=original[prop];
     const at=(+slider.value-slider.min)/(slider.max-slider.min)*100,zero=-slider.min/(slider.max-slider.min)*100;
     slider.style.setProperty('--a',Math.min(at,zero)+'%'); slider.style.setProperty('--b',Math.max(at,zero)+'%');
-    ui(prop+'Value').textContent=max===1?Math.round(original[prop]*100)+'%':Math.round(original[prop])+'°';
+    ui(prop+'Value').textContent=max===1?Math.round(original[prop]*100)+'%':Math.round(+slider.value)+'°';
   }
   for(const b of ui('keys').children)b.classList.toggle('on',Math.abs(+b.dataset.time-time)<.001);
   ui('remove').disabled=!keysNear(time)||!!stream||!!recorder;
@@ -179,18 +231,23 @@ async function play() {
     if(generation!==mediaGeneration||busy||stream||recorder||playId||!portrait||!audio)return;
     source=ctx.createBufferSource();source.buffer=audio;source.connect(ctx.destination);source.start(0,offset);
   }
-  const start=performance.now();
+  const clock=source?()=>audioCtx.currentTime:()=>performance.now()/1000;
+  const start=clock();
   ui('play').textContent='Ⅱ';ui('play').ariaLabel='Пауза';
   function tick() {
-    seek(offset+(performance.now()-start)/1000);
+    seek(offset+clock()-start);
     if(time>=duration)return stopPlay();
     playId=requestAnimationFrame(tick);
   }
   tick();
 }
-function setAudio(buffer) {
+function setAudio(buffer,cues) {
   stopPlay();audio=buffer;wave();
-  mouth=buffer?lipEnvelope(buffer.getChannelData(0),buffer.sampleRate):()=>0;
+  corrections.clear();
+  track=buffer?analyseSpeech(buffer.getChannelData(0),buffer.sampleRate,cues):null;
+
+  ui('sync').hidden=!buffer;
+  ui('syncType').textContent=cues?.length&&track.cues===cues?'Встроенная озвучка · время звуков из синтезатора':'Формы губ определены приблизительно по записи.';
   ui('audioInfo').hidden=!buffer;
   if(buffer) {
     ui('audioName').textContent='Голос · '+fmt(buffer.duration)+' с';
@@ -198,17 +255,17 @@ function setAudio(buffer) {
   }
   seek(0);
 }
-async function readAudio(bytes) {
+async function readAudio(bytes,cues) {
   const decoded=await new OfflineAudioContext(1,1,24000).decodeAudioData(bytes).catch(()=>{throw Error('Не удалось прочитать звук. Попробуйте WAV или MP3.');});
-  if(!decoded.duration || decoded.duration>10.04) throw Error('Нужна запись до 10 секунд. Сократите реплику или выберите другой файл.');
-  const mono=new AudioBuffer({length:Math.min(240000,decoded.length),sampleRate:24000});
+  if(!decoded.duration || decoded.duration>maxDuration+.04) throw Error('Нужна запись до двух минут. Сократите реплику или выберите другой файл.');
+  const mono=new AudioBuffer({length:Math.min(maxDuration*24000,decoded.length),sampleRate:24000});
   const channel=mono.getChannelData(0);
   for(let n=0;n<decoded.numberOfChannels;n++) {
     const data=decoded.getChannelData(n);
     for(let i=0;i<channel.length;i++)channel[i]+=data[i]/decoded.numberOfChannels;
   }
-  setAudio(mono);
-  status('Аудио готово. Нажмите ▶ для проверки.');
+  setAudio(mono,cues);
+  status(cues && track.cues!==cues?'Не удалось прочитать метки речи. Оцениваем формы по звуку.':'Аудио готово. Нажмите ▶ для проверки.');
 }
 function wav() {
   if(!audio)return undefined;
@@ -223,6 +280,10 @@ function wav() {
 }
 async function speak(text) {
   if(!text.trim())throw Error('Введите короткую реплику.');
+  if(ui('voiceType').value==='timed'){
+    const timed=await studio.timed(text.trim());
+    return readAudio(timed.wav.buffer,timed.cues);
+  }
   const bytes=await studio.voice(text.trim());
   await readAudio(bytes.buffer);
 }
@@ -266,7 +327,7 @@ async function mic() {
     try {
       recorder=new MediaRecorder(input);
       recorder.ondataavailable=e=>{if(e.data.size)pieces.push(e.data);};
-      const stopTimer=setTimeout(endMic,9750);
+      const stopTimer=setTimeout(endMic,maxDuration*1000-350);
       recorder.onstop=async()=>{
         clearTimeout(stopTimer);
         for(const track of input.getTracks())track.stop();
@@ -321,7 +382,7 @@ async function toggleCamera() {
             const value=result.faceLandmarks.length===1?cameraPose(result):null;
             if(value) {
               if(capture)capture.frames.push({time:t,pose:value});
-              portrait.draw(value);
+              draw(value);
             }
             ui('tracking').textContent=!value?'В кадре должно быть одно лицо.':
               capture?'Идёт запись · '+fmt(t)+' из '+duration+' с':'Лицо в кадре. Повторяем движения.';
@@ -346,7 +407,7 @@ async function render() {
       await studio.start({duration,wav:wav()});
       for(let index=0;index<duration*24;index++) {
         if(cancelled)throw Error('Экспорт отменён.');
-        portrait.draw(pose(index/24));
+        draw(pose(index/24));
         // Chromium schedules asynchronous JPEG encoding during idle frames,
         // which can take a second each while occluded. Yield on IPC per frame.
         const encoded=canvas.toDataURL('image/jpeg',.95).split(',')[1];
@@ -379,7 +440,7 @@ for(const [prop,label,min,max] of fx) {
   range.ondblclick=()=>addPose({...poseAt(keys,time),[prop]:0});
   row.append(range,out);ui('sliders').append(row);
 }
-for(let d=2;d<=10;d++)ui('duration').add(new Option(d+' с',String(d)));
+for(let d=2;d<=maxDuration;d++)ui('duration').add(new Option(d+' с',String(d)));
 ui('duration').value=duration;
 ui('duration').onchange=()=>{
   stopPlay();
@@ -430,12 +491,15 @@ listen('apply',async()=>{
   }
   if(generation===mediaGeneration)await play();
 });
-listen('speak',()=>task('Озвучка на устройстве…',()=>speak(ui('speech').value)));
+listen('speak',async()=>{
+  await task('Озвучка на устройстве…',()=>speak(ui('speech').value));
+  ui('sync').scrollIntoView({block:'nearest'});
+});
 listen('audio',()=>ui('audioFile').click());
 ui('audioFile').onchange=()=>{
   const file=ui('audioFile').files[0];ui('audioFile').value='';
   if(!file)return;
-  if(file.size>10*1024*1024)return status('Выберите аудиофайл до 10 МБ.',true);
+  if(file.size>32*1024*1024)return status('Выберите аудиофайл до 32 МБ.',true);
   void task('Подготовка записи…',async()=>readAudio(await file.arrayBuffer())).catch(problem);
 };
 listen('mute',()=>{setAudio(null);status('Звук убран.');});
@@ -496,7 +560,7 @@ function updateHistory(){
 }
 function mark(prop='') {
   const now=performance.now();
-  if(!prop||prop!==previousEdit||now-editTime>500) {
+  if(!prop||prop!==previousEdit||(prop!=='orbit'&&now-editTime>500)) {
     past.push(snapshot());if(past.length>36)past.shift();
   }
   previousEdit=prop;editTime=now;future.length=0;updateHistory();
@@ -528,9 +592,9 @@ function wave() {
   }
 }
 function ruler(){
-  const marks=ui('scale'), step=marks.clientWidth/duration<38?2:1;
-  const spaces=Math.ceil(duration/step);
-  marks.style.setProperty('--unit',(100/duration/5)+'%');
+  const marks=ui('scale'), step=[1,2,5,10,15,20,30,60].find(n=>n*marks.clientWidth/duration>=40)||60;
+  const spaces=Math.floor(duration/step);
+  marks.style.setProperty('--unit',(100*step/duration/5)+'%');
   marks.replaceChildren();
   for(let i=0;i<=spaces;i++){
     const label=document.createElement('span');
@@ -544,11 +608,16 @@ function stepFrame(dir) {stopPlay();seek((Math.round(time*24)+dir)/24);}
 async function makeScene() {
   if(!portrait||stream||recorder)return;
   await task('Подготовка 3D-сетки…',async()=>{
-    const {uv,triangles}=portrait.geometry({});
+    const geometry=value=>head?portrait.headGeometry(value):portrait.geometry(value);
+    const {uv,triangles,materialIndices,palette}=geometry({});
     const frames=[];
     for(let i=0;i<duration*24;i++){
       if(cancelled)return status('Экспорт отменён.');
-      frames.push(portrait.geometry(pose(i/24)).vertices);
+      const {vertices}=geometry(pose(i/24));
+      const xyz=new Float32Array(vertices.length*3);
+      for(let j=0;j<vertices.length;j++)xyz.set(vertices[j],j*3);
+      frames.push(xyz);
+      if(i%24===0)progress('Готовим 3D-сцену · '+(i/24+1)+' из '+duration+' с');
       if(i%24===0)await new Promise(resolve=>setTimeout(resolve,0));
     }
     const photo=await new Promise(resolve=>original.toBlob(resolve,'image/jpeg',.96));
@@ -557,14 +626,14 @@ async function makeScene() {
     if(cancelled)return status('Экспорт отменён.');
     progress('Сборка проекта Blender…');
     try {
-      const result=await studio.scene({duration,jpeg,wav:wav(),frames,uv,triangles});
+      const result=await studio.scene({duration,jpeg,wav:wav(),frames,uv,triangles,materialIndices,palette});
       status(saveMessage(result,'scene'),!!result?.cleanupFailed);
     }catch(e){if(!cancelled)throw e;status('Экспорт отменён.');}
   },true);
 }
 listen('scene',makeScene);
 listen('full',()=>task('Запуск Blender…',async()=>{
-  if(await studio.full())status('Открывается полный редактор Blender.');
+  if(await studio.full())status('Открывается полный редактор Blender. Чтобы перенести портрет, нажмите «В 3D-сцену».');
 }));
 listen('undo',()=>restore(past,future));
 listen('redo',()=>restore(future,past));
@@ -573,8 +642,56 @@ listen('next',()=>stepFrame(1));
 listen('help',()=>ui('guide').showModal());
 listen('dismiss',()=>ui('guide').close());
 listen('expand',()=>document.fullscreenElement?document.exitFullscreen():ui('stage').requestFullscreen());
-listen('face',()=>{if(document.fullscreenElement&&!busy&&!stream&&!recorder)ui('play').click();});
-listen('audioLane',()=>selectPanel('sound'));
+listen('face',()=>{if(!head&&document.fullscreenElement&&!busy&&!stream&&!recorder)ui('play').click();});
+function mode(volume){
+  stopPlay();head=volume;
+  for(const [prop,,min,max] of fx)if(max>1){
+    ui(prop).min=head?min:-18;ui(prop).max=head?max:18;
+  }
+  ui('volume').setAttribute('aria-pressed',String(head));
+  ui('flat').setAttribute('aria-pressed',String(!head));
+  ui('hint').textContent=head?'Потяните за голову, чтобы повернуть её':'С исходным фоном · повороты до 18°';
+  controls();seek(time);
+  status(head?'Форма затылка, ушей и волос приблизительна.':'Для поворотов больше 18° переключитесь на «3D-голова». Ключи сохранены.');
+}
+listen('volume',()=>mode(true));
+listen('flat',()=>mode(false));
+for(const button of document.querySelectorAll('[data-view]')){
+  button.onclick=()=>{
+    addPose({...poseAt(keys,time),yaw:+button.dataset.view,pitch:0,roll:0});
+    status(button.textContent+' · поза сохранена на '+fmt(time)+' с. Сдвиньте указатель времени и задайте следующую позу.');
+  };
+}
+listen('spin',()=>{
+  stopPlay();mark();
+  const start=poseAt([],0);
+  keys=[{time:0,pose:{...start,yaw:-180}},{time:duration,pose:{...start,yaw:180}}];
+  redrawKeys();seek(0);status('Оборот на 360°. Вернуть прежнюю анимацию можно кнопкой ↶.');
+  return play();
+});
+let drag;
+canvas.onpointerdown=e=>{
+  if(!head||!portrait||stream||recorder||busy||e.button!==0||drag)return;
+  stopPlay();
+  canvas.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,pose:poseAt(keys,time)};
+};
+canvas.onpointermove=e=>{
+  if(!drag||e.pointerId!==drag.id||busy||stream||recorder)return;
+  const scale=230/Math.min(canvas.clientHeight,canvas.clientWidth);
+  const yaw=Math.max(-180,Math.min(180,drag.pose.yaw+(e.clientX-drag.x)*scale));
+  const pitch=Math.max(-90,Math.min(90,drag.pose.pitch+(e.clientY-drag.y)*scale));
+  addPose({...drag.pose,yaw,pitch},'orbit');
+};
+canvas.onlostpointercapture=()=>{drag=null;previousEdit='';};
+ui('audioLane').onclick=e=>{
+  if(!portrait||busy||stream||recorder)return;
+  selectPanel('sound');
+  if(!audio)return;
+  const rect=ui('audioLane').getBoundingClientRect();
+  if(e.detail){stopPlay();seek((e.clientX-rect.left)*duration/rect.width);}
+  ui('sync').scrollIntoView({block:'nearest'});
+};
 for(const button of document.querySelectorAll('[data-pose]'))button.onclick=()=>{
   if(!portrait||busy)return;
   ui('instruction').value=button.dataset.pose;

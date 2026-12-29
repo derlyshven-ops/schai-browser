@@ -2,7 +2,7 @@
 
 // Run with: node scripts/test-portrait-export.js <absolute path to bundled Blender>
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { ChildProcess, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,8 +22,8 @@ function blender(dir, expression) {
   assert.equal(result.status, 0, result.stdout + result.stderr);
 }
 
-function tone() {
-  const wav = Buffer.alloc(44 + 2 * 24000 * 2);
+function tone(duration = 2) {
+  const wav = Buffer.alloc(44 + duration * 24000 * 2);
   wav.write('RIFF');
   wav.writeUInt32LE(wav.length - 8, 4);
   wav.write('WAVEfmt ', 8);
@@ -37,6 +37,7 @@ function tone() {
   wav.write('data', 36);
   wav.writeUInt32LE(wav.length - 44, 40);
   for (let i = 0; i < 24000; i++) wav.writeInt16LE(Math.round(15000 * Math.sin(i * 2 * Math.PI * 440 / 24000)), 44 + 2 * i);
+  if (duration > 2) wav.copy(wav, wav.length - 48000, 44, 44 + 48000);
   return new Uint8Array(wav);
 }
 
@@ -66,14 +67,14 @@ for name, size, color in (("red", 640, (1,0,0,1)), ("blue", 640, (0,0,1,1)), ("w
 `);
   const read = name => new Uint8Array(fs.readFileSync(path.join(root, name + '.jpg')));
   const red = read('red'), blue = read('blue');
-  const sendFrames = async (exporter = api) => {
-    for (let index = 0; index < 48; index++) {
+  const sendFrames = async (exporter = api, duration = 2) => {
+    for (let index = 0; index < duration * 24; index++) {
       assert.equal(await exporter.frame({ index, jpeg: index < 24 ? red : blue }), true);
     }
   };
 
   await t.test('rejects bad duration, WAV, invalid JPEG, dimensions and out-of-order frames', async () => {
-    for (const duration of [1, 2.5, 11, '2', NaN]) await assert.rejects(api.start({ duration }));
+    for (const duration of [1, 2.5, 121, '2', NaN]) await assert.rejects(api.start({ duration }));
     const wrongRate = tone();
     wrongRate[24] = 0;
     for (const wav of ['file.wav', tone().slice(1), wrongRate]) await assert.rejects(api.start({ duration: 2, wav }));
@@ -100,6 +101,16 @@ for name, size, color in (("red", 640, (1,0,0,1)), ("blue", 640, (0,0,1,1)), ("w
     clean();
   });
 
+  await t.test('low space before or during a long export cancels and cleans the job', async t => {
+    const stat = t.mock.method(fs.promises, 'statfs', async () => ({ bavail: 0, bsize: 4096 }));
+    await assert.rejects(api.start({ duration: 120 }), /свободного места/);
+    clean();
+    stat.mock.mockImplementationOnce(async () => ({ bavail: 1024 * 1024, bsize: 4096 }));
+    await api.start({ duration: 120 });
+    await assert.rejects(api.frame({ index: 0, jpeg: red }), /свободного места/);
+    clean();
+  });
+
   await t.test('a Blender launch failure clears only its own job and hides local paths', async () => {
     const missing = createPortraitExporter({ blenderPath: path.join(root, 'missing.exe'), scriptPath });
     await api.start({ duration: 2 });
@@ -119,7 +130,16 @@ for name, size, color in (("red", 640, (1,0,0,1)), ("blue", 640, (0,0,1,1)), ("w
     clean();
     await api.start({ duration: 2, wav: tone() });
     await sendFrames();
-    await Promise.all([assert.rejects(api.finish(), /отменён/), api.cancel()]);
+    // The final disk check is async. Wait until Blender actually starts before cancelling.
+    const { promise: launched, resolve: notify } = Promise.withResolvers();
+    const { spawn } = ChildProcess.prototype;
+    t.mock.method(ChildProcess.prototype, 'spawn', function (options) {
+      this.once('spawn', notify);
+      return spawn.call(this, options);
+    }, { times: 1 });
+    const encoding = api.finish();
+    await Promise.race([launched, encoding]);
+    await Promise.all([assert.rejects(encoding, /отменён/), api.cancel()]);
     clean();
     assert.equal(await api.cancel(), true);
     t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -134,6 +154,30 @@ for name, size, color in (("red", 640, (1,0,0,1)), ("blue", 640, (0,0,1,1)), ("w
     t.mock.timers.tick(10 * 60 * 1000);
     await assert.rejects(rendering, /Превышено время/);
     clean();
+    await api.start({ duration: 120 });
+    t.mock.timers.tick(10 * 60 * 1000);
+    await api.frame({ index: 0, jpeg: red });
+    await api.cancel();
+    clean();
+  });
+
+  await t.test('120 s narrated clip preserves 2880 frames and audio through the last second', async () => {
+    const duration = 120;
+    await api.start({ duration, wav: tone(duration) });
+    await sendFrames(api, duration);
+    const video = await api.finish();
+    clean();
+    fs.writeFileSync(path.join(root, 'long.mp4'), video);
+    blender(root, `
+import bpy, aud, os
+scene = bpy.context.scene
+scene.render.fps = 24
+movie = scene.sequence_editor_create().strips.new_movie("Long", os.path.abspath("long.mp4"), 1, 1)
+assert movie.frame_duration == 2880 and movie.fps == 24, (movie.frame_duration, movie.fps)
+samples = aud.Sound.file(os.path.abspath("long.mp4")).data()
+assert abs(len(samples) - 120*48000) < 3000, samples.shape
+assert abs(samples[480000:528000]).max() < 0.01 and samples[-36000:-12000].max() > 0.2
+`);
   });
 
   await t.test('renders both silent and narrated H.264 MP4 files', async () => {

@@ -1,3 +1,5 @@
+import { buildHead } from './head.js';
+
 // MediaPipe landmark indices. Contours run left-to-right in the photograph.
 // L/R controls are anatomical (the subject's left eye is on the viewer's right).
 const oval = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,
@@ -277,34 +279,46 @@ function shadeMouth(pixels, i, s, t, amount) {
 // antialiasing clipped Canvas paths. The Z buffer handles overlapping triangles
 // at the nose and jaw on a turned head, even with GPU rendering disabled.
 function rasterizer(width, height, src, dst, depth) {
-  function sample(i, u, v) {
+  function sample(i, u, v, light) {
     const x = clamp(u-.5, 0, width-1.00001), y = clamp(v-.5, 0, height-1.00001);
     const left = x|0, top = y|0, tx = x-left, ty = y-top;
     const a = (top*width+left)*4, b = a+width*4;
     for (let k = 0; k < 4; k++) {
-      dst[i+k] = mix(mix(src[a+k], src[a+4+k], tx), mix(src[b+k], src[b+4+k], tx), ty);
+      const channel = mix(mix(src[a+k], src[a+4+k], tx), mix(src[b+k], src[b+4+k], tx), ty);
+      dst[i+k] = k === 3 ? channel : channel * light;
     }
   }
-  return function triangle(a,b,c,opening = 0) {
+  return function triangle(a,b,c,opening = 0, color = null, shade = false) {
     const bx = b.x-a.x, by = b.y-a.y, cx = c.x-a.x, cy = c.y-a.y;
     const area = bx*cy - by*cx;
-    if (Math.abs(area) < 1e-6) return;
+    // Only the closed head can safely cull rear-facing triangles.
+    if (Math.abs(area) < 1e-6 || (shade && area>0)) return;
     const x0 = Math.max(0, Math.ceil(Math.min(a.x,b.x,c.x)-.5));
     const x1 = Math.min(width-1, Math.floor(Math.max(a.x,b.x,c.x)-.5));
     const y0 = Math.max(0, Math.ceil(Math.min(a.y,b.y,c.y)-.5));
     const y1 = Math.min(height-1, Math.floor(Math.max(a.y,b.y,c.y)-.5));
     const dB = cy/area, dC = -by/area;
     const va = a.tv ?? a.v, vb = b.tv ?? b.v, vc = c.tv ?? c.v;
+    const ua = a.u, ub = b.u, uc = c.u;
+    const za = a.d, zb = b.d, zc = c.d;
+    const la = a.light, lb = b.light, lc = c.light;
     for (let y = y0; y <= y1; y++) {
       let wb = (x0+.5-a.x)*dB - (y+.5-a.y)*cx/area;
       let wc = (x0+.5-a.x)*dC + (y+.5-a.y)*bx/area;
       for (let x = x0; x <= x1; x++, wb += dB, wc += dC) {
         if (wb < -1e-7 || wc < -1e-7 || wb+wc > 1.0000001) continue;
         const wa = 1-wb-wc, j = y*width+x;
-        const z = a.d*wa + b.d*wb + c.d*wc;
+        const z = za*wa + zb*wb + zc*wc;
         if (z >= depth[j]) continue;
         depth[j] = z;
-        sample(4*j, a.u*wa + b.u*wb + c.u*wc, va*wa + vb*wb + vc*wc);
+        const light = shade ? wa*la + wb*lb + wc*lc : 1;
+        if (color) {
+          dst[4*j] = color[0]*light;
+          dst[4*j+1] = color[1]*light;
+          dst[4*j+2] = color[2]*light;
+          continue;
+        }
+        sample(4*j, ua*wa + ub*wb + uc*wc, va*wa + vb*wb + vc*wc, light);
         if (opening) shadeMouth(dst, 4*j, a.s*wa + b.s*wb + c.s*wc, a.t*wa + b.t*wb + c.t*wc, opening);
       }
     }
@@ -336,7 +350,39 @@ export function createPortrait(canvas, source, points, connections) {
   let frame = context.createImageData(width,height);
   let depth = new Float32Array(width*height);
   let triangle = rasterizer(width,height,original.data,frame.data,depth);
+  // Construct the extra topology only for the 360° view. Facial expressions
+  // are evaluated in the camera plane before rotating the entire skull.
+  let head;
+  function posedHead(input) {
+    if (!original) throw new Error('Portrait disposed');
+    head ??= buildHead(v, triangles, oval, lips, width, height, original.data);
+    const pose = normalize(input);
+    pose.yaw = pose.pitch = pose.roll = 0;
+    const press = clamp(Number.isFinite(input.press) ? input.press : 0);
+    pose.mouth = mix(-clamp(originalGap/.258), 1, pose.mouth*(1-press));
+    deform(v, [], center, cos, sin, pose);
+    const face = v.map(p => [p.x, p.y, p.d + center.z]);
+    poseIrises(face, pose);
+    return head.pose(face, input);
+  }
   return {
+    headGeometry(input = {}) {
+      const vertices = posedHead(input);
+      return head.geometry(vertices);
+    },
+    drawHead(input = {}) {
+      const vertices = posedHead(input);
+      const pixels = frame.data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 23;
+        pixels[i+1] = 28;
+        pixels[i+2] = 39;
+        pixels[i+3] = 255;
+      }
+      depth.fill(Infinity);
+      head.draw(vertices, triangle);
+      context.putImageData(frame, 0, 0);
+    },
     geometry(input = {}) {
       if (!original) throw new Error('Portrait disposed');
       const pose = normalize(input);
@@ -371,7 +417,7 @@ export function createPortrait(canvas, source, points, connections) {
       context.putImageData(frame, 0, 0);
     },
     dispose() {
-      original = frame = depth = triangle = null;
+      head = original = frame = depth = triangle = null;
     },
   };
 }

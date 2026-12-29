@@ -10,25 +10,31 @@ import numpy as np
 
 def read_geometry():
     with open("geometry.bin", "rb") as source:
-        vertices, faces, count = struct.unpack("<HHH", source.read(6))
-        if not (3 <= vertices <= 1500 and 1 <= faces <= 4000 and 48 <= count <= 240 and count % 24 == 0):
+        vertices, faces, count, colors = struct.unpack("<HHHB", source.read(7))
+        if not (3 <= vertices <= 2400 and 1 <= faces <= 5000 and 48 <= count <= 2880
+                and count % 24 == 0 and colors <= 16):
             raise ValueError("Invalid geometry size")
         uv = np.fromfile(source, "<f4", vertices * 2).reshape(vertices, 2)
         triangles = np.fromfile(source, "<u2", faces * 3).reshape(faces, 3)
+        palette = np.fromfile(source, "u1", colors * 3).reshape(colors, 3)
+        indices = np.fromfile(source, "u1", faces) if colors else None
+        if colors and (len(indices) != faces or indices.max() >= colors):
+            raise ValueError("Invalid materials")
         frames = np.fromfile(source, "<f4", count * vertices * 3).reshape(count, vertices, 3)
         if source.read(1) or triangles.max() >= vertices:
             raise ValueError("Invalid geometry data")
     for points in (uv, frames):
-        if not np.isfinite(points).all() or np.abs(points).max() > 2048:
+        if not (-2048 <= points.min() and points.max() <= 2048):
             raise ValueError("Invalid vertex")
     # Top-left image origin to bottom-left UV, camera looking along world +Y.
     uv /= 640
     uv[:, 1] = 1 - uv[:, 1]
-    poses = np.empty_like(frames)
-    poses[:, :, 0] = (frames[:, :, 0] - 320) / 160
-    poses[:, :, 1] = frames[:, :, 2] / 160
-    poses[:, :, 2] = (320 - frames[:, :, 1]) / 160
-    return uv, triangles, poses
+    # Transform one pose at a time to avoid a second full-length frame buffer.
+    for pose in frames:
+        pose[:, 0] -= 320
+        pose[:, 1], pose[:, 2] = pose[:, 2], 320 - pose[:, 1]
+        pose /= 160
+    return uv, triangles, frames, palette, indices
 
 
 def add_object(name, data):
@@ -66,6 +72,30 @@ def textured_mesh(name, points, faces, uv, image, lit):
     return add_object(name, mesh)
 
 
+def linear_rgb(rgb):
+    # Renderer palette and backdrop use display-referred 8-bit sRGB.
+    return tuple(c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+                 for c in (float(channel) / 255 for channel in rgb))
+
+
+def head_materials(face, palette, indices):
+    mesh = face.data
+    for index, rgb in enumerate(palette[1:], start=1):
+        color = (*linear_rgb(rgb), 1)
+        material = bpy.data.materials.new(f"Head {index:02}")
+        material.diffuse_color = color
+        material.use_nodes = True
+        shader = material.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Base Color"].default_value = color
+        shader.inputs["Specular IOR Level"].default_value = 0
+        shader.inputs["Emission Color"].default_value = color
+        shader.inputs["Emission Strength"].default_value = 0.9
+        mesh.materials.append(material)
+    for polygon, index in zip(mesh.polygons, indices):
+        polygon.material_index = int(index)
+        polygon.use_smooth = True
+
+
 def animate(face, poses):
     # Absolute shape keys keep every frame editable with a single timing curve.
     face.shape_key_add(name="Frame 001", from_mix=False)
@@ -75,15 +105,20 @@ def animate(face, poses):
         key = face.shape_key_add(name=f"Frame {number:03}", from_mix=False)
         key.data.foreach_set("co", pose.ravel())
         key.interpolation = "KEY_LINEAR"
-    for index in (0, len(poses) - 1):
-        keys.eval_time = keys.key_blocks[index].frame
-        keys.keyframe_insert(data_path="eval_time", frame=index + 1)
-    for point in keys.animation_data.action.fcurves[0].keyframe_points:
+    # Blender accumulates rounding error when spacing thousands of keys.
+    # Sample their actual times to avoid blending adjacent poses at integer frames.
+    keys.keyframe_insert(data_path="eval_time", frame=1)
+    timing = keys.animation_data.action.fcurves[0]
+    times = np.array([(i, key.frame) for i, key in enumerate(keys.key_blocks, 1)], dtype=np.float32)
+    timing.keyframe_points.add(len(poses) - 1)
+    timing.keyframe_points.foreach_set("co", times.ravel())
+    for point in timing.keyframe_points:
         point.interpolation = "LINEAR"
+    timing.update()
 
 
 def build():
-    uv, triangles, poses = read_geometry()
+    uv, triangles, poses, palette, indices = read_geometry()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.frame_start, scene.frame_end = 1, len(poses)
@@ -110,17 +145,24 @@ def build():
     image.pack()
     image.filepath_raw = image.packed_files[0].filepath = "//portrait.jpg"
     face = textured_mesh("Face", poses[0].tolist(), triangles.tolist(), uv, image, True)
+    if indices is not None:
+        head_materials(face, palette, indices)
+        scene.world = bpy.data.worlds.new("Backdrop")
+        scene.world.color = linear_rgb((23, 28, 39))
+        scene.world.use_nodes = True
+        scene.world.node_tree.nodes["Background"].inputs["Color"].default_value = (*scene.world.color, 1)
+    else:
+        background = textured_mesh("Background", [(-2, 0, -2), (2, 0, -2), (2, 0, 2), (-2, 0, 2)],
+                                   [(0, 1, 2, 3)], [(0, 0), (1, 0), (1, 1), (0, 1)], image, False)
+        background.location.y = 14
     # The studio extends the 852 MediaPipe faces with 32 eye and 18 mouth triangles.
-    if len(uv) == 478 and len(triangles) == 902:
+    if indices is None and len(uv) == 478 and len(triangles) == 902:
         mouth = bpy.data.materials.new("Mouth interior")
         mouth.diffuse_color = (0.044, 0.006, 0.009, 1)
         face.data.materials.append(mouth)
         for polygon in face.data.polygons[884:]:
             polygon.material_index = 1
     animate(face, poses)
-    background = textured_mesh("Background", [(-2, 0, -2), (2, 0, -2), (2, 0, 2), (-2, 0, 2)],
-                               [(0, 1, 2, 3)], [(0, 0), (1, 0), (1, 1), (0, 1)], image, False)
-    background.location.y = 14
     camera = add_object("Camera", bpy.data.cameras.new("Camera"))
     camera.data.type = "ORTHO"
     camera.data.ortho_scale = 4
@@ -148,6 +190,11 @@ def build():
         if area.type == "VIEW_3D":
             space = area.spaces.active
             space.camera = camera
+            if indices is not None:
+                space.shading.background_type = "WORLD"
+                space.region_3d.view_location = (0, 0, 0)
+                space.region_3d.view_rotation = camera.rotation_euler.to_quaternion()
+                space.region_3d.view_distance = 4.5
             space.region_3d.view_perspective = "CAMERA"
             space.shading.type = "SOLID"
             space.shading.color_type = "TEXTURE"

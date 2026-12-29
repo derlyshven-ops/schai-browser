@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('studio', {
   onSuspend: fn => {ipcRenderer.on('schai:portrait-suspend',()=>fn());},
   full: () => call('full'),
   scene: data => call('scene',data),
+  timed: text => call('timed',text),
   voice: text => call('voice',text),
   start: options => call('start',options),
   frame: frame => call('frame',frame),

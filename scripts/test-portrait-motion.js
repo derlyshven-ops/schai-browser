@@ -7,7 +7,7 @@ const zero = { yaw: 0, pitch: 0, roll: 0, blink: 0, mouth: 0, smile: 0, brow: 0,
 function checkPose(pose) {
   assert.deepEqual(Object.keys(pose).sort(), Object.keys(zero).sort());
   for (const [key, value] of Object.entries(pose)) {
-    const limit = ['yaw', 'pitch', 'roll'].includes(key) ? 18 : 1;
+    const limit = key === 'pitch' ? 90 : ['yaw', 'roll'].includes(key) ? 180 : 1;
     assert.ok(Number.isFinite(value) && Math.abs(value) <= limit, key);
     if (key === 'mouth' || key === 'blink') assert.ok(value >= 0);
   }
@@ -139,4 +139,13 @@ test('indirect cues infer a pose offline and reject unrelated or negated request
   assert.ok(parse('Дай знак согласия головой').keys.some(key => key.pose.pitch > 0));
   assert.equal(parse('Не хлопай глазами').keys.length, 0);
   assert.equal(parse('Подбери ночное освещение').keys.length, 0);
+});
+
+test('three dimensional poses and explicit degrees are independent of time cues', () => {
+  assert.equal(poseAt(parse('В профиль влево').keys, 5).yaw, -90);
+  assert.equal(poseAt(parse('Поверни голову вправо на 125 градусов').keys, 5).yaw, 125);
+  assert.equal(poseAt(parse('В 12 секунд поверни голову влево на 120°', 60).keys,12).yaw, -120);
+  assert.equal(poseAt(parse('Покажи затылок').keys,5).yaw,180);
+  assert.equal(poseAt(parse('Поверни голову вверх на 160 градусов').keys,5).pitch,-90);
+  assert.equal(poseAt([{time:0,pose:{...zero,yaw:-180}},{time:120,pose:{...zero,yaw:180}}],60).yaw,0);
 });

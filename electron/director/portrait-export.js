@@ -4,14 +4,25 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { childEnvironment, validMp4, MAX_BYTES } = require('./service');
+const { childEnvironment, validMp4 } = require('./service');
 
 const FPS = 24;
 const MAX_JPEG = 1024 * 1024;
-const MAX_JOB_MS = 10 * 60 * 1000;
+const MAX_SECONDS = 120;
+const MIB = 1024 * 1024;
+const MAX_VIDEO_BYTES = 128 * MIB;
+const SPACE_ERROR = 'Недостаточно свободного места для экспорта.';
 const WRITE_OPTIONS = { mode: 0o600, flag: 'wx' };
 
 class ExportError extends Error {}
+
+async function checkDiskSpace(dir, bytes) {
+  const { bavail, bsize } = await fs.statfs(dir);
+  // Leave room for filesystem overhead, Blender preferences and caches.
+  if (bavail * bsize < bytes + 64 * MIB) {
+    throw Object.assign(new Error(SPACE_ERROR), { code: 'ENOSPC' });
+  }
+}
 
 function pcmWav(wav, duration) {
   const size = duration * 24000 * 2;
@@ -104,6 +115,7 @@ function createPortraitExporter({ blenderPath, scriptPath }) {
       await dispose(job);
       if (job.stopped) throw new ExportError(job.stopped);
       if (error instanceof ExportError) throw error;
+      if (error.code === 'ENOSPC') throw new ExportError(SPACE_ERROR);
       throw new ExportError('Не удалось выполнить локальный экспорт видео.');
     } finally {
       job.pending = null;
@@ -116,16 +128,18 @@ function createPortraitExporter({ blenderPath, scriptPath }) {
       throw new ExportError('Не найден встроенный Blender.');
     }
     const { duration, wav } = input || {};
-    if (!Number.isInteger(duration) || duration < 2 || duration > 10) throw new ExportError('Неверная длительность.');
+    if (!Number.isInteger(duration) || duration < 2 || duration > MAX_SECONDS) throw new ExportError('Неверная длительность.');
     const audio = wav == null ? null : pcmWav(wav, duration);
     if (wav != null && !audio) throw new ExportError('Неверный формат WAV.');
-    const job = active = { duration, audio: !!audio, index: 0 };
+    const job = active = { duration, audio: !!audio, index: 0, frameBytes: 0 };
     job.timer = setTimeout(() => {
       stop(job, 'Превышено время экспорта.').catch(() => {});
-    }, MAX_JOB_MS);
+    }, Math.max(10 * 60, duration * 20) * 1000);
     job.timer.unref();
     return step(job, async () => {
       job.dir = await fs.mkdtemp(path.join(os.tmpdir(), 'schai-portrait-'));
+      // Estimate 128 KiB per 640 px JPEG. Check again as actual frames arrive.
+      await checkDiskSpace(job.dir, duration * FPS * 128 * 1024 + (audio?.length || 0) + MAX_VIDEO_BYTES);
       if (audio) await fs.writeFile(path.join(job.dir, 'audio.wav'), audio, WRITE_OPTIONS);
       return true;
     });
@@ -139,6 +153,12 @@ function createPortraitExporter({ blenderPath, scriptPath }) {
       }
       const data = canvasJpeg(input.jpeg);
       if (!data) throw new ExportError('Неверный кадр JPEG.');
+      job.frameBytes += data.length;
+      if (job.index % FPS === 0) {
+        const remaining = job.duration * FPS - job.index;
+        const average = job.frameBytes / (job.index + 1);
+        await checkDiskSpace(job.dir, Math.max(average * remaining, MAX_JPEG * FPS) + MAX_VIDEO_BYTES);
+      }
       await fs.writeFile(path.join(job.dir, job.index + '.jpg'), data, WRITE_OPTIONS);
       job.index++;
       return true;
@@ -149,26 +169,29 @@ function createPortraitExporter({ blenderPath, scriptPath }) {
     const job = active;
     return step(job, async () => {
       if (job.index !== job.duration * FPS) throw new ExportError('Получены не все кадры.');
-      const code = await new Promise((resolve, reject) => {
+      await checkDiskSpace(job.dir, MAX_VIDEO_BYTES);
+      if (job.stopped) throw new ExportError(job.stopped);
+      const code = await new Promise(resolve => {
         const child = job.child = spawn(blenderPath, [
           '--background', '--factory-startup', '--disable-autoexec', '--offline-mode', '--threads', '2',
           '--python-exit-code', '1', '--python', scriptPath, '--', String(job.duration), job.audio ? '1' : '0',
         ], { cwd: job.dir, env: childEnvironment(job.dir), shell: false, windowsHide: true, stdio: 'ignore' });
-        child.once('error', reject);
-        child.once('close', resolve);
+        let failed = false;
+        child.once('error', () => { failed = true; });
+        child.once('close', status => resolve(failed ? null : status));
       });
       job.child = null;
       if (code !== 0 || job.stopped) throw new ExportError('Blender не завершил экспорт.');
       const output = path.join(job.dir, 'portrait.mp4');
       const stat = await fs.lstat(output);
-      if (!stat.isFile() || stat.size < 32 || stat.size > MAX_BYTES) throw new ExportError('Недопустимый размер видео.');
+      if (!stat.isFile() || stat.size < 32 || stat.size > MAX_VIDEO_BYTES) throw new ExportError('Недопустимый размер видео.');
       const data = await fs.readFile(output);
-      if (data.length !== stat.size || !validMp4(data)) throw new ExportError('Blender не вернул MP4.');
-      return new Uint8Array(data);
+      if (data.length !== stat.size || !validMp4(data, MAX_VIDEO_BYTES)) throw new ExportError('Blender не вернул MP4.');
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }, true);
   }
 
   return { start, frame, finish, cancel: () => stop(active, 'Экспорт отменён.') };
 }
 
-module.exports = { createPortraitExporter, pcmWav, canvasJpeg };
+module.exports = { createPortraitExporter, pcmWav, canvasJpeg, FPS, MAX_SECONDS, checkDiskSpace, SPACE_ERROR };

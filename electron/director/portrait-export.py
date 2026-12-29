@@ -7,7 +7,7 @@ import bpy
 
 
 def encode(duration, with_audio):
-    if not 2 <= duration <= 10 or with_audio not in ("0", "1"):
+    if not 2 <= duration <= 120 or with_audio not in ("0", "1"):
         raise ValueError("Invalid export settings")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene

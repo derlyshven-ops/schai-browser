@@ -66,7 +66,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test scripts/test-portrait-lifecycle.js scripts/test-portrait-motion.js scripts/test-first-visit.js scripts/test-director-local.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
+      - run: node --test scripts/test-portrait-lifecycle.js scripts/test-portrait-lips.js scripts/test-portrait-motion.js scripts/test-first-visit.js scripts/test-director-local.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
       - run: node scripts/build-win-ui.js --fixture
       - run: node scripts/build-win-ui.js
       - run: node scripts/test-windows-ui.js

@@ -42,7 +42,7 @@ class CDP {
   async call(method,params={}){
     const id=++this.counter;
     return new Promise((resolve,reject)=>{
-      const timeout=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout: '+method));},30000);
+      const timeout=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout: '+method));},90000);
       this.pending.set(id,{
         resolve:value=>{clearTimeout(timeout);resolve(value);},
         reject:error=>{clearTimeout(timeout);reject(error);},
@@ -106,7 +106,7 @@ async function test(){
     page=await connect(t=>t.url==='schai-portrait://studio/index.html','Blender photo');
     const run=expression=>page.eval(expression);
     const click=id=>run('document.getElementById('+JSON.stringify(id)+').click()');
-    const ready=()=>until(()=>run('document.querySelector("#wait")?.hidden && !document.querySelector("#export").disabled'),'face mesh',50000);
+    const ready=()=>until(()=>run('document.querySelector("#wait")?.hidden && !document.querySelector("#export").disabled'),'face mesh',105000);
     await ready();
     await page.call('DOM.enable');
     const doc=await page.call('DOM.getDocument');
@@ -134,6 +134,33 @@ async function test(){
     await click('redo');
     await click('remove');
     assert.equal(await run('document.querySelectorAll("#keys button").length'),1);
+    await click('help');
+    assert.equal(await run('document.querySelector("#guide").open'),true);
+    await click('dismiss');
+    await run('choose("duration","120");choose("time","12");document.querySelectorAll("[data-view]")[1].click()');
+    assert.deepEqual(await run('[+document.querySelector("#yaw").value,+document.querySelector("#time").max]'),[90,120]);
+    if(process.env.PORTRAIT_OUTPUT)await capture('profile');
+    await run('document.querySelectorAll("[data-view]")[2].click()');
+    assert.equal(await run('+document.querySelector("#yaw").value'),180);
+    await click('flat');
+    assert.equal(await run('+document.querySelector("#yaw").max'),18);
+    await click('volume');
+    assert.equal(await run('+document.querySelector("#yaw").value'),180);
+    await click('spin');
+    await until(()=>run('document.getElementById("play").ariaLabel==="Пауза"'),'turntable');
+    await click('play');
+    for(const [t,yaw] of [[0,-180],[60,0],[120,180]]){
+      await run('choose("time",'+t+')');
+      assert.equal(await run('+document.querySelector("#yaw").value'),yaw);
+    }
+    await run('choose("time",60)');
+    const point=await run('(()=>{const r=document.getElementById("face").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+    await page.call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
+    await page.call('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x+84,y:point.y,buttons:1,button:'left'});
+    await page.call('Input.dispatchMouseEvent',{type:'mouseReleased',x:point.x+84,y:point.y,button:'left',buttons:0,clickCount:1});
+    assert.ok(await run('+document.getElementById("yaw").value')>18);
+    await click('reset');
+    console.log('PASS 120s timeline, 360 degree rotation, photo toggle and drag');
     console.log('PASS offline photo import, local detection and keyframes',process.platform);
     await run('document.querySelector("[data-panel=capture]").click()');
     await click('camera');
@@ -178,6 +205,18 @@ async function test(){
     await ready();
     assert.equal(await run('document.getElementById("speech").value'),'Hello');
     if(process.env.PORTRAIT_OUTPUT)await capture('motion');
+    await run('document.querySelector("[data-panel=sound]").click();choose("time",0)');
+    assert.match(await run('document.querySelector("#syncType").textContent'),/синтезатора/);
+    assert.equal(await run('document.querySelector("#nextSound").disabled'),false);
+    await click('nextSound');
+    await run('const lip=document.querySelector("#viseme");lip.value="MBP";lip.dispatchEvent(new Event("change"));');
+    await click('next');
+    assert.equal(await run('lip.value'),'');
+    await click('prev');
+    assert.equal(await run('lip.value'),'MBP');
+    await click('resetSync');
+    assert.equal(await run('lip.value'),'');
+    console.log('PASS timed voice and manual 24 fps lip corrections');
     const start=Date.now();
     await click('export');
     await until(()=>run('document.getElementById("result").open && document.getElementById("movie").readyState>=1'),'Blender MP4',90000);
