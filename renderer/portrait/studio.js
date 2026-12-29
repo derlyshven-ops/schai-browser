@@ -173,10 +173,10 @@ async function play() {
   if(playId)return stopPlay();
   if(!portrait)return;
   if(time>=duration-.001)seek(0);
-  const offset=time;
+  const offset=time, generation=mediaGeneration;
   if(audio && offset<audio.duration) {
     const ctx=context();await ctx.resume();
-    if(busy||stream||recorder||playId)return;
+    if(generation!==mediaGeneration||busy||stream||recorder||playId||!portrait||!audio)return;
     source=ctx.createBufferSource();source.buffer=audio;source.connect(ctx.destination);source.start(0,offset);
   }
   const start=performance.now();
@@ -418,6 +418,7 @@ listen('remove',()=>{stopPlay();mark();const key=keysNear(time);keys=keys.filter
 listen('reset',()=>{stopPlay();mark();keys=[];redrawKeys();seek(0);status('Движение сброшено.');});
 listen('example',()=>{ui('instruction').value='Слегка улыбнись, моргни и поверни голову вправо';});
 listen('apply',async()=>{
+  const generation=mediaGeneration;
   stopPlay();
   const parsed=parseMotion(ui('instruction').value,duration);
   if(!parsed.keys.length&&!parsed.speech)throw Error('Попробуйте «кивни», «улыбнись», «моргни» или «поверни голову вправо».');
@@ -427,7 +428,7 @@ listen('apply',async()=>{
     ui('speech').value=parsed.speech;
     await task('Озвучка на устройстве…',()=>speak(parsed.speech));
   }
-  await play();
+  if(generation===mediaGeneration)await play();
 });
 listen('speak',()=>task('Озвучка на устройстве…',()=>speak(ui('speech').value)));
 listen('audio',()=>ui('audioFile').click());
@@ -457,6 +458,7 @@ listen('save',async()=>{
 });
 function suspendMedia(){
   mediaGeneration++;
+  ui('movie').pause();
   stopPlay();stopCamera();endMic();
 }
 studio.onSuspend(suspendMedia);
@@ -534,8 +536,10 @@ async function makeScene() {
     if(cancelled)return status('Экспорт отменён.');
     progress('Сборка проекта Blender…');
     try {
-      const ok=await studio.scene({duration,jpeg,wav:wav(),frames,uv,triangles});
-      status(ok?'Проект сохранён. Blender открывает сцену.':'Сохранение отменено.');
+      const result=await studio.scene({duration,jpeg,wav:wav(),frames,uv,triangles});
+      if(!result?.saved)return status('Сохранение отменено.');
+      status(result.opened?'Проект сохранён. Blender открывает сцену.':
+        'Проект сохранён. Откройте файл .blend в полном Blender.');
     }catch(e){if(!cancelled)throw e;status('Экспорт отменён.');}
   },true);
 }

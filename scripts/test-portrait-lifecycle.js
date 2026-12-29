@@ -93,3 +93,29 @@ test('failed writes and an implicit .mp4 extension preserve an existing file',as
   assert.deepEqual(await fs.readdir(dir),['sample.mp4']);
   await api.shutdown();
 });
+
+for(const before of [true,false])test('cancelling a project save '+(before?'before':'after')+' atomic commit',async t=>{
+  const {dir,api,setSave,call,signals}=await fixture(t);
+  const target=path.join(dir,'example.blend');
+  await fs.writeFile(target,'old');
+  setSave(target);
+  const method=before?'writeFile':'rename', original=fs[method];
+  const entered=Promise.withResolvers(), release=Promise.withResolvers();
+  const mock=t.mock.method(fs,method,async(...args)=>{
+    await original(...args);
+    entered.resolve();
+    await release.promise;
+  });
+  const saving=call('scene');
+  signals[0].resolve(Buffer.from('new'));
+  await entered.promise;
+  await call('cancel');
+  release.resolve();
+  const result=await saving;
+  mock.mock.restore();
+  if(before)assert.equal(result,false);
+  else {assert.equal(result.saved,true);assert.equal(result.opened,false);}
+  assert.equal(await fs.readFile(target,'utf8'),before?'old':'new');
+  assert.deepEqual(await fs.readdir(dir),['example.blend']);
+  await api.shutdown();
+});

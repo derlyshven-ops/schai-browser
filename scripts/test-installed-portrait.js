@@ -157,6 +157,11 @@ async function test(){
     console.log('PASS virtual webcam, facial motion recording, virtual microphone');
     await run('document.querySelector("[data-panel=motion]").click();choose("instruction","Улыбнись, моргни и скажи «Hello»")');
     await click('apply');
+    await run('suspend()');
+    await ready();
+    assert.equal(await run('document.getElementById("play").ariaLabel'),'Воспроизвести');
+    console.log('PASS no autoplay after suspend during speech');
+    await click('apply');
     await until(()=>run('document.getElementById("play").ariaLabel==="Пауза"'),'local speech and motion',26000);
     await click('play');
     await ready();
