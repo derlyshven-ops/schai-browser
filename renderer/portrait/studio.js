@@ -450,7 +450,9 @@ listen('record',()=>{
 listen('character',async()=>{stopPlay();if(!await studio.character())status('Вкладка персонажа не открыта.',true);});
 listen('export',render);
 listen('cancel',async()=>{cancelled=true;ui('cancel').hidden=true;progress('Остановка…');await studio.cancel();});
-listen('back',()=>ui('result').close());
+let savingMovie=false;
+listen('back',()=>{if(!savingMovie)ui('result').close();});
+ui('result').oncancel=event=>{if(savingMovie)event.preventDefault();};
 ui('result').onclose=releaseMovie;
 function saveMessage(result,kind) {
   let message='Сохранение отменено.';
@@ -461,8 +463,19 @@ function saveMessage(result,kind) {
   return message;
 }
 listen('save',async()=>{
-  try {ui('saved').textContent=saveMessage(await studio.save(),'movie');}
-  catch {ui('saved').textContent='Не удалось сохранить видео. Выберите другое имя или папку.';}
+  if(savingMovie||!savedUrl||!ui('result').open)return;
+  const clip=savedUrl;
+  savingMovie=true;
+  ui('save').disabled=ui('back').disabled=true;
+  ui('saved').textContent='Сохраняем видео…';
+  let message;
+  try {message=saveMessage(await studio.save(),'movie');}
+  catch {message='Не удалось сохранить видео. Выберите другое имя или папку.';}
+  finally {
+    savingMovie=false;
+    ui('save').disabled=ui('back').disabled=false;
+    if(clip===savedUrl&&ui('result').open)ui('saved').textContent=message;
+  }
 });
 function suspendMedia(){
   mediaGeneration++;

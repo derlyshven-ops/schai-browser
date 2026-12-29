@@ -152,3 +152,43 @@ for(const scene of [true,false])test('cleanup error after commit preserves '+(sc
   assert.doesNotMatch(text,/отменено/);
   await api.shutdown();
 });
+
+test('a delayed first movie save cannot confirm the next clip or close via Escape',async t=>{
+  const {dir,api,setSave,call}=await fixture(t);
+  const source=await fs.readFile(path.resolve(__dirname,'../renderer/portrait/studio.js'),'utf8');
+  const handlers={}, result={open:true,close(){this.open=false;}};
+  const nodes={result,save:{},back:{},saved:{}};
+  let count=0;
+  const sandbox={savedUrl:'blob:A',listen:(k,fn)=>handlers[k]=fn,ui:id=>nodes[id],
+    studio:{save:()=>{count++;return call('save');}},releaseMovie(){}};
+  require('node:vm').runInNewContext(source.slice(source.indexOf('let savingMovie='),source.indexOf('function suspendMedia()')),sandbox);
+  const a=path.join(dir,'a.mp4'), b=path.join(dir,'b.mp4');
+  setSave(a);
+  await call('finish');
+  const entered=Promise.withResolvers(), release=Promise.withResolvers(), remove=fs.rm;
+  const slow=t.mock.method(fs,'rm',async(...args)=>{
+    entered.resolve();await release.promise;return remove(...args);
+  });
+  const writing=handlers.save();
+  await entered.promise;
+  let prevented=false;
+  result.oncancel({preventDefault(){prevented=true;}});
+  handlers.back();
+  await handlers.save();
+  assert.ok(prevented&&nodes.save.disabled&&nodes.back.disabled&&result.open);
+  assert.equal(count,1);
+  // Also simulate an unexpected programmatic replacement of the result.
+  sandbox.savedUrl='blob:B';nodes.saved.textContent='';
+  release.resolve();
+  await writing;
+  slow.mock.restore();
+  assert.equal(nodes.saved.textContent,'');
+  assert.ok(!nodes.save.disabled&&!nodes.back.disabled);
+  setSave(b);
+  await call('finish');
+  await handlers.save();
+  assert.equal(count,2);
+  assert.equal(nodes.saved.textContent,'Видео сохранено.');
+  assert.deepEqual((await fs.readdir(dir)).sort(),['a.mp4','b.mp4']);
+  await api.shutdown();
+});
