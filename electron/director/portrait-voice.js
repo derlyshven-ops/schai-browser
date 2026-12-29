@@ -5,7 +5,7 @@ const os = require('node:os');
 const fs = require('node:fs/promises');
 const {spawn} = require('node:child_process');
 
-// Never interpolate speech or filenames in a command. Only use installed voices.
+// Never interpolate speech or filenames in a command. Prefer an installed system voice.
 const winSpeech = [
   "$ErrorActionPreference='Stop'",
   "Add-Type -AssemblyName System.Speech",
@@ -18,7 +18,7 @@ const winSpeech = [
   "try { $s.Speak($line) } finally { $s.Dispose() }"
 ].join('; ');
 
-async function synthesize(text, signal) {
+async function systemVoice(text, signal) {
   if (typeof text !== 'string' || !text.trim() || text.length > 200) throw Error('Введите короткую реплику до 200 символов.');
   const mac = process.platform === 'darwin';
   const lang = /[а-яё]/iu.test(text) ? 'ru' : 'en';
@@ -46,4 +46,39 @@ async function synthesize(text, signal) {
     return new Uint8Array(audio);
   } finally { await fs.rm(dir,{force:true,recursive:true,maxRetries:4}); }
 }
-module.exports={synthesize};
+// The fallback is a separate offline CLI. The phrase travels over stdin,
+// never through a command line, shell, environment variable or network.
+async function bundledVoice(text,signal,resources,executable=process.execPath) {
+  if(typeof text!=='string'||!text.trim()||text.length>200)throw Error('Нужна короткая реплика.');
+  signal?.throwIfAborted();
+  const helper=path.join(resources,'portrait-voice','speak.mjs');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'schai-speech-'));
+  try {
+    const env={ELECTRON_RUN_AS_NODE:'1',TMP:dir,TEMP:dir,TMPDIR:dir};
+    if(process.platform==='win32') {
+      env.SystemRoot=env.windir=process.env.SystemRoot;
+      env.PATH=path.join(env.SystemRoot,'System32')+';'+env.SystemRoot;
+    }
+    await new Promise((resolve,reject)=>{
+      const child=spawn(executable,[helper],{env,cwd:dir,windowsHide:true,stdio:['pipe','ignore','ignore'],timeout:15000,signal});
+      let failed=false;
+      child.once('error',()=>{failed=true;});
+      child.once('close',code=>failed||code!==0?reject(Error('Не удалось озвучить. Запишите голос или добавьте аудио.')):resolve());
+      child.stdin.on('error',()=>{});
+      child.stdin.end(text);
+    });
+    signal?.throwIfAborted();
+    const wav=await fs.readFile(path.join(dir,'line.wav'));
+    if(wav.length<256||wav.length>1024*1024||wav.toString('ascii',0,4)!=='RIFF')throw Error('Ошибка синтеза речи.');
+    return new Uint8Array(wav);
+  } finally {await fs.rm(dir,{recursive:true,force:true,maxRetries:5});}
+}
+async function synthesize(text,signal,resources) {
+  if(typeof text!=='string'||!text.trim()||text.length>200)throw Error('Введите короткую реплику до 200 символов.');
+  try {return await systemVoice(text,signal);}
+  catch(err) {
+    if(signal?.aborted||!resources)throw err;
+    return bundledVoice(text,signal,resources);
+  }
+}
+module.exports={synthesize,bundledVoice};

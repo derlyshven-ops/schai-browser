@@ -1,0 +1,10 @@
+Schai offline speech helper. GPL-3.0, see COPYING.
+speak.mjs is distributed in source form. Its only input is a short UTF-8
+sentence on stdin. Run with Node.js 22 in an empty directory. Output is line.wav.
+The helper uses unmodified Echogarden eSpeak NG Emscripten 0.4.1.
+https://github.com/echogarden-project/espeak-ng-emscripten/tree/7ab07eba2d966ce45040c88d9be953e1d68640e7
+Corresponding engine sources, language data and build-emscripten.sh:
+https://github.com/echogarden-project/espeak-ng/tree/9a550bef455f03b459f51796e3482833aab7fbc0
+See README.md for the build procedure. Use the above commit of the fork.
+34d8d90d112acd35f6b7cdf3da16125444aeeebc4b68bee87cd55d6f7e4dd3a0  espeak-ng.data
+ba2b5f80f00a782a467c2072df2afe277124e328083ef6fb1aeed7d40205342a  espeak-ng.js

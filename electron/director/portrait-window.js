@@ -158,7 +158,7 @@ function registerPortrait({handle, isAgent, openCharacter, getMain, e2e}) {
       case 'voice':
         if(job.busyVoice)throw Error('Подождите, идёт озвучка.');
         job.busyVoice=true;
-        try {return await track(synthesize(payload,job.abort.signal));} finally {job.busyVoice=false;}
+        try {return await track(synthesize(payload,job.abort.signal,app.isPackaged?job.dir:path.resolve(__dirname,'../../vendor')));} finally {job.busyVoice=false;}
       case 'start':job.result=null;return job.encoder.start(payload);
       case 'frame':return job.encoder.frame(payload);
       case 'cancel':job.scene?.abort();return job.encoder.cancel();

@@ -25,6 +25,8 @@ files:
   - '!**/node_modules/node-pty/**/*.pdb'
 afterPack: ./scripts/prepare-director-runtime.js
 extraResources:
+  - from: vendor/portrait-voice
+    to: director/portrait-voice
   - from: electron/director/portrait-scene.py
     to: director/portrait-scene.py
   - from: electron/director/portrait-export.py

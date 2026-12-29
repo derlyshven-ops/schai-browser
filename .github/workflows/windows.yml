@@ -12,6 +12,7 @@ on:
       - 'scripts/test-installed-portrait.js'
       - 'scripts/test-portrait-*.js'
       - 'renderer/portrait/**'
+      - 'vendor/portrait-voice/**'
       - 'scripts/prepare-director-runtime.js'
       - 'electron/director/**'
       - 'scripts/test-installed-tab-context.js'
@@ -116,6 +117,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Local MP4 tests failed' }
           node scripts/test-portrait-scene.js $blender
           if ($LASTEXITCODE -ne 0) { throw 'Local scene tests failed' }
+          node scripts/test-portrait-voice.js (Join-Path $dest 'resources') (Join-Path $dest 'Schai.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed voice tests failed' }
           node scripts/test-installed-portrait.js (Join-Path $dest 'Schai.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Installed portrait tests failed' }
           Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
