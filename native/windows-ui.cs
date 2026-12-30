@@ -230,12 +230,12 @@ class WindowsUI {
             using (var p = Process.GetProcessById(window.pid)) {
                 Verify(window);
                 if (!PostMessage(window.handle, 0x0010, IntPtr.Zero, IntPtr.Zero)) throw Changed();
+                bool exited = p.WaitForExit(4500);
                 if (req.action == "restart") {
-                    if (!p.WaitForExit(4500)) throw new Exception("Программа не закрылась. Проверьте запрос о сохранении.");
+                    if (!exited) throw new Exception("Программа не закрылась. Проверьте запрос о сохранении.");
                     return Start(window.path);
                 }
-                p.WaitForExit(1000);
-                return new { running=!p.HasExited };
+                return new { running=!exited };
             }
         }
         return UI(req, window);

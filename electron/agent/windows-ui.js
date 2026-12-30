@@ -89,6 +89,9 @@ function windowsController(send, ask) {
       checkCurrent(generation);
       const result = await call({ action: op, identity: selected?.identity, query, path: appPath });
       if (op === 'focus' && !result.focused) throw Error('Windows не разрешила вывести окно на передний план.');
+      if (op === 'quit' && result.running) {
+        throw Error('Завершение приложения не подтверждено. Проверьте, осталось ли окно открытым или появился запрос о сохранении.');
+      }
       return { found: true, appName: selected?.name || query, action: op, ...result };
     }
 
