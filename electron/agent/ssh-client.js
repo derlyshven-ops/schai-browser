@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { verifyOrPromptHostKey } = require('./ssh-host-keys');
+const READ_RESULT_MAX_CHARS = 60000;
 
 function loadSsh2() {
   try {
@@ -187,9 +188,27 @@ async function sftpRead(hostConfig, remotePath, opts = {}) {
   const text = buffer.toString('utf8');
   const chars = Array.from(text);
   const totalChars = chars.length;
-  const start = opts.tail ? Math.max(0, totalChars - maxChars) : offset;
-  if (start > totalChars) throw Error('Смещение вне файла. Всего символов: ' + totalChars);
-  const end = Math.min(start + maxChars, totalChars);
+  let start = opts.tail ? Math.max(0, totalChars - maxChars) : offset;
+  if (start > totalChars || (start !== 0 && start === totalChars)) throw Error('Смещение вне файла. Всего символов: ' + totalChars);
+  let end = Math.min(start + maxChars, totalChars);
+  if (opts.maxChars === undefined) {
+    // Fit the actual JSON sent to the agent. Escaped characters can take six units each.
+    const overhead = JSON.stringify({
+      ...file, totalChars, offset: totalChars, truncated: false, nextOffset: totalChars, content: '',
+    }).length;
+    let budget = READ_RESULT_MAX_CHARS - overhead;
+    if (budget < 6) throw Error('Слишком длинный путь для передачи результата.');
+    const first = opts.tail ? end - 1 : start;
+    const direction = opts.tail ? -1 : 1;
+    for (let i = first; i >= start && i < end; i += direction) {
+      budget -= JSON.stringify(chars[i]).length - 2;
+      if (budget < 0) {
+        if (opts.tail) start = i + 1;
+        else end = i;
+        break;
+      }
+    }
+  }
   return {
     ...file, totalChars, offset: start, truncated: start > 0 || end < totalChars,
     nextOffset: end < totalChars ? end : null, content: chars.slice(start, end).join(''),
@@ -274,6 +293,7 @@ async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
 }
 
 module.exports = {
+  READ_RESULT_MAX_CHARS,
   connect,
   sshExec,
   sftpList,

@@ -1863,7 +1863,7 @@ function toolDefs() {
     },
     {
       name: 'sftp_read',
-      description: 'Прочитать текст по SFTP (UTF-8, до 512 КБ). Один вызов возвращает до 20 000 символов. ' +
+      description: 'Прочитать текст по SFTP (UTF-8, до 512 КБ). Один вызов возвращает до 20 000 символов с учётом размера ответа. ' +
         'При truncated=true прочитана только часть файла. Для продолжения передай nextOffset как offset. ' +
         'Для конца файла используй tail=true. Не делай вывод о непрочитанной части.',
       parameters: {
@@ -1872,7 +1872,7 @@ function toolDefs() {
           hostId: { type: 'string' },
           path: { type: 'string' },
           offset: { type: 'integer', minimum: 0, description: 'Сколько символов пропустить от начала, по умолчанию 0.' },
-          tail: { type: 'boolean', description: 'Прочитать последние 20 000 символов. Не сочетать с offset.' },
+          tail: { type: 'boolean', description: 'Прочитать до 20 000 последних символов. Не сочетать с offset.' },
         },
         required: ['hostId', 'path'],
       },

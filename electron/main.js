@@ -8862,7 +8862,8 @@ function ideBridgeFromTool(tool, args = {}, result = {}) {
       content: typeof result.content === 'string' ? result.content : undefined,
     };
   }
-  if (name === 'sftp_read' && result?.path) {
+  // A partial read must never replace the editable copy of the remote file.
+  if (name === 'sftp_read' && result?.path && result.truncated === false) {
     return {
       type: 'open',
       root: 'ssh',
