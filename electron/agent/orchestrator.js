@@ -6,6 +6,7 @@ const {
   executeTool,
   buildDiff,
   permissionPrompt,
+  expandUserPath,
   hasPrBranches,
   summarizeToolResult,
   isReadOnlyToolCall,
@@ -1587,6 +1588,13 @@ async function runToolStep({ step, ctx, onEvent }) {
       return { error: error.message };
     }
   }
+  // Resolve workspace aliases before the dialog. A folder can appear while the user decides.
+  if (step.tool === 'move_path' || step.tool === 'copy_path' || step.tool === 'delete_path') {
+    const args = { ...step.args };
+    const fields = step.tool === 'delete_path' ? ['path'] : ['source', 'destination'];
+    for (const field of fields) args[field] = expandUserPath(args[field], ctx.workspace);
+    step = { ...step, args };
+  }
   const def = toolDefs().find((t) => t.name === step.tool);
   onEvent({
     type: 'tool_start',
@@ -1650,7 +1658,7 @@ async function runToolStep({ step, ctx, onEvent }) {
           title: 'Агент хочет прочитать секретные данные',
           detail: `${humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
         }
-      : permissionPrompt(step.tool, step.args, diff, ctx.workspace);
+      : permissionPrompt(step.tool, step.args, diff);
     // Режим «Авто» (владелец, 15.10.2026): обычные команды и правки идут без вопросов,
     // опасное (удаление, sudo, ключи, системные папки, прод) спрашивает всегда.
     const approval = String(loadConfig(ctx.userDataPath).agentApproval || 'manual');

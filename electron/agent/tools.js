@@ -3613,7 +3613,7 @@ function hasPrBranches(args) {
   return [args.head, args.base].every(value => typeof value === 'string' && /^(?!-)[^\s\x00-\x1f\x7f]+$/u.test(value));
 }
 
-function permissionPrompt(name, args, diff, workspace = DESKTOP) {
+function permissionPrompt(name, args, diff) {
   if (name==='mcp_list_tools' || name==='mcp_call') {
     const calling=name==='mcp_call';
     const server=String(args.serverId || '');
@@ -3644,12 +3644,12 @@ function permissionPrompt(name, args, diff, workspace = DESKTOP) {
     case 'copy_path':
       return {
         title: name === 'move_path' ? 'Schai хочет переместить файл или папку' : 'Schai хочет скопировать файл или папку',
-        detail: `Откуда:\n${expandUserPath(args.source, workspace)}\n\nКуда:\n${expandUserPath(args.destination, workspace)}`,
+        detail: `Откуда:\n${args.source}\n\nКуда:\n${args.destination}`,
       };
     case 'delete_path':
       return {
         title: 'Schai хочет удалить файл или папку',
-        detail: `Путь:\n${expandUserPath(args.path, workspace)}${args.recursive ? '\n\nВключая всё содержимое папки.' : ''}`,
+        detail: `Путь:\n${args.path}${args.recursive ? '\n\nВключая всё содержимое папки.' : ''}`,
       };
     case 'write_file':
       return {

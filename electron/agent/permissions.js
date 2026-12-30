@@ -72,7 +72,7 @@ function isDangerousStep(tool, args = {}) {
     : [];
   const paths = [args.path, args.source, args.destination, args.target, args.file, ...patchPaths, ...(Array.isArray(args.files) ? args.files.map((f) => (typeof f === 'string' ? f : f?.path)) : [])]
     .filter(Boolean)
-    .map(String);
+    .map((value) => String(value).replaceAll('\\', '/'));
   if (/^(write_file|edit_file|apply_patch|apply_composer|move_path|copy_path|move_file|copy_file|rename_file|write_document|office_edit|sheet_write|sheet_format|sheet_tabs|sheet_structure|doc_edit|doc_export|sftp_write)$/.test(name) && paths.some((p) => SENSITIVE_PATH.test(p))) return true;
   return false;
 }

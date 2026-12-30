@@ -737,10 +737,12 @@ test('file operations confirm each target and deletion still prompts in auto mod
     delete process.env.SCHAI_E2E;
     delete process.env.SCHAI_AUTO_ALLOW;
     const prompts = [];
+    let onPrompt;
     require.cache[require.resolve('electron')] = { exports: {
       BrowserWindow: { getFocusedWindow: () => null },
       dialog: { showMessageBox: async (_window, options) => {
         prompts.push(options);
+        if (onPrompt) return { response: onPrompt(options) };
         return { response: prompts.length === 1 ? 0 : 1 };
       } },
     } };
@@ -759,6 +761,8 @@ test('file operations confirm each target and deletion still prompts in auto mod
         fs.writeFileSync(path.join(workspace, first), 'first');
         fs.writeFileSync(path.join(workspace, second), 'second');
         assert.ok((await run(tool, args(first, destination))).result);
+        assert.equal(fs.existsSync(path.join(workspace, first)), tool === 'copy_path');
+        if (!deleting) assert.equal(fs.readFileSync(path.join(workspace, destination), 'utf8'), 'first');
         assert.equal((await run(tool, args(second, other))).error, 'denied');
         assert.equal(prompts.length, 2);
         assert.ok(prompts[0].detail.includes(path.join(workspace, first)));
@@ -770,16 +774,39 @@ test('file operations confirm each target and deletion still prompts in auto mod
         assert.equal(fs.readFileSync(path.join(workspace, second), 'utf8'), 'second');
         assert.equal(fs.existsSync(path.join(workspace, other)), false);
       }
+      const original = path.join(workspace, 'item.txt');
+      const nested = path.join(workspace, 'workspace', 'item.txt');
+      fs.writeFileSync(original, 'original');
+      onPrompt = ({ detail }) => {
+        assert.ok(detail.includes(original));
+        fs.mkdirSync(path.dirname(nested));
+        fs.writeFileSync(nested, 'later');
+        return 0;
+      };
+      assert.ok((await run('delete_path', { path: 'workspace/item.txt' })).result.deleted);
+      assert.equal(fs.existsSync(original), false);
+      assert.equal(fs.readFileSync(nested, 'utf8'), 'later');
+      onPrompt = () => 1;
+      prompts.length = 0;
       saveConfig(workspace, { agentApproval: 'auto' });
       const folder = path.join(workspace, 'folder');
       fs.mkdirSync(folder);
       fs.writeFileSync(path.join(folder, 'item.txt'), 'keep');
       assert.equal((await run('delete_path', { path: 'folder', recursive: true })).error, 'denied');
-      assert.equal(prompts.length, 3);
-      assert.equal(prompts[2].defaultId, 1);
-      assert.ok(prompts[2].detail.includes(folder));
-      assert.match(prompts[2].detail, /содержимое/);
+      assert.equal(prompts.length, 1);
+      assert.equal(prompts[0].defaultId, 1);
+      assert.ok(prompts[0].detail.includes(folder));
+      assert.match(prompts[0].detail, /содержимое/);
       assert.equal(fs.readFileSync(path.join(folder, 'item.txt'), 'utf8'), 'keep');
+      const { isDangerousStep } = require('./electron/agent/permissions');
+      assert.ok(isDangerousStep('move_path', { source: 'C:\\\\test\\\\.ssh\\\\item.txt' }));
+      const sensitive = path.join(workspace, '.ssh');
+      fs.mkdirSync(sensitive);
+      fs.writeFileSync(path.join(sensitive, 'item.txt'), 'keep');
+      ctx.workspace = sensitive;
+      assert.equal((await run('copy_path', { source: 'item.txt', destination: 'copy.txt' })).error, 'denied');
+      assert.equal(prompts.length, 2);
+      assert.equal(fs.existsSync(path.join(sensitive, 'copy.txt')), false);
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `;
   await promisify(execFile)(process.execPath, ['-e', source, workspace], { cwd: path.join(__dirname, '..') });
