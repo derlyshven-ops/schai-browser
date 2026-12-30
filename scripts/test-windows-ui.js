@@ -40,6 +40,11 @@ async function testTwoWindows(run, consentCount) {
     const changed = await run('win_action', { ref: fresh.ref, action: 'set_text', text: 'Заказ А-702 принят' }, ctx);
     assert.equal(changed.windowId, target.windowId);
     assert.equal(changed.pid, child.pid);
+    assert.equal(changed.verificationRequired, true);
+    const otherView = await run('win_snapshot', { windowId: other.windowId }, ctx);
+    assert.equal(otherView.textVerification, undefined);
+    const verified = await run('win_snapshot', { windowId: target.windowId }, ctx);
+    assert.deepEqual(verified.textVerification, { status: 'matched', label: 'Message' });
     assert.equal((await snapshot(target)).value, 'Заказ А-702 принят');
     assert.equal((await snapshot(other)).value, 'Заказ Б-401');
     assert.equal(consentCount() - prompts, 3);

@@ -33,6 +33,17 @@ const labels = new Map([
 const aliases = new Map([['блокнот', 'notepad'], ['калькулятор', 'calculatorapp'], ['paint', 'mspaint'],
   ['word', 'winword'], ['powerpoint', 'powerpnt']]);
 
+// Check only the exact native element in the same window. Field labels and
+// process IDs can coincide across multiple windows.
+function verifyTextWrite(pending, window, nodes) {
+  if (!pending || pending.identity !== window.identity) return;
+  const matches = nodes.filter(node => node.target === pending.target);
+  const status = matches.length !== 1 || typeof matches[0].value !== 'string'
+    ? 'unverified'
+    : matches[0].value === pending.text ? 'matched' : 'mismatch';
+  return { status, label: pending.label };
+}
+
 function windowsController(send, ask) {
   return async function runWindowsUi(name, args, ctx) {
     const state = ctx.windowsUi ??= { windows: new Map(), approved: new Set(), refs: new Map(), generation: 0 };
@@ -54,6 +65,7 @@ function windowsController(send, ask) {
       ctx.signal?.throwIfAborted();
       if (!ok) {
         state.denied = true;
+        state.pendingText = undefined;
         invalidate();
         throw new Error('Пользователь запретил действие в Windows. Остановитесь.');
       }
@@ -65,6 +77,8 @@ function windowsController(send, ask) {
       const { apps } = await call({ action: 'list' });
       checkCurrent(generation);
       state.windows = new Map(apps.map(w => [randomUUID(), w]));
+      if (state.pendingText && !apps.some(w => w.identity === state.pendingText.identity))
+        state.pendingText = undefined;
       return { apps: [...state.windows].map(([windowId, w]) => ({ windowId, name: w.name, pid: w.pid, ...(w.hung?{hung:true}:{}) })) };
     }
 
@@ -87,6 +101,7 @@ function windowsController(send, ask) {
       if (!appPath) return { found: false, error: 'Приложение недоступно. Откройте его вручную и вызовите win_apps.' };
       await confirm(labels.get(op) + ' в Windows', appPath + (op==='force_quit'?'\nВсе окна процесса будут закрыты. Несохранённые данные будут потеряны.':'') + (selected ? '\nPID ' + selected.pid : ''));
       checkCurrent(generation);
+      state.pendingText = undefined;
       const result = await call({ action: op, identity: selected?.identity, query, path: appPath });
       if (op === 'focus' && !result.focused) throw Error('Windows не разрешила вывести окно на передний план.');
       if (op === 'quit' && result.running) {
@@ -108,7 +123,10 @@ function windowsController(send, ask) {
       const result = await call({ action: 'snapshot', identity: w.identity });
       checkCurrent(generation);
       state.approved.add(w.identity);
-      return { app: w.name, pid: w.pid, windowId, truncated: result.truncated, nodes: result.nodes.map(({ target, actions, role, label, value }) => {
+      const textVerification = verifyTextWrite(state.pendingText, w, result.nodes);
+      if (textVerification) state.pendingText = undefined;
+      return { app: w.name, pid: w.pid, windowId, truncated: result.truncated,
+        ...(textVerification ? { textVerification } : {}), nodes: result.nodes.map(({ target, actions, role, label, value }) => {
         const ref = randomUUID();
         if (actions.length) state.refs.set(ref, { w, windowId, target, actions, role, label });
         return { ref, actions, role, label, ...(value ? { value } : {}) };
@@ -126,8 +144,13 @@ function windowsController(send, ask) {
       w.path, 'PID ' + w.pid, role + ' · ' + label, labels.get(action), action === 'set_text' ? JSON.stringify(text) : '',
     ].join('\n'));
     checkCurrent(generation);
+    state.pendingText = undefined;
     const result = await call({ action, identity: w.identity, target, ...(action === 'set_text' ? { text } : {}) });
-    return { app: w.name, pid: w.pid, windowId, ...result };
+    const needsVerification = action === 'set_text' && result.ok === true;
+    if (needsVerification && !ctx.signal?.aborted && state.generation === generation)
+      state.pendingText = { identity: w.identity, target, text, label };
+    return { app: w.name, pid: w.pid, windowId, ...result,
+      ...(needsVerification ? { verificationRequired: true } : {}) };
   };
 }
 
