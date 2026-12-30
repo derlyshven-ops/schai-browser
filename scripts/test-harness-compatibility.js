@@ -514,6 +514,9 @@ test('clipboard file requests retain the whole unquoted folder and never copy th
   assert.equal(plan.copyToClipboard, true);
   assert.equal(localPlan(text.replace(folder, '«' + folder + '»'))[0].args.path, file);
   assert.equal(localPlan('Скопируй «Привет» в буфер обмена')[0].args.text, 'Привет');
+  for (const literal of ['текст файла config', 'содержимое файла config']) {
+    assert.equal(localPlan('Скопируй «' + literal + '» в буфер обмена')[0].args.text, literal);
+  }
   assert.equal(localPlan(text.replace(folder, '../другая')), null);
   await fs.mkdir(path.join(workspace, folder));
   await fs.mkdir(path.join(workspace, 'мой'));

@@ -161,6 +161,7 @@ function toolsAsOpenAI(profile = 'system') {
 function publicToolArgs(tool, args = {}) {
   if (!args || typeof args !== 'object') return args;
   if (tool === 'mac_action' || tool === 'win_action') return { ref: args.ref, action: args.action };
+  if (tool === 'clipboard_write') return { characters: String(args.text ?? '').length };
   if (tool === 'apply_composer' && Array.isArray(args.files)) {
     return {
       ...args,
@@ -896,7 +897,7 @@ function clipboardWriteTextFromText(text) {
   if (!/(?:скопируй|запиши|помести|положи|copy).{0,80}(?:буфер|clipboard)|(?:буфер|clipboard).{0,80}(?:скопируй|запиши|помести|положи)/i.test(t)) {
     return null;
   }
-  if (/(?:содержимое|текст)\s+файла\s+/iu.test(t)) return null;
+  if (/(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла\s+/iu.test(t)) return null;
   const quoted = t.match(/[«"]([^»"]*)[»"]/);
   if (quoted) return quoted[1];
   const plain = t.match(/(?:скопируй|запиши|помести|положи)\s+(?:текст\s+)?(.+?)\s+(?:в|to)\s+(?:буфер|clipboard)/i);
@@ -1226,7 +1227,7 @@ function localPlanUnfiltered(userText, history) {
   if (looksLikeClipboardTask(userText)) {
     const file = clipboardFilePath(userText);
     if (file) return [{ tool: 'read_file', args: { path: file }, copyToClipboard: true }];
-    if (/(?:содержимое|текст)\s+файла\s+/iu.test(userText)) return null;
+    if (/(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла\s+/iu.test(userText)) return null;
     const clipboardText = clipboardWriteTextFromText(userText);
     if (clipboardText !== null) {
       return [{ tool: 'clipboard_write', args: { text: clipboardText } }];
@@ -1550,7 +1551,7 @@ async function runReviewStep(step, ctx, onEvent) {
 
 async function runToolStep({ step, ctx, onEvent }) {
   throwIfAborted(ctx);
-  const normalized = normalizeAgentToolCall(
+  const normalized = step.tool === 'clipboard_write' || step.copyToClipboard ? null : normalizeAgentToolCall(
     { tool: step.tool, args: step.args || {} },
     ctx.text || ''
   );
@@ -1572,7 +1573,8 @@ async function runToolStep({ step, ctx, onEvent }) {
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
     return { error: summary };
   }
-  const auditArgs = ['mac_action', 'win_action'].includes(step.tool) ? publicToolArgs(step.tool, step.args) : step.args;
+  const auditArgs = ['mac_action', 'win_action', 'clipboard_write'].includes(step.tool)
+    ? publicToolArgs(step.tool, step.args) : step.args;
   assertToolAllowed(ctx.toolProfile, step.tool);
   if (step.tool === 'git_pr' && !hasPrBranches(step.args)) {
     const summary = 'Укажите исходную и целевую ветки для Pull Request.';
@@ -1732,7 +1734,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       onEvent({ type: 'status', content, sftpOutcome: true });
     }
     throwIfAborted(ctx);
-    const summary = summarizeToolResult(step.tool, result);
+    const summary = step.copyToClipboard ? 'Файл прочитан.' : summarizeToolResult(step.tool, result);
     const issue = resultIssue(step.tool, result);
     onEvent({
       type: 'tool_result',
@@ -1741,10 +1743,11 @@ async function runToolStep({ step, ctx, onEvent }) {
       summary,
       team: toolTeam(step.tool),
       args: auditArgs,
-      result,
+      result: step.copyToClipboard ? { path: result.path, characters: result.content.length } : result,
     });
     appendAudit(ctx.userDataPath, { tool: step.tool, ok: !issue, args: auditArgs, reason: issue || undefined });
-    return { result, summary, tool: step.tool, args: step.args, ...(issue ? { error: issue } : {}) };
+    return { result, summary, tool: step.tool, args: step.tool === 'clipboard_write' ? auditArgs : step.args,
+      ...(issue ? { error: issue } : {}) };
   } catch (err) {
     if (aborted(ctx)) {
       if (err.sftpOutcome) onEvent({ type: 'status', content: err.sftpOutcome, sftpOutcome: true });
@@ -2945,7 +2948,9 @@ async function runApiAgent(ctx, selection) {
   } else {
     ctx.onEvent({ type: 'thinking', content: 'Подключаю инструменты Schai…', phase: 'context' });
   }
-  const openFileBlock = ctx.toolProfile === 'system' && !ctx.planOnly ? await openFileContext(ctx) : '';
+  const copyFile = !ctx.planOnly && !ctx.reviewOnly && !pagePlan && !ctx.sidebarFallback &&
+    ctx.toolProfile === 'system' && !ctx.projectSkill && !ctx.attachments?.length && clipboardFilePath(ctx.text);
+  const openFileBlock = !copyFile && ctx.toolProfile === 'system' && !ctx.planOnly ? await openFileContext(ctx) : '';
   const attachedVision = external || ctx.planOnly ? { note: '', imageBase64: null } : await attachmentVision(ctx, tokens, classic);
   ctx.attachmentNote = attachedVision.note || ''; // stop hook видит текст ошибки со скриншота
 
@@ -2985,13 +2990,13 @@ async function runApiAgent(ctx, selection) {
     ctx.toolProfile === 'system' ? projectPromptBlock(ctx.project) : '',
     agentsMd,
     ctx.toolProfile === 'system' && !ctx.planOnly ? memoryPromptBlock(ctx.userDataPath) : '',
-    ctx.toolProfile === 'system' && !ctx.planOnly ? ideContextBlock(ctx.ideContext) : '',
+    !copyFile && ctx.toolProfile === 'system' && !ctx.planOnly ? ideContextBlock(ctx.ideContext) : '',
     openFileBlock,
     ctx.planOnly ? '' : attachmentsBlock((ctx.attachments || []).filter((a) => !(ctx.ideContext?.viewer?.path && a?.path === ctx.ideContext.viewer.path))),
     attachedVision.note,
-    ctx.pageContext?.block,
+    !copyFile && ctx.pageContext?.block,
     projectRules,
-    !ctx.planOnly && ctx.tabContext?.selection
+    !copyFile && !ctx.planOnly && ctx.tabContext?.selection
       ? `[Выделенный текст на странице]\n${String(ctx.tabContext.selection).slice(0, 4000)}`
       : '',
   ].filter(Boolean);
@@ -3007,8 +3012,8 @@ async function runApiAgent(ctx, selection) {
       project: !pagePlan && ctx.project
         ? `${ctx.project.name} [${ctx.project.type === 'ssh' ? `SSH hostId=${ctx.project.hostId} path=${ctx.project.remotePath || '.'}` : ctx.project.path || ''}]`
         : '',
-      activeTab: ctx.planOnly || (pagePlan && !pagePlan.target) ? '' : activeTabLine(ctx),
-      integrations: !checkMetrika && !statusOnly && !pagePlan && !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
+      activeTab: copyFile || ctx.planOnly || (pagePlan && !pagePlan.target) ? '' : activeTabLine(ctx),
+      integrations: !copyFile && !checkMetrika && !statusOnly && !pagePlan && !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
   const profileDefinitions = profileToolDefs(ctx.toolProfile).filter((tool) =>
@@ -3018,8 +3023,6 @@ async function runApiAgent(ctx, selection) {
     (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
     (ctx.canControlPage?.() !== false || (!PAGE_ACTION_TOOLS.has(tool.name) && tool.name !== 'open_url'))
   );
-  const copyFile = !ctx.planOnly && !ctx.reviewOnly && !pagePlan && !ctx.sidebarFallback &&
-    ctx.toolProfile === 'system' && !ctx.projectSkill && !ctx.attachments?.length && clipboardFilePath(ctx.text);
   const definitions = ctx.planOnly ? planningTools(profileDefinitions) : copyFile
     ? profileDefinitions.filter(t => t.name === 'read_file' || t.name === 'ask_user')
     : profileDefinitions;
