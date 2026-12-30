@@ -1184,6 +1184,11 @@ async function runAgentLoop(ctx, opts, deps) {
       }
       const issue = resultIssue(call.name, out.result);
       if (issue && !out.error) out = { ...out, error: issue };
+      if (call.name === 'git_pr' && out.error === 'missing_pr_branches') {
+        emit({ type: 'thinking_end' });
+        emit({ type: 'assistant', content: 'Из какой ветки в какую создать Pull Request? Укажите обе ветки.' });
+        return;
+      }
       if (call.name === 'git_pr' && out.error === 'denied') {
         emit({ type: 'thinking_end' });
         emit({ type: 'assistant', content: 'Создание Pull Request отменено. Запрос на публикацию не отправлен.' });

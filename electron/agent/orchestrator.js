@@ -6,6 +6,7 @@ const {
   executeTool,
   buildDiff,
   permissionPrompt,
+  hasPrBranches,
   summarizeToolResult,
   isReadOnlyToolCall,
   osLabel,
@@ -1185,7 +1186,7 @@ const metrikaReportTools = new Set(['metrika_query', 'assistant_briefing']);
 function metrikaStatusOnly(text) {
   return /метрик|metrika/iu.test(text) &&
     (/не\s+(?:запрашивай|получай|показывай|делай|строй|выгружай)\s+(?:сами\s+)?отч[её]т/iu.test(text) ||
-      /отч[её]т[а-яё]*\s+не\s+(?:запрашивай|получай|показывай|делай|строй|выгружай)|без\s+отч[её]т/iu.test(text));
+      /отч[её]т[а-яё]*\s+не\s+(?:запрашивай|получай|показывай|делай|строй|выгружай|нужн|нужен|надо|требу)|без\s+отч[её]т/iu.test(text));
 }
 
 function localPlanUnfiltered(userText, history) {
@@ -1193,7 +1194,7 @@ function localPlanUnfiltered(userText, history) {
 
   const simpleWrite = simpleSingleFileWritePlan(userText);
   if (simpleWrite) return simpleWrite;
-  if (metrikaStatusOnly(text) || (/метрик|metrika/.test(text) && /статус подключения|какой сч[её]тчик выбран/.test(text))) {
+  if (metrikaStatusOnly(text) || (/метрик|metrika/.test(text) && /статус подключения|какой сч[её]тчик выбран|авторизац|oauth/.test(text))) {
     return [{ tool: 'metrika_status', args: {} }];
   }
   if (looksLikeHardwareIdentityTask(userText, history)) {
@@ -1553,6 +1554,11 @@ async function runToolStep({ step, ctx, onEvent }) {
   }
   const auditArgs = ['mac_action', 'win_action'].includes(step.tool) ? publicToolArgs(step.tool, step.args) : step.args;
   assertToolAllowed(ctx.toolProfile, step.tool);
+  if (step.tool === 'git_pr' && !hasPrBranches(step.args)) {
+    const summary = 'Укажите исходную и целевую ветки для Pull Request.';
+    onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
+    return { error: 'missing_pr_branches', summary };
+  }
   if (step.tool === SUBAGENT_TOOL) return runReviewStep(step, ctx, onEvent);
   if (PLUGIN_TOOLS.has(step.tool)) {
     const plugin = ctx.pluginTools?.get(step.tool);

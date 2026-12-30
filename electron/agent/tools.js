@@ -1059,10 +1059,10 @@ function toolDefs() {
         properties: {
           title: { type: 'string' },
           body: { type: 'string' },
-          head: { type: 'string', description: 'Исходная ветка, по умолчанию текущая' },
-          base: { type: 'string', description: 'Целевая ветка, по умолчанию ветка репозитория' },
+          head: { type: 'string', description: 'Исходная ветка' },
+          base: { type: 'string', description: 'Целевая ветка' },
         },
-        required: ['title'],
+        required: ['title', 'head', 'base'],
       },
       risk: 'high',
       needsPermission: true,
@@ -2455,6 +2455,7 @@ async function executeTool(name, args, ctx) {
     case 'git_commit':
       return gitService.commit(workspace, args.message);
     case 'git_pr':
+      if (!hasPrBranches(args)) return { ok: false, error: 'Укажите исходную и целевую ветки для Pull Request.' };
       return gitService.createPr(workspace, {
         title: args.title,
         body: args.body,
@@ -3601,6 +3602,10 @@ async function buildDiff(name, args, ctx) {
   return null;
 }
 
+function hasPrBranches(args) {
+  return [args.head, args.base].every(value => typeof value === 'string' && /^(?!-)[^\s\x00-\x1f\x7f]+$/u.test(value));
+}
+
 function permissionPrompt(name, args, diff) {
   if (name==='mcp_list_tools' || name==='mcp_call') {
     const calling=name==='mcp_call';
@@ -3648,7 +3653,7 @@ function permissionPrompt(name, args, diff) {
     case 'git_pr':
       return {
         title: 'Schai хочет создать Pull Request',
-        detail: `Исходная ветка: ${args.head || 'текущая'}\nЦелевая ветка: ${args.base || 'по умолчанию'}\nЗаголовок: ${args.title}\n${args.body || ''}`,
+        detail: `Исходная ветка: ${args.head}\nЦелевая ветка: ${args.base}\nЗаголовок: ${args.title}\n${args.body || ''}`,
       };
     case 'checkpoint_restore':
       return {
@@ -4244,6 +4249,7 @@ function summarizeToolResult(name, result) {
 }
 
 module.exports = {
+  hasPrBranches,
   HOME,
   DESKTOP,
   toolDefs,
