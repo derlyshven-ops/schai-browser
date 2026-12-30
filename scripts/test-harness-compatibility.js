@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { createServer } = require('node:http');
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { promisify } = require('node:util');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -723,6 +724,65 @@ test('a denied or cancelled table confirmation leaves the file unchanged and doe
     child.on('error', reject);
     child.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr)));
   });
+});
+
+test('file operations confirm each target and deletion still prompts in auto mode', async (context) => {
+  const workspace = await tempDirectory(context);
+  const source = `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const workspace = process.argv[1];
+    const ctx = { toolProfile: 'system', workspace, userDataPath: workspace };
+    delete process.env.SCHAI_E2E;
+    delete process.env.SCHAI_AUTO_ALLOW;
+    const prompts = [];
+    require.cache[require.resolve('electron')] = { exports: {
+      BrowserWindow: { getFocusedWindow: () => null },
+      dialog: { showMessageBox: async (_window, options) => {
+        prompts.push(options);
+        return { response: prompts.length === 1 ? 0 : 1 };
+      } },
+    } };
+    const { runToolStep } = require('./electron/agent/orchestrator');
+    const { saveConfig } = require('./electron/agent/config');
+    const run = (tool, args) => runToolStep({ step: { tool, args }, ctx, onEvent() {} });
+    (async () => {
+      for (const tool of ['move_path', 'copy_path', 'delete_path']) {
+        prompts.length = 0;
+        const first = tool + '-1.txt';
+        const second = tool + '-2.txt';
+        const destination = tool + '-new.txt';
+        const other = tool + '-other.txt';
+        const deleting = tool === 'delete_path';
+        const args = (source, destination) => deleting ? { path: source } : { source, destination };
+        fs.writeFileSync(path.join(workspace, first), 'first');
+        fs.writeFileSync(path.join(workspace, second), 'second');
+        assert.ok((await run(tool, args(first, destination))).result);
+        assert.equal((await run(tool, args(second, other))).error, 'denied');
+        assert.equal(prompts.length, 2);
+        assert.ok(prompts[0].detail.includes(path.join(workspace, first)));
+        assert.ok(prompts[1].detail.includes(path.join(workspace, second)));
+        if (!deleting) {
+          assert.ok(prompts[0].detail.includes(path.join(workspace, destination)));
+          assert.ok(prompts[1].detail.includes(path.join(workspace, other)));
+        }
+        assert.equal(fs.readFileSync(path.join(workspace, second), 'utf8'), 'second');
+        assert.equal(fs.existsSync(path.join(workspace, other)), false);
+      }
+      saveConfig(workspace, { agentApproval: 'auto' });
+      const folder = path.join(workspace, 'folder');
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, 'item.txt'), 'keep');
+      assert.equal((await run('delete_path', { path: 'folder', recursive: true })).error, 'denied');
+      assert.equal(prompts.length, 3);
+      assert.equal(prompts[2].defaultId, 1);
+      assert.ok(prompts[2].detail.includes(folder));
+      assert.match(prompts[2].detail, /содержимое/);
+      assert.equal(fs.readFileSync(path.join(folder, 'item.txt'), 'utf8'), 'keep');
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  await promisify(execFile)(process.execPath, ['-e', source, workspace], { cwd: path.join(__dirname, '..') });
 });
 
 test('external profiles migrate legacy storage and keep keys independent', async (context) => {

@@ -1650,7 +1650,7 @@ async function runToolStep({ step, ctx, onEvent }) {
           title: 'Агент хочет прочитать секретные данные',
           detail: `${humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
         }
-      : permissionPrompt(step.tool, step.args, diff);
+      : permissionPrompt(step.tool, step.args, diff, ctx.workspace);
     // Режим «Авто» (владелец, 15.10.2026): обычные команды и правки идут без вопросов,
     // опасное (удаление, sudo, ключи, системные папки, прод) спрашивает всегда.
     const approval = String(loadConfig(ctx.userDataPath).agentApproval || 'manual');
@@ -1660,7 +1660,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       ...prompt,
       toolName: step.tool,
       auto: approval === 'auto',
-      remember: !dangerous,
+      remember: !dangerous && step.tool !== 'move_path' && step.tool !== 'copy_path',
       dangerous,
       signal: ctx.signal,
     });

@@ -37,7 +37,7 @@ function isBrowserToolPrompt(title = '', detail = '') {
  */
 const DANGEROUS_CMD = /\brm\s+-[a-z]*r[a-z]*f|\brm\s+-rf|\bsudo\b|\bmkfs|diskutil\s+(erase|partition)|\bdd\s+if=|:\(\)\s*\{|\bshutdown\b|\breboot\b|\bkillall\b|launchctl\s+(unload|bootout|remove)|git\s+push\b[^\n]*(--force|-f\b)|git\s+reset\s+--hard|deploy:prod|bluegreen-deploy|DROP\s+(TABLE|DATABASE)|chmod\s+-R\s+777|>\s*\/dev\/sd|crontab\s+-r/i;
 const SENSITIVE_PATH = /(^|\/)\.ssh(\/|$)|\/Library\/Keychains|(^|\/)\.aws(\/|$)|(^|\/)\.gnupg(\/|$)|\/\.config\/gcloud|^\/etc(\/|$)|^\/System(\/|$)|^\/usr(\/|$)|^\/Library(\/|$)|^\/private\/etc/i;
-const DELETE_TOOLS = /^(delete_file|remove_file|move_to_trash|delete_folder|sftp_delete|ssh_delete)$/;
+const DELETE_TOOLS = /^(delete_path|delete_file|remove_file|move_to_trash|delete_folder|sftp_delete|ssh_delete)$/;
 
 /**
  * Аудит 18.10.2026: чтение секретов (ключи SSH/облаков, .env, пароли и cookie браузеров, ключ подписи
@@ -70,10 +70,10 @@ function isDangerousStep(tool, args = {}) {
   const patchPaths = name === 'apply_patch'
     ? [...String(args.patch ?? args.input ?? args.diff ?? '').matchAll(/^\s*\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map((m) => m[1].trim())
     : [];
-  const paths = [args.path, args.destination, args.target, args.file, ...patchPaths, ...(Array.isArray(args.files) ? args.files.map((f) => (typeof f === 'string' ? f : f?.path)) : [])]
+  const paths = [args.path, args.source, args.destination, args.target, args.file, ...patchPaths, ...(Array.isArray(args.files) ? args.files.map((f) => (typeof f === 'string' ? f : f?.path)) : [])]
     .filter(Boolean)
     .map(String);
-  if (/^(write_file|edit_file|apply_patch|apply_composer|move_file|copy_file|rename_file|write_document|office_edit|sheet_write|sheet_format|sheet_tabs|sheet_structure|doc_edit|doc_export|sftp_write)$/.test(name) && paths.some((p) => SENSITIVE_PATH.test(p))) return true;
+  if (/^(write_file|edit_file|apply_patch|apply_composer|move_path|copy_path|move_file|copy_file|rename_file|write_document|office_edit|sheet_write|sheet_format|sheet_tabs|sheet_structure|doc_edit|doc_export|sftp_write)$/.test(name) && paths.some((p) => SENSITIVE_PATH.test(p))) return true;
   return false;
 }
 
