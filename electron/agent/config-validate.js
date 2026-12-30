@@ -146,6 +146,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
   try {
     prev = (await sftpReadBuffer(host, remotePath, { maxBytes: 4 * 1024 * 1024 })).buffer;
   } catch (error) {
+    if (error.sshRefusal) throw error;
     // SFTP status 2 means the file does not exist. Other read errors leave its state unknown.
     if (error.code !== 2 && error.code !== 'ENOENT') {
       throw new Error(`Файл ${remotePath} не изменён: не удалось сохранить резервную копию. ${error.message}`);
@@ -168,7 +169,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
     }
     failure = `${check.tool} не принял файл ${remotePath} (код ${result.code ?? 'не получен'}).${output ? `\n${output}` : ''}`;
   } catch (error) {
-    if (error.replacementUnconfirmed) throw error;
+    if (error.replacementUnconfirmed || error.sshRefusal) throw error;
     failure = `Запись или проверка файла ${remotePath} прервалась: ${error.message}`;
   }
 
@@ -177,6 +178,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
     if (prev) await sftpUpload(host, remotePath, prev, { expectedExisting: true, expectedContent });
     else await sftpRemoveIfUnchanged(host, remotePath, expectedContent);
   } catch (error) {
+    if (error.sshRefusal) throw error;
     throw new Error(`Не удалось подтвердить откат файла ${remotePath}: ${error.message}\n${failure}`);
   }
   throw new Error(`Правка отменена: ${failure}\n${prev ? 'Прежнее содержимое возвращено.' : 'Новый файл удалён.'}`);

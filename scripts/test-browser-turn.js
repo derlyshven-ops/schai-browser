@@ -230,8 +230,8 @@ test('SSH partial failure retains evidence and prompts one independent check wit
 });
 
 test('SSH refusal stops before another model call, including pending actions', async () => {
-  for (const error of ['host denied', 'denied']) {
-    const r = await diagnosticTurn({ error }, ['Связь не подтверждена.']);
+  for (const sshRefusal of ['host', 'action', 'key']) {
+    const r = await diagnosticTurn({ error: 'denied', sshRefusal }, ['Связь не подтверждена.']);
     assert.equal(r.prompts.length, 1);
     assert.equal(r.commands.length, 1);
     assert.match(r.answer, /Вы отклонили.*Задача остановлена/);
@@ -259,7 +259,7 @@ test('SSH refusal stops before another model call, including pending actions', a
     },
     async runToolStep({ step }) {
       seen.push(step.tool);
-      return { error: 'denied' };
+      return { error: 'denied', sshRefusal: 'action' };
     },
   });
   assert.deepEqual(seen, ['model', 'sftp_write']);
@@ -267,6 +267,9 @@ test('SSH refusal stops before another model call, including pending actions', a
 });
 
 test('do not loop or retry a conclusive command result',async()=>{
+  const server = await diagnosticTurn({error:'denied'},['Сервер отказал в доступе.']);
+  assert.equal(server.prompts.length,2);
+  assert.match(server.answer,/Сервер отказал/);
   const success = await diagnosticTurn({result:{code:0}},['Связь не подтверждена.']);
   assert.equal(success.prompts.length,2);
   const r=await diagnosticTurn({result:{code:28}},['Связь не подтверждена.','Нет данных, связь не подтверждена.']);

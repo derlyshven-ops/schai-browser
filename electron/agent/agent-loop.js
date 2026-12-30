@@ -1174,14 +1174,15 @@ async function runAgentLoop(ctx, opts, deps) {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
       // Stop the whole turn, including pending calls and completion checks, on SSH refusal.
-      const sshAction = defsByName.get(call.name)?.needsHostPermission ||
-        (call.args.hostId && ['read_document', 'write_document'].includes(call.name));
-      if (out.error === 'host denied' || (sshAction && out.error === 'denied')) {
+      if (out.sshRefusal) {
+        const refusal = {
+          host: 'Вы отклонили доступ к серверу.',
+          action: 'Вы отклонили действие по SSH.',
+          key: 'Вы отклонили ключ SSH-сервера.',
+        }[out.sshRefusal];
         emit({ type: 'stream_clear' });
         emit({ type: 'thinking_end' });
-        emit({ type: 'assistant', content: out.error === 'host denied'
-          ? 'Вы отклонили доступ к серверу. Действие не выполнено. Задача остановлена.'
-          : 'Вы отклонили действие по SSH. Оно не выполнено. Задача остановлена.' });
+        emit({ type: 'assistant', content: refusal + ' Действие не выполнено. Задача остановлена.' });
         return;
       }
       // A declined Windows consent dialog ends the turn before another call or stop-hook.

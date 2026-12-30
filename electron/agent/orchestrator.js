@@ -1621,7 +1621,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     );
     if (!okHost) {
       onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary: 'Хост запрещён' });
-      return { error: 'host denied' };
+      return { error: 'host denied', sshRefusal: 'host' };
     }
   }
 
@@ -1679,7 +1679,7 @@ async function runToolStep({ step, ctx, onEvent }) {
         reason: 'denied',
         args: auditArgs,
       });
-      return { error: 'denied' };
+      return { error: 'denied', ...(hostScoped ? { sshRefusal: 'action' } : {}) };
     }
   }
 
@@ -1718,7 +1718,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       reason: summary,
       args: auditArgs,
     });
-    return { error: summary };
+    return { error: summary, ...(err.sshRefusal ? { sshRefusal: err.sshRefusal } : {}) };
   }
 }
 

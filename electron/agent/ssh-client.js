@@ -74,7 +74,13 @@ function connect(hostConfig) {
           win: hostConfig.win,
           noPrompt: !!hostConfig.noPrompt,
         })
-          .then((ok) => callback(!!ok))
+          .then(ok => {
+            // A background check returns false without prompting. Only a declined dialog ends the turn.
+            if (!ok && !hostConfig.noPrompt) {
+              reject(Object.assign(new Error('Ключ сервера отклонён.'), { sshRefusal: 'key' }));
+            }
+            callback(!!ok);
+          })
           .catch(() => callback(false));
       },
     };
@@ -308,6 +314,7 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
     const warning = cleanup && cleanup.code !== 2 ? ' Проверьте временный файл ' + tempPath + '.' : '';
     const failure = new Error(reason + ' ' + error.message + warning, { cause: error });
     failure.replacementUnconfirmed = true;
+    if (error.sshRefusal) failure.sshRefusal = error.sshRefusal;
     throw failure;
   } finally {
     if (locked) {
