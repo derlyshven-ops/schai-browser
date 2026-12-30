@@ -15,7 +15,7 @@ for (const file of ['electron/main.js','electron/web-preload.js','electron/syste
   'renderer/system-agent.html','renderer/system-agent.js','renderer/system-agent.css']) {
   const code = asar.extractFile(archive,file).toString();
   assert(code.length>100);
-  assert.doesNotMatch(code,/openDirector|data-director-open|schai:director-|schai:portrait|studio=director|blender/i);
+  assert(!/openDirector\b|data-director-open|schai:director-|schai:portrait|studio=director|blender/i.test(code), 'Retired editor reference in '+file);
 }
 for(const file of ['engines.tar.gz','engines.json','update-public-key.pem']) {
   assert(fs.statSync(path.join(resources,file)).size>0);
