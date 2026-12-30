@@ -1306,14 +1306,14 @@ async function runAgentLoop(ctx, opts, deps) {
         toolFeedback += '\nИзменение записано. Сверь результат с запросом через чтение, тест или другой независимый способ. Не повторяй запись.';
       }
       if (!out.error && call.name === 'win_action' && payload?.verificationRequired) {
-        toolFeedback += '\nКоманда принята. Перед выводом прочитай это окно через win_snapshot по windowId. Не повторяй запись.';
+        payload = { ...payload, verificationHint: 'Команда принята. Перед выводом прочитай это окно через win_snapshot по windowId. Не повторяй запись.' };
       }
       if (!out.error && call.name === 'win_snapshot' && payload?.textVerification) {
         const { status } = payload.textVerification;
         if (status === 'mismatch') {
-          toolFeedback += '\nПоле не совпало с записанным текстом. Сообщи фактическое значение. Причина расхождения неизвестна. Не повторяй запись и не нажимай кнопки для проверки.';
+          payload = { ...payload, verificationHint: 'Поле не совпало с записанным текстом. Сообщи фактическое значение. Причина расхождения неизвестна. Не повторяй запись и не нажимай кнопки для проверки.' };
         } else if (status === 'unverified') {
-          toolFeedback += '\nПоле не найдено однозначно. Изменение не подтверждено. Не повторяй запись.';
+          payload = { ...payload, verificationHint: 'Поле не найдено однозначно. Изменение не подтверждено. Не повторяй запись.' };
         }
       }
       const argIssues = describeArgIssues(defsByName.get(call.name), call.args);
