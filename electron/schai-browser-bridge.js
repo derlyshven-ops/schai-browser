@@ -1,7 +1,7 @@
 'use strict';
 
 const { contextBridge, ipcRenderer } = require('electron');
-const { questionUsesPage } = require('./browser/page-read-intent');
+const { questionUsesPage, suppressWebSearch } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
 
 function exposeSchaiDesktop(opts) {
@@ -34,6 +34,7 @@ function exposeSchaiBrowser(href) {
     open: (url) => ipcRenderer.invoke('schai:page-open', { url: String(url || '') }),
     status: () => ipcRenderer.invoke('schai:page-status'),
     questionUsesPage: (text) => questionUsesPage(String(text || '').slice(0, 4000), ''),
+    suppressWebSearch,
     contextForQuestion: (text) => ipcRenderer.invoke('schai:page-chat-context', String(text || '').slice(0, 4000)),
     setPageControl: (on) => ipcRenderer.invoke('schai:set-agent-page-control', !!on),
     drive: (text) => ipcRenderer.invoke('schai:page-drive', { text }),

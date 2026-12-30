@@ -28,6 +28,7 @@ const { PLUGINS, PLUGIN_TOOLS, pluginSettings, openAgentPlugins } = require('./a
 const { readTeamBoard, runTeamReview, boardSummary, boardReport, teamEngineId } = require('./team-review');
 const delegat = require('./delegat');
 const { prepareSiteChatTurn } = require('./site-capabilities');
+const { suppressWebSearch } = require('../browser/page-read-intent');
 const { googleStatus, formatMetrikaStatus } = require('./integrations-api');
 const { browserPageText, browserScreenshot, setAgentVisionLive } = require('../browser/page-agent');
 const {
@@ -1546,6 +1547,7 @@ async function runToolStep({ step, ctx, onEvent }) {
   if ((metrikaReportTools.has(step.tool) && metrikaStatusOnly(ctx.text)) ||
       (ctx.pagePlan && !BROWSER_TOOLS.has(step.tool) && step.tool !== "ask_user") ||
       !isToolAllowed(ctx.toolProfile, step.tool) ||
+      (ctx.sidebarFallback && ctx.suppressWebSearch && step.tool === 'web_search') ||
       (ctx.sidebarFallback && !isSidebarToolAllowed(step.tool, ctx.canControlPage?.())) ||
       (ctx.canControlPage?.() === false && (PAGE_ACTION_TOOLS.has(step.tool) || step.tool === 'open_url'))) {
     const summary = `Недоступный tool «${step.tool}» — пропускаю`;
@@ -2875,6 +2877,9 @@ async function runApiAgent(ctx, selection) {
   }
 
   ctx = { ...ctx };
+  if (ctx.sidebarFallback) {
+    ctx.suppressWebSearch = suppressWebSearch(ctx.text) || (ctx.pageContext && !ctx.pageContext.keepWebSearch);
+  }
   const pagePlan = require('./browser-turn').beginPage(ctx, tokens?.user_id || external?.id || '');
   if (pagePlan?.blocked) return emitAgentStop(ctx, pagePlan.blocked);
   if (pagePlan) {
@@ -2961,6 +2966,7 @@ async function runApiAgent(ctx, selection) {
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
   const profileDefinitions = profileToolDefs(ctx.toolProfile).filter((tool) =>
+    (!ctx.suppressWebSearch || tool.name !== 'web_search') &&
     (!statusOnly || !metrikaReportTools.has(tool.name)) &&
     (!pagePlan || BROWSER_TOOLS.has(tool.name) || tool.name === "ask_user") &&
     (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
@@ -3048,7 +3054,7 @@ async function runApiAgent(ctx, selection) {
         classic,
         tokens,
         modelInfo,
-        config: ctx.pageContext && !ctx.pageContext.keepWebSearch ? { ...config, webSearch: false } : config,
+        config: ctx.suppressWebSearch ? { ...config, webSearch: false } : config,
         systemPrompt,
         nativeTools,
         maxRounds: ctx.reviewOnly ? 8 : undefined,

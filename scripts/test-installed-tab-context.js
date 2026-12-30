@@ -26,7 +26,17 @@ const server=http.createServer((req,res)=>{
   const found=req.url==='/right' && revision ? summaries[2] : summaries.find(entry=>entry.route===req.url);
   if(!found){res.writeHead(404).end();return;}
   const header={'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'};
-  const html=`<!doctype html><meta charset="utf-8"><title>${found.title}</title><main><h1>${found.title}</h1><p>Контрольный код: ${found.code}</p><p>Сумма: ${found.amount} рублей.</p></main>`;
+  const form = req.url === '/right' ? `
+    <table><tr><td>Тариф</td><td><select>
+      <option ${revision ? '' : 'selected'}>Базовый</option>
+      <option ${revision ? 'selected' : ''} value="INTERNAL-ID">Премиум 150</option>
+    </select></td></tr></table>
+    <label><input type="checkbox" ${revision ? 'checked' : ''}>Подбор анкоров 950 ₽</label>
+    <label><input type="checkbox" ${revision ? '' : 'checked'}>Ускорение индексации 550 ₽</label>
+    <input type="password" value="NO-PASSWORD"><input value="NO-TEXT">
+    <label style="opacity:0"><input type="checkbox" checked>NO-HIDDEN-LABEL</label>
+    <input type="checkbox" checked aria-label="NO-ARIA-LABEL">` : '';
+  const html=`<!doctype html><meta charset="utf-8"><title>${found.title}</title><main><h1>${found.title}</h1><p>Контрольный код: ${found.code}</p><p>Сумма: ${found.amount} рублей.</p>${form}</main>`;
   if(req.url==='/right' && slowReload){
     reloadReceived?.();
     setTimeout(()=>{if(!res.destroyed)res.writeHead(200,header).end(html);},reloadDelayMs);
@@ -185,6 +195,15 @@ async function test(){
         for(const other of summaries.filter(s=>s.name!==entry.name))assert(!text.includes(other.code),other.code);
         const snapshot=JSON.parse(text.slice(text.lastIndexOf('\n')+1));
         assert.equal(snapshot.url,origin+entry.route);
+        assert.doesNotMatch(text,/NO-PASSWORD|NO-TEXT|NO-HIDDEN-LABEL|NO-ARIA-LABEL|INTERNAL-ID/);
+        if(entry.route==='/right'){
+          const after=entry.name==='reloaded';
+          const choice=label=>snapshot.formControls.find(item=>item.label===label);
+          assert.deepEqual(choice('Тариф').selected,[after?'Премиум 150':'Базовый']);
+          assert.equal(choice('Подбор анкоров 950 ₽').state,after?'отмечено':'не отмечено');
+          assert.equal(choice('Ускорение индексации 550 ₽').state,after?'не отмечено':'отмечено');
+          console.log('PASS selected tariff and checkbox state',mode,entry.name);
+        }else assert.equal(snapshot.formControls,undefined);
         captures.push({name:entry.name,expected:entry,sent});
         console.log('PASS actual panel request',mode,entry.name,entry.code);
       }finally{clearTimeout(timer);pending=null;}

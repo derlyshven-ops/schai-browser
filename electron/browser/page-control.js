@@ -336,36 +336,110 @@ async function readChatContext(webContents) {
   return runRefWorld(webContents, `(() => {
     const selection = String(window.getSelection?.() || '').trim().slice(0, 1600);
     const blocks = [];
+    const formControls = [];
+    const visible = el => {
+      if (!el || el.closest('[aria-hidden=true],[hidden],[contenteditable]')) return false;
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.left < innerWidth && box.right > 0 &&
+        box.top < innerHeight && box.bottom > 0;
+    };
+    const range = document.createRange();
+    const hitAtCenter = box => document.elementFromPoint(
+      (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2,
+      (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2
+    );
+    const visibleText = node => {
+      const el = node?.parentElement;
+      if (!el || el.closest('script,style,noscript,input,textarea,select,[contenteditable],[aria-hidden=true]')) return '';
+      if (!visible(el)) return '';
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0 || box.left >= innerWidth || box.right <= 0 ||
+          box.top >= innerHeight || box.bottom <= 0) return '';
+      const hit = hitAtCenter(box);
+      if (!hit || !el.contains(hit)) return '';
+      return (node.textContent || '').trim().slice(0, 1000);
+    };
+    const visibleLabel = element => {
+      if (!element || !visible(element)) return '';
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let text = '';
+      for (let i = 0; i < 32 && text.length < 160; i++) {
+        const node = walker.nextNode();
+        if (!node) break;
+        const value = visibleText(node);
+        if (value) text += ' ' + value;
+      }
+      return text.trim();
+    };
     let length = 0;
     const container = document.body;
     if (container) {
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
       for (let i = 0; i < 5000 && length < 6800; i++) {
         const node = walker.nextNode();
         if (!node) break;
-        const value = (node.textContent || '').trim().slice(0, 1000);
-        const el = node.parentElement;
-        if (!value || !el || el.closest('script,style,noscript,input,textarea,select,[contenteditable],[aria-hidden=true]')) continue;
-        if (el.getClientRects().length === 0 || getComputedStyle(el).visibility !== 'visible') continue;
-        range.selectNodeContents(node);
-        const box = range.getBoundingClientRect();
-        if (box.left >= innerWidth || box.right <= 0 || box.top >= innerHeight || box.bottom <= 0) continue;
+        const value = visibleText(node);
+        if (!value) continue;
         blocks.push(value);
         length += value.length + 1;
       }
     }
+    // Capture only visible choice controls. Never read free text, field values or unselected options.
+    for (const el of document.querySelectorAll('input[type=checkbox],input[type=radio],select')) {
+      if (formControls.length >= 32) break;
+      if (!visible(el)) continue;
+      const box = el.getBoundingClientRect();
+      const hit = hitAtCenter(box);
+      if (hit !== el && !el.contains(hit)) continue;
+      const labels = Array.from(el.labels || []);
+      const label = labels.find(visible);
+      let text = visibleLabel(label);
+      if (!labels.length) {
+        const sibling = el.tagName === 'SELECT' ? el.previousSibling : el.nextSibling;
+        if (sibling?.nodeType === Node.TEXT_NODE) text = visibleText(sibling);
+        if (sibling?.nodeType === Node.ELEMENT_NODE && sibling.matches('span,b,strong') &&
+            !sibling.querySelector('label,input,textarea,select,button')) text = visibleLabel(sibling);
+        // Older order forms place the caption in the first column of a two-cell row.
+        const cell = el.parentElement;
+        if (!text && cell?.matches('td') && cell.cellIndex === 1 && cell.parentElement?.cells?.length === 2 &&
+            cell.querySelectorAll('input,select,textarea').length === 1) {
+          const caption = cell.parentElement.cells[0];
+          if (!caption.querySelector('input,select,textarea,button')) text = visibleLabel(caption);
+        }
+      }
+      const name = text.replace(/\\s+/g, ' ').trim().slice(0, 160);
+      if (!name) continue;
+      const control = { label: name, disabled: el.matches(':disabled') };
+      if (el.tagName === 'SELECT') {
+        const list = el.multiple || el.size > 1;
+        control.selected = Array.from(el.selectedOptions).filter(option => {
+          if (option.closest('[hidden],[aria-hidden=true]')) return false;
+          const style = getComputedStyle(option);
+          if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
+          if (!list) return true;
+          if (!visible(option)) return false;
+          const rect = option.getBoundingClientRect();
+          return rect.top >= box.top && rect.bottom <= box.bottom && rect.left >= box.left && rect.right <= box.right;
+        })
+          .slice(0, 8).map(option => option.label.trim().slice(0, 160));
+        if (!control.selected.length) continue;
+      } else if (el.type === 'radio') {
+        control.state = el.checked ? 'выбрано' : 'не выбрано';
+      } else {
+        control.state = el.indeterminate ? 'частично отмечено' : el.checked ? 'отмечено' : 'не отмечено';
+      }
+      formControls.push(control);
+    }
     const headings = [];
     for (const heading of document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')) {
-      const box = heading.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0 || box.top >= innerHeight || box.bottom <= 0 ||
-          box.left >= innerWidth || box.right <= 0 || getComputedStyle(heading).visibility !== 'visible' ||
-          heading.closest('[aria-hidden=true]')) continue;
-      const title = (heading.innerText || '').trim().slice(0, 240);
+      if (!visible(heading)) continue;
+      const title = visibleLabel(heading).slice(0, 240);
       if (title) headings.push(title);
       if (headings.length >= 30) break;
     }
-    return { title: document.title, selection, headings, textPreview: blocks.join('\\n').slice(0, 6800) };
+    return { title: document.title, selection, headings, formControls, textPreview: blocks.join('\\n').slice(0, 6800) };
   })()`);
 }
 

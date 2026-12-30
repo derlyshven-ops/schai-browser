@@ -895,7 +895,7 @@ test('normal references to an open article, document, or text request desktop pa
 test('sidebar attaches current page context once per send for URL and Request inputs', async () => {
   const { runInNewContext } = require('node:vm');
   const { installPanelChatContext } = require('../electron/browser/panel-chat-context');
-  const { questionUsesPage, formatPageContextBlock } = require('../electron/browser/page-read-intent');
+  const { questionUsesPage, formatPageContextBlock, suppressWebSearch } = require('../electron/browser/page-read-intent');
   const sent = [];
   const question = 'У меня открыт сайт. Посмотри услуги на нём.';
   const location = new URL('https://schai.ru/persona-gpt');
@@ -905,6 +905,8 @@ test('sidebar attaches current page context once per send for URL and Request in
     fetch: async (input, init) => sent.push(JSON.parse(init?.body || await input.text())),
     addEventListener(type, handler) { this[type] = handler; },
     schaiBrowser: {
+      questionUsesPage,
+      suppressWebSearch,
       contextForQuestion(text) {
         reads += 1;
         if (!questionUsesPage(text, '')) return null;
@@ -919,10 +921,14 @@ test('sidebar attaches current page context once per send for URL and Request in
 
   const path = '/api/persona-gpt/chat-stream';
   const init = { method: 'POST', body: JSON.stringify({ text: question, webSearch: true }) };
-  window['schai:desktop-ask']({ detail: { text: question } });
+  // The active tab can change between composing the question and sending it.
+  window['schai:desktop-ask']?.({ detail: { text: question } });
+  assert.equal(reads, 0);
+  tab = 'at-send';
   await window.fetch(path, init);
   assert.equal(reads, 1);
-  assert.match(sent[0].text, /example\.org\/first/);
+  assert.match(sent[0].text, /example\.org\/at-send/);
+  assert.doesNotMatch(sent[0].text, /example\.org\/first/);
   assert.equal(sent[0].webSearch, false);
 
   tab = 'second';
@@ -934,6 +940,20 @@ test('sidebar attaches current page context once per send for URL and Request in
   const unrelated = 'Напиши письмо клиенту';
   await window.fetch(path, { method: 'POST', body: JSON.stringify({ text: unrelated, webSearch: true }) });
   assert.deepEqual(sent[2], { text: unrelated, webSearch: true });
+
+  const request = { messages: [{ role: 'user', content: [
+    { type: 'text', text: question },
+    { type: 'text', text: 'Не ищи в интернете.' },
+  ] }], webSearch: true };
+  await window.fetch(path, { method: 'POST', body: JSON.stringify(request) });
+  assert.equal(sent[3].webSearch, false);
+  assert.equal(sent[3].messages[0].content.length, 2);
+  assert.match(sent[3].messages[0].content[1].text, /example\.org\/second/);
+  window.schaiBrowser.contextForQuestion = () => null;
+  await window.fetch(path, init);
+  assert.equal(sent[4].webSearch, false);
+  assert.match(sent[4].text, /недоступен/);
+  assert.doesNotMatch(sent[4].text, /example\.org/);
 });
 
 test('Yandex AI Studio sends the selected project and binds credentials to it', async (context) => {

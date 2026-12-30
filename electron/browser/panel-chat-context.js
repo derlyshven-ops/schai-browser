@@ -13,37 +13,18 @@ function installPanelChatContext() {
     return content.split(/\n\n\[СЕГОДНЯ [^\n]*результаты поиска в интернете\./i, 1)[0].trim();
   }
 
-  const composer = '[data-composer-input="true"]';
-  const preparedLifetimeMs = 1800;
   const ordinaryTimeoutMs = 1800;
   const pageTimeoutMs = 6000;
-  let prepared = null;
 
   function readContext(question) {
     return Promise.resolve().then(() => window.schaiBrowser?.contextForQuestion?.(question)).catch(() => null);
   }
 
-  function prepare(text) {
-    const question = String(text || '').trim().slice(0, 4000);
-    if (!question) return;
-    prepared = {
-      question,
-      at: Date.now(),
-      context: readContext(question),
-    };
+  function messageText(content) {
+    if (typeof content === 'string') return withoutAutomaticSearch(content);
+    if (!Array.isArray(content)) return '';
+    return content.map(part => typeof part?.text === 'string' ? withoutAutomaticSearch(part.text) : '').join('\n');
   }
-
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.target?.matches?.(composer)) {
-      prepare(event.target.value);
-    }
-  }, true);
-  document.addEventListener('click', (event) => {
-    if (!event.target?.closest?.('button[aria-label="Отправить"],button[title="Отправить"]')) return;
-    const input = [...document.querySelectorAll(composer)].find((element) => element.value?.trim() && element.getClientRects().length);
-    prepare(input?.value);
-  }, true);
-  window.addEventListener('schai:desktop-ask', (event) => prepare(event.detail?.text), true);
 
   window.fetch = async function (input, init) {
     let rewritten = init;
@@ -57,14 +38,14 @@ function installPanelChatContext() {
         if (typeof rawBody !== 'string') return request.call(this, input, init);
         const body = JSON.parse(rawBody);
         const latest = Array.isArray(body.messages) ? body.messages.at(-1) : null;
-        const question = withoutAutomaticSearch(
-          latest?.role === 'user' ? String(latest.content || '') : typeof body.text === 'string' ? body.text : '',
-        ).slice(0, 4000);
+        const inputText = messageText(body.text);
+        const message = latest?.role === 'user' ? messageText(latest.content) : '';
+        const fullQuestion = [...new Set([message, inputText].filter(Boolean))].join('\n');
+        const question = fullQuestion.slice(0, 4000);
         if (question) {
-          const fromComposer = prepared?.question === question && Date.now() - prepared.at < preparedLifetimeMs;
-          const context = fromComposer ? prepared.context : readContext(question);
-          if (prepared?.question === question) prepared = null;
-          const timeoutMs = window.schaiBrowser?.questionUsesPage?.(question) ? pageTimeoutMs : ordinaryTimeoutMs;
+          const context = readContext(question);
+          const usesPage = window.schaiBrowser?.questionUsesPage?.(question);
+          const timeoutMs = usesPage ? pageTimeoutMs : ordinaryTimeoutMs;
           let timer;
           let stopWaiting;
           const maxWait = new Promise((resolve) => {
@@ -83,11 +64,19 @@ function installPanelChatContext() {
             clearTimeout(timer);
             signal?.removeEventListener?.('abort', stopWaiting);
           }
-          if (page?.block && !signal?.aborted) {
-            const content = (value) => withoutAutomaticSearch(String(value)) + '\n\n' + page.block;
+          const suppress = window.schaiBrowser?.suppressWebSearch?.(fullQuestion) || (page?.block && !page.keepWebSearch);
+          const block = page?.block || (usesPage && suppress
+            ? '[Снимок открытой вкладки недоступен. Сообщи об этом и не угадывай содержимое страницы.]' : '');
+          if ((block || suppress) && !signal?.aborted) {
+            const content = (value) => withoutAutomaticSearch(String(value)) + (block ? '\n\n' + block : '');
             if (typeof body.text === 'string') body.text = content(body.text);
-            if (latest?.role === 'user') latest.content = content(latest.content);
-            if (!page.keepWebSearch) body.webSearch = false;
+            if (latest?.role === 'user' && typeof latest.content === 'string') latest.content = content(latest.content);
+            if (latest?.role === 'user' && Array.isArray(latest.content)) {
+              const parts = latest.content.filter(part => typeof part?.text === 'string');
+              for (const part of parts) part.text = withoutAutomaticSearch(part.text);
+              if (parts.length) parts.at(-1).text = content(parts.at(-1).text);
+            }
+            if (suppress) body.webSearch = false;
             rewritten = { ...init, body: JSON.stringify(body) };
           }
         }
