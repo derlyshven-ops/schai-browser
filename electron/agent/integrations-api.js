@@ -73,8 +73,24 @@ async function apiFetch(path, { method = 'GET', accessToken, body } = {}) {
 }
 
 async function metrikaStatus(userDataPath, helpers = {}) {
-  const { accessToken } = await withAuth(userDataPath, helpers.listWebContents);
-  return apiFetch('/api/metrika/status', { accessToken });
+  const { accessToken } = await withAuth(userDataPath, helpers);
+  const status = await apiFetch('/api/metrika/status', { accessToken });
+  if (status?.ok === false || typeof status?.connected !== 'boolean' ||
+      ('needsReconnect' in status && typeof status.needsReconnect !== 'boolean')) {
+    throw new Error('Не удалось определить статус подключения Яндекс.Метрики.');
+  }
+  // Сервер может хранить токен, который уже требует повторной авторизации.
+  return { ...status, connected: status.connected && !status.needsReconnect };
+}
+
+function formatMetrikaStatus(status) {
+  const counter = status?.counterName || status?.counterId || status?.counter_id;
+  const suffix = counter ? ` · счётчик ${counter}` : '';
+  if (status?.needsReconnect) {
+    return `Яндекс.Метрика требует повторной авторизации${suffix}. Отчёты недоступны. Переподключите её на schai.ru → Личный помощник → Метрика.`;
+  }
+  if (status?.connected) return `Яндекс.Метрика подключена${suffix}`;
+  return 'Яндекс.Метрика не подключена. Подключите на schai.ru → Личный помощник → Метрика.';
 }
 
 async function metrikaCounters(userDataPath, helpers = {}) {
@@ -338,6 +354,7 @@ function formatMetrikaQuery(result) {
 
 module.exports = {
   metrikaStatus,
+  formatMetrikaStatus,
   metrikaCounters,
   metrikaQuery,
   metrikaManage,

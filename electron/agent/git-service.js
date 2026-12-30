@@ -92,11 +92,12 @@ async function log(workspace, limit = 20) {
   return { ok: out.ok, root, commits, error: out.ok ? null : out.stderr };
 }
 
-async function createPr(workspace, { title, body = '', base } = {}) {
+async function createPr(workspace, { title, body = '', base, head } = {}) {
   const root = findGitRoot(workspace);
   if (!root) return { ok: false, error: 'NOT_A_GIT_REPO' };
   const args = ['pr', 'create', '--title', String(title || 'Update'), '--body', String(body || '')];
   if (base) args.push('--base', String(base));
+  if (head) args.push('--head', String(head));
   try {
     const { stdout, stderr } = await execFileAsync('gh', args, {
       cwd: root,

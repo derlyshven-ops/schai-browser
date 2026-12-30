@@ -27,7 +27,7 @@ const { PLUGINS, PLUGIN_TOOLS, pluginSettings, openAgentPlugins } = require('./a
 const { readTeamBoard, runTeamReview, boardSummary, boardReport, teamEngineId } = require('./team-review');
 const delegat = require('./delegat');
 const { prepareSiteChatTurn } = require('./site-capabilities');
-const { googleStatus } = require('./integrations-api');
+const { googleStatus, formatMetrikaStatus } = require('./integrations-api');
 const { browserPageText, browserScreenshot, setAgentVisionLive } = require('../browser/page-agent');
 const {
   normalizeToolProfile,
@@ -1180,11 +1180,22 @@ function needsSiteOrchestrator(text) {
   );
 }
 
+const metrikaReportTools = new Set(['metrika_query', 'assistant_briefing']);
+
+function metrikaStatusOnly(text) {
+  return /метрик|metrika/iu.test(text) &&
+    (/не\s+(?:запрашивай|получай|показывай|делай|строй|выгружай)\s+(?:сами\s+)?отч[её]т/iu.test(text) ||
+      /отч[её]т[а-яё]*\s+не\s+(?:запрашивай|получай|показывай|делай|строй|выгружай)|без\s+отч[её]т/iu.test(text));
+}
+
 function localPlanUnfiltered(userText, history) {
   const text = userText.toLowerCase().trim();
 
   const simpleWrite = simpleSingleFileWritePlan(userText);
   if (simpleWrite) return simpleWrite;
+  if (metrikaStatusOnly(text) || (/метрик|metrika/.test(text) && /статус подключения|какой сч[её]тчик выбран/.test(text))) {
+    return [{ tool: 'metrika_status', args: {} }];
+  }
   if (looksLikeHardwareIdentityTask(userText, history)) {
     return [{ tool: 'system_info', args: {} }];
   }
@@ -1531,7 +1542,8 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
     step = { ...step, tool: normalized.tool, args: normalized.args || {} };
   }
-  if ((ctx.pagePlan && !BROWSER_TOOLS.has(step.tool) && step.tool !== "ask_user") ||
+  if ((metrikaReportTools.has(step.tool) && metrikaStatusOnly(ctx.text)) ||
+      (ctx.pagePlan && !BROWSER_TOOLS.has(step.tool) && step.tool !== "ask_user") ||
       !isToolAllowed(ctx.toolProfile, step.tool) ||
       (ctx.sidebarFallback && !isSidebarToolAllowed(step.tool, ctx.canControlPage?.())) ||
       (ctx.canControlPage?.() === false && (PAGE_ACTION_TOOLS.has(step.tool) || step.tool === 'open_url'))) {
@@ -2792,8 +2804,7 @@ async function integrationsStatusLine(ctx) {
   ]);
   const parts = [];
   if (d) parts.push('Корпоративный портал подключён (бот-делегат) → corp_ask: данные и поручения компании; ты ведёшь цепочку дальше сам');
-  if (m?.connected) parts.push(`Яндекс.Метрика подключена (счётчик «${m.counterName || m.counterId || ''}») → metrika_query`);
-  else if (m) parts.push('Яндекс.Метрика не подключена (пользователь может подключить на schai.ru → Личный помощник)');
+  if (m) parts.push(formatMetrikaStatus(m) + (m.connected && !m.needsReconnect ? ' → metrika_query' : ''));
   if (g?.connected || g?.ok) parts.push(`Google подключён (${g.email || 'аккаунт'}) → google_docs / assistant_briefing`);
   else if (g) parts.push('Google не подключён');
   integrationsCache = { at: Date.now(), line: parts.join('; ') };
@@ -2928,6 +2939,10 @@ async function runApiAgent(ctx, selection) {
       : '',
   ].filter(Boolean);
 
+  // Запрос статуса требует свежего результата инструмента, а не строку из кеша.
+  const checkMetrika = /метрик|metrika/iu.test(ctx.text) &&
+    /статус|подключ|авторизац|доступ|сч[её]тчик|oauth/iu.test(ctx.text);
+  const statusOnly = metrikaStatusOnly(ctx.text);
   const environment = {
       os: osLabel(),
       date: localAgentDate(),
@@ -2936,10 +2951,11 @@ async function runApiAgent(ctx, selection) {
         ? `${ctx.project.name} [${ctx.project.type === 'ssh' ? `SSH hostId=${ctx.project.hostId} path=${ctx.project.remotePath || '.'}` : ctx.project.path || ''}]`
         : '',
       activeTab: ctx.planOnly || (pagePlan && !pagePlan.target) ? '' : activeTabLine(ctx),
-      integrations: !pagePlan && !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
+      integrations: !checkMetrika && !statusOnly && !pagePlan && !ctx.planOnly && !ctx.sidebarFallback && tokens.access_token ? await integrationsStatusLine(ctx) : '',
       model: `${modelInfo.label} (${modelInfo.id})`,
   };
   const profileDefinitions = profileToolDefs(ctx.toolProfile).filter((tool) =>
+    (!statusOnly || !metrikaReportTools.has(tool.name)) &&
     (!pagePlan || BROWSER_TOOLS.has(tool.name) || tool.name === "ask_user") &&
     (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
     (ctx.canControlPage?.() !== false || (!PAGE_ACTION_TOOLS.has(tool.name) && tool.name !== 'open_url'))

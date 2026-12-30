@@ -1053,13 +1053,14 @@ function toolDefs() {
     },
     {
       name: 'git_pr',
-      description: 'Создать PR через gh pr create',
+      description: 'Создать Pull Request через gh pr create. Передай исходную ветку в head, целевую в base. После отказа не повторяй запрос и не используй другие способы публикации.',
       parameters: {
         type: 'object',
         properties: {
           title: { type: 'string' },
           body: { type: 'string' },
-          base: { type: 'string' },
+          head: { type: 'string', description: 'Исходная ветка, по умолчанию текущая' },
+          base: { type: 'string', description: 'Целевая ветка, по умолчанию ветка репозитория' },
         },
         required: ['title'],
       },
@@ -1663,14 +1664,14 @@ function toolDefs() {
       name: 'metrika_query',
       description:
         'Отчёт Яндекс.Метрики (счётчик пользователя на schai.ru). Несколько метрик за один вызов — через запятую: ' +
-        'metric="visits,users,pageviews,bounceRate,avgVisitDuration". Один период на вызов. ' +
+        'metric="visits,users,pageviews,bounceRate,avgDuration". Один период на вызов. ' +
         'Результат: total по каждой метрике (и rows при groupBy). Для таблицы «7 дней + 30 дней» нужно ровно 2 вызова.',
       parameters: {
         type: 'object',
         properties: {
           metric: {
             type: 'string',
-            description: 'visits | users | pageviews | bounceRate | avgVisitDuration — список через запятую',
+            description: 'visits | users | pageviews | bounceRate | avgDuration (средняя длительность в секундах) — список через запятую',
           },
           period: {
             type: 'string',
@@ -2457,6 +2458,7 @@ async function executeTool(name, args, ctx) {
       return gitService.createPr(workspace, {
         title: args.title,
         body: args.body,
+        head: args.head,
         base: args.base,
       });
     case 'checkpoint_restore':
@@ -3405,6 +3407,8 @@ async function executeTool(name, args, ctx) {
       const metrics = String(args.metric || 'visits')
         .split(/[,;\s]+/)
         .map((m) => m.trim())
+        // Имена из прежней схемы браузера и Stat API должны попасть в один запрос.
+        .map((m) => /^avgVisitDuration(?:Seconds)?$/i.test(m) ? 'avgDuration' : m)
         .filter(Boolean);
       const unique = [...new Set(metrics)].slice(0, 8);
       if (unique.length <= 1) {
@@ -3644,7 +3648,7 @@ function permissionPrompt(name, args, diff) {
     case 'git_pr':
       return {
         title: 'Schai хочет создать Pull Request',
-        detail: `Title: ${args.title}\n${args.body || ''}`,
+        detail: `Исходная ветка: ${args.head || 'текущая'}\nЦелевая ветка: ${args.base || 'по умолчанию'}\nЗаголовок: ${args.title}\n${args.body || ''}`,
       };
     case 'checkpoint_restore':
       return {
@@ -3964,14 +3968,7 @@ function summarizeToolResult(name, result) {
   }
   if (name === 'metrika_query') return integrations.formatMetrikaQuery(result);
   if (name === 'metrika_status') {
-    if (result?.connected) {
-      return `Яндекс.Метрика подключена${
-        result.counterName || result.counter_id
-          ? ` · счётчик ${result.counterName || result.counter_id}`
-          : ''
-      }`;
-    }
-    return 'Яндекс.Метрика не подключена. Подключите на schai.ru → Личный помощник → Метрика.';
+    return integrations.formatMetrikaStatus(result);
   }
   if (name === 'google_status') {
     if (result?.connected && !result?.needsReconnect) {

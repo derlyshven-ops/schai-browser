@@ -59,6 +59,7 @@ function isSecretRead(tool, args = {}) {
 
 function isDangerousStep(tool, args = {}) {
   const name = String(tool || '');
+  if (name === 'git_pr') return true;
   if (DELETE_TOOLS.test(name)) return true;
   if (isSecretRead(name, args)) return true;
   const cmd = [args.command, ...(Array.isArray(args.args) ? args.args : []), args.shell, args.script, args.cmd, name === 'write_stdin' ? args.chars : null]

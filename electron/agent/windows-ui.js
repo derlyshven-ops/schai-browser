@@ -35,7 +35,15 @@ const aliases = new Map([['блокнот', 'notepad'], ['калькулятор
 
 function windowsController(send, ask) {
   return async function runWindowsUi(name, args, ctx) {
-    const state = ctx.windowsUi ??= { windows: new Map(), approved: new Set(), refs: new Map() };
+    const state = ctx.windowsUi ??= { windows: new Map(), approved: new Set(), refs: new Map(), generation: 0 };
+    const invalidate = () => {
+      state.refs.clear();
+      return ++state.generation;
+    };
+    const checkCurrent = generation => {
+      ctx.signal?.throwIfAborted();
+      if (state.denied || state.generation !== generation) throw Error('Снимок устарел. Нужен свежий ref из win_snapshot.');
+    };
     const call = params => {
       ctx.signal?.throwIfAborted();
       return send(params, ctx.signal);
@@ -46,15 +54,16 @@ function windowsController(send, ask) {
       ctx.signal?.throwIfAborted();
       if (!ok) {
         state.denied = true;
-        state.refs.clear();
+        invalidate();
         throw new Error('Пользователь запретил действие в Windows. Остановитесь.');
       }
     }
 
     if (state.denied) throw Error('Доступ к приложениям запрещён до следующей задачи.');
     if (name === 'win_apps') {
-      state.refs.clear();
+      const generation = invalidate();
       const { apps } = await call({ action: 'list' });
+      checkCurrent(generation);
       state.windows = new Map(apps.map(w => [randomUUID(), w]));
       return { apps: [...state.windows].map(([windowId, w]) => ({ windowId, name: w.name, pid: w.pid, ...(w.hung?{hung:true}:{}) })) };
     }
@@ -63,7 +72,7 @@ function windowsController(send, ask) {
       const query = String(args.app || '').trim().replace(/\.exe$/i, '');
       const action = args.action || 'start';
       if (!query || !['start', 'focus', 'quit', 'restart', 'force_quit'].includes(action)) throw Error('Проверьте название и действие.');
-      state.refs.clear();
+      const generation = invalidate();
       const key = query.toLowerCase();
       const { apps } = await call({ action: 'list' });
       const matches = apps.filter(w => [key, aliases.get(key)].includes(w.name.toLowerCase()));
@@ -77,20 +86,23 @@ function windowsController(send, ask) {
       const appPath = selected?.path || (op === 'start' && (await call({ action: 'resolve', query })).path);
       if (!appPath) return { found: false, error: 'Приложение недоступно. Откройте его вручную и вызовите win_apps.' };
       await confirm(labels.get(op) + ' в Windows', appPath + (op==='force_quit'?'\nВсе окна процесса будут закрыты. Несохранённые данные будут потеряны.':'') + (selected ? '\nPID ' + selected.pid : ''));
+      checkCurrent(generation);
       const result = await call({ action: op, identity: selected?.identity, query, path: appPath });
       if (op === 'focus' && !result.focused) throw Error('Windows не разрешила вывести окно на передний план.');
       return { found: true, appName: selected?.name || query, action: op, ...result };
     }
 
     if (name === 'win_snapshot') {
-      state.refs.clear();
+      const generation = invalidate();
       const w = state.windows.get(args.windowId);
       if (!w) throw Error('Выберите окно из win_apps.');
       if (!state.approved.has(w.identity)) {
         await confirm('Разрешить чтение окна Windows?', w.path + '\nPID ' + w.pid +
           '\nТекст и элементы этого окна могут быть отправлены выбранной модели в рамках этой задачи.');
       }
+      checkCurrent(generation);
       const result = await call({ action: 'snapshot', identity: w.identity });
+      checkCurrent(generation);
       state.approved.add(w.identity);
       return { app: w.name, pid: w.pid, truncated: result.truncated, nodes: result.nodes.map(({ target, actions, role, label, value }) => {
         const ref = randomUUID();
@@ -102,13 +114,14 @@ function windowsController(send, ask) {
     const { action, text } = args;
     const entry = state.refs.get(args.ref);
     if (name !== 'win_action' || !entry?.actions.includes(action)) throw Error('Нужны свежий ref и действие из win_snapshot.');
-    state.refs.clear();
+    const generation = invalidate();
     if (action === 'set_text' && (typeof text !== 'string' || text.length > 1000 || text.includes('\0')))
       throw Error('Введите строку до 1000 символов.');
     const { w, target, role, label } = entry;
     await confirm('Schai хочет выполнить действие в Windows', [
       w.path, 'PID ' + w.pid, role + ' · ' + label, labels.get(action), action === 'set_text' ? JSON.stringify(text) : '',
     ].join('\n'));
+    checkCurrent(generation);
     const result = await call({ action, identity: w.identity, target, ...(action === 'set_text' ? { text } : {}) });
     return { app: w.name, ...result };
   };
