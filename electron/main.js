@@ -68,12 +68,6 @@ const {
   wantsExternalSearch,
 } = require('./browser/page-read-intent');
 const { isAgentPanelOrigin } = require('./agent-panel-origin');
-const { CHANNELS: DIRECTOR_CHANNELS, PAGE_URL: DIRECTOR_PAGE, findDirectorTab, isDirectorRoute, directorLaunchTarget, trustedDirectorSender } = require('./director/contract');
-const { createDirectorService } = require('./director/service');
-const directorChannelSet = new Set(Object.values(DIRECTOR_CHANNELS));
-const {registerPortrait} = require('./director/portrait-window');
-let portraitStudio;
-let directorService = null;
 const browserData = require('./browser-data');
 const sessionTabs = require('./session-tabs');
 const spellRu = require('./spell-ru');
@@ -498,7 +492,6 @@ try {
 
 /** Pending file/URL targets until the main window is ready. */
 let pendingOpenTargets = [];
-let sessionTabsReady = false;
 
 function isLaunchTargetArg(arg) {
   const a = String(arg || '').trim();
@@ -534,31 +527,6 @@ function collectLaunchTargets(argv = process.argv) {
   return out;
 }
 
-// Only the trusted, regular Schai tab can request a local render.
-let directorOpening = null;
-let activationOrder = 0;
-async function openDirectorTab() {
-  if (directorOpening) return directorOpening;
-  directorOpening = (async () => {
-    const existing = findDirectorTab(tabs.values());
-    if (existing) {
-      switchTab(existing.id);
-      return existing.id;
-    }
-    if (urlNeedsAutoMask(DIRECTOR_PAGE, loadConfig(userData()).mask)) {
-      const choice = await dialog.showMessageBox(mainWindow, {
-        type: 'question', buttons: ['Отмена', 'Открыть обычную вкладку'],
-        defaultId: 0, cancelId: 0, noLink: true,
-        message: 'Открыть «Blender» без «Маски»?',
-        detail: 'Для schai.ru включена «Авто-Маска». Рендер доступен только в обычной вкладке с вашим основным профилем. Настройки других вкладок сохранятся.',
-      });
-      if (choice.response !== 1) return null;
-    }
-    return createTab(DIRECTOR_PAGE, { activate: true, skipAutoMask: true });
-  })();
-  try { return await directorOpening; } finally { directorOpening = null; }
-}
-
 function queueOrOpenTargets(targets) {
   const list = (Array.isArray(targets) ? targets : [targets])
     .map((t) => String(t || '').trim())
@@ -569,14 +537,7 @@ function queueOrOpenTargets(targets) {
     return;
   }
   for (const url of list) {
-    const target = directorLaunchTarget(url);
-    if (target === DIRECTOR_PAGE) {
-      if (!sessionTabsReady) {
-        if (!pendingOpenTargets.includes(DIRECTOR_PAGE)) pendingOpenTargets.push(DIRECTOR_PAGE);
-        continue;
-      }
-      void openDirectorTab().catch(() => pushChatEvent({ type: 'status', content: 'Не удалось открыть «Blender».' }));
-    } else void createTab(target, { activate: true });
+    void createTab(url, { activate: true });
   }
   try {
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -5194,7 +5155,6 @@ function attachTabEvents(tab) {
       tab.chatContextNavigation = (tab.chatContextNavigation || 0) + 1;
       tab.offlineDialogFor = '';
       tab.pendingUrl = String(event?.url || url || '');
-      if (tab.pendingUrl !== DIRECTOR_PAGE) tab.directorStarting = false;
       syncAuthUserAgent(wc, tab.pendingUrl);
     }
     if (!main || tab.isNtp || tab.isSystemAgent) return;
@@ -5230,13 +5190,7 @@ function attachTabEvents(tab) {
     markTabLoadStopped(tab);
   });
   wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (isMainFrame !== false) {
-      if (validatedURL === DIRECTOR_PAGE && Number(errorCode) !== -3) {
-        tab.directorStarting = false;
-        tab.directorFailed = true;
-      }
-      markTabLoadStopped(tab);
-    }
+    if (isMainFrame !== false) markTabLoadStopped(tab);
     if (captureClaudeIdentity(validatedURL, wc)) return;
     // ERR_UNKNOWN_URL_SCHEME: app link from an iframe or without will-navigate.
     if (Number(errorCode) === -302 && externalProtocol.isExternalAppProtocol(validatedURL)) {
@@ -5272,14 +5226,7 @@ function attachTabEvents(tab) {
       });
     }
   });
-  wc.on('did-navigate', (event, url, status) => {
-    // Only a successful full document load can supply the editor's preload.
-    // HTTP error pages can commit at the same URL. Never reuse them as scenes.
-    const director = isDirectorRoute(url ?? event?.url);
-    const responseCode = Number(status ?? event?.httpResponseCode);
-    tab.directorFailed = director && responseCode >= 400;
-    tab.directorDocumentId = director && !tab.directorFailed ? wc.id : null;
-    tab.directorStarting = false;
+  wc.on('did-navigate', (_e, url) => {
     try {
       pageControl.invalidateRefs(wc);
       void invalidatePageAgentRefs(wc);
@@ -5776,8 +5723,7 @@ async function createTab(
       showBlockedInterstitial(tab, targetUrl, blockedGate.verdict);
     } else {
       syncAuthUserAgent(view.webContents, targetUrl);
-      if (targetUrl === DIRECTOR_PAGE) void loadDirectorPage(tab, view.webContents);
-      else view.webContents.loadURL(targetUrl);
+      view.webContents.loadURL(targetUrl);
     }
   }
 
@@ -8690,7 +8636,6 @@ async function restoreSessionTabs() {
     }
   } finally {
     restoringTabs = false;
-    sessionTabsReady = true;
     flushPendingOpenTargets();
     persistOpenTabs();
   }
@@ -8727,26 +8672,6 @@ function ensureTabView(tab) {
   return view;
 }
 
-async function loadDirectorPage(tab, wc, restored = false) {
-  tab.directorStarting = true;
-  try {
-    if (restored) {
-      const gate = await guardNavigation(DIRECTOR_PAGE);
-      if (liveWebContents(tab) !== wc || !tab.directorStarting || tab._closing) return;
-      if (!gate.ok || gate.blocked) {
-        tab.directorFailed = true;
-        if (gate.blocked) showBlockedInterstitial(tab, DIRECTOR_PAGE, gate.verdict);
-        return;
-      }
-    }
-    await wc.loadURL(DIRECTOR_PAGE);
-  } catch (_) {
-    if (tab.directorStarting) tab.directorFailed = true;
-  } finally {
-    tab.directorStarting = false;
-  }
-}
-
 function hydrateDeferredTab(tab) {
   if (!tab?.deferredUrl) return;
   const next = String(tab.deferredUrl || '');
@@ -8755,7 +8680,6 @@ function hydrateDeferredTab(tab) {
   const view = ensureTabView(tab);
   const wc = view?.webContents;
   if (!wc) return;
-  if (next === DIRECTOR_PAGE) return loadDirectorPage(tab, wc, true);
   return (async () => {
     try {
       const gate = await guardNavigation(next);
@@ -8798,7 +8722,6 @@ function switchTab(id) {
     }
   }
   activeTabId = id;
-  tabs.get(id).lastActivation = ++activationOrder;
   layout();
   emitState();
   const tab = tabs.get(id);
@@ -9319,7 +9242,6 @@ async function runChatMessage(
 
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return;
-  sessionTabsReady = false;
   try {
     const cfg = loadConfig(userData());
     if (cfg.agentWidth) agentWidth = Math.max(280, Math.min(720, Number(cfg.agentWidth) || AGENT_WIDTH_DEFAULT));
@@ -10032,10 +9954,6 @@ function registerIpc() {
   // Default-deny IPC: privileged channels are callable only by the trusted
   // shell renderer. Website and NTP channels get narrow, explicit access.
   const rawHandle = ipcMain.handle.bind(ipcMain);
-  portraitStudio = registerPortrait({
-    handle:rawHandle, isAgent:e=>!!senderTab(e)?.isSystemAgent, openCharacter:openDirectorTab,
-    getMain:()=>mainWindow, e2e:E2E_HIDDEN_WINDOW,
-  });
   const pageChannels = new Set([
     'schai:pw-offer',
     'schai:pw-autofill',
@@ -10169,30 +10087,8 @@ function registerIpc() {
     if (/claude\.ai/i.test(url)) return true;
     return !url;
   };
-  const authorizeDirector = (event, active = false) => trustedDirectorSender(event, senderTab(event), activeTabId, active);
-  directorService = createDirectorService({
-    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
-    scriptPath: app.isPackaged ? path.join(process.resourcesPath, 'director', 'director-scene.py')
-      : path.join(__dirname, 'director', 'director-scene.py'),
-    authorize: authorizeDirector,
-    confirm: async (seconds, signal) => {
-      if (!mainWindow || mainWindow.isDestroyed()) return false;
-      const answer = await dialog.showMessageBox(mainWindow, {
-        type: 'question', title: 'Локальный рендер Schai', signal,
-        buttons: ['Отмена', 'Создать видео'], defaultId: 0, cancelId: 0, noLink: true,
-        message: 'Разрешить Blender создать MP4 на этом компьютере?',
-        detail: `Сцена ${seconds} с. Blender использует ресурсы вашего компьютера. Фотографии и аудио не передаются, видео можно скачать локально.`,
-      });
-      return answer.response === 1;
-    },
-  });
   ipcMain.handle = (channel, listener) =>
     rawHandle(channel, async (event, ...args) => {
-      // The Director bridge is separate and always denied outside its exact top-level route.
-      if (directorChannelSet.has(channel)) {
-        if (!authorizeDirector(event, channel === DIRECTOR_CHANNELS.render)) throw new Error('Forbidden Director IPC');
-        return listener(event, ...args);
-      }
       const fromShell = !!mainWindow && event.sender === mainWindow.webContents;
       const fromVpnPanel =
         !!vpnPanelWin &&
@@ -10229,10 +10125,6 @@ function registerIpc() {
       if (!allowed) throw new Error(`Forbidden IPC channel: ${channel}`);
       return listener(event, ...args);
     });
-
-  ipcMain.handle(DIRECTOR_CHANNELS.capability, () => directorService.capability());
-  ipcMain.handle(DIRECTOR_CHANNELS.render, (event, project) => directorService.render(event, project));
-  ipcMain.handle(DIRECTOR_CHANNELS.cancel, (event) => directorService.cancel(event));
 
   ipcMain.handle('schai:claim-welcome', (event) => {
     if (!welcomePending || event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return false;
@@ -10863,10 +10755,6 @@ function registerIpc() {
     const url = String(payload.url || '').trim();
     if (!url) throw new Error('Нужен URL');
     if (!/^(https?:|file:)/i.test(url)) throw new Error('Только http(s) или file://');
-    if (url === DIRECTOR_PAGE && !payload.devtools) {
-      const tabId = await openDirectorTab();
-      return { ok: !!tabId, tabId, url };
-    }
     const id = await createTab(url);
     const tab = tabs.get(id);
     if (payload.devtools && tab) openDevToolsForTab(tab);
@@ -13216,21 +13104,7 @@ if (gotTheLock) app.whenReady().then(async () => {
 app.on('will-quit', () => { void updater.installStagedOnQuit(); });
 
 let closingTerminals = false;
-let closingDirector = false;
 app.on('before-quit', event => {
-  if (closingDirector) return event.preventDefault();
-  if (portraitStudio?.active()) {
-    event.preventDefault();
-    closingDirector = true;
-    void portraitStudio.shutdown().catch(()=>{}).finally(() => { closingDirector = false; setImmediate(() => app.quit()); });
-    return;
-  }
-  if (directorService?.hasActive()) {
-    event.preventDefault();
-    closingDirector = true;
-    void directorService.shutdown().finally(() => { closingDirector = false; setImmediate(() => app.quit()); });
-    return;
-  }
   try { require('./agent/automation').get(userData()).stop(); } catch {}
   isQuitting = true;
   const terminals = require('./agent/terminal-sessions');

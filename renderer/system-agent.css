@@ -1860,18 +1860,6 @@ body > .app { flex: 1 1 auto; min-height: 0; height: calc(100% - var(--topbar-h)
 .rail-section-label { font-size: 10.5px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted-2); }
 .rail .chat-list > * { border-radius: 9px; }
 .rail-foot .btn-ghost { width: 100%; }
-.rail-foot .director-entry {
-  display: inline-flex; gap: 7px; justify-content: center; align-items: center;
-  background: var(--accent-soft); color: var(--text);
-  border-color: color-mix(in srgb, var(--brand) 42%, var(--line));
-}
-.director-entry svg { color: var(--brand); }
-.director-entry span {
-  font-size: 10px; line-height: 15px; padding: 0 4px; font-weight: 750;
-  border: 1px solid var(--line-strong); border-radius: 5px;
-}
-.director-entry:hover { border-color: var(--brand); }
-[data-director-open]:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 @media (max-height: 550px) {
   .rail-foot { gap: 4px; }
   .rail-foot .local-note { display: none; }

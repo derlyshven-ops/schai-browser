@@ -54,7 +54,6 @@ contextBridge.exposeInMainWorld('schaiSystem', {
   setApproval: (mode) => ipcRenderer.invoke('schai:system-set-approval', mode),
   setApiKey: (apiKey) => ipcRenderer.invoke('schai:system-set-api-key', apiKey),
   clearApiKey: () => ipcRenderer.invoke('schai:system-clear-api-key'),
-  openDirector: () => ipcRenderer.invoke('schai:portrait-open'),
   openInBrowser: (payload) => ipcRenderer.invoke('schai:system-open-browser', payload || {}),
   listConversations: (payload) =>
     ipcRenderer.invoke('schai:system-conversations', payload || {}),

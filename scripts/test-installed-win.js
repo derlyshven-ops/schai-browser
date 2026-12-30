@@ -174,11 +174,9 @@ async function test() {
     console.log('Local agent opened');
     await sleep(1500);
     await agent('agentReady.then(()=>true)');
-    assert(await agent(`typeof window.schaiSystem.openDirector === 'function' &&
-      document.querySelectorAll('[data-director-open]').length === 1 &&
-      document.querySelector('.director-entry').getBoundingClientRect().height > 0 &&
-      !document.querySelector('#agentTargetTab, .rail #clientsOpen, .rail #automationOpen, [data-open-setup]')`),
-      'Director controls and preload');
+    assert(await agent(`!('openDirector' in window.schaiSystem) &&
+      !document.querySelector('[data-director-open], .director-entry, #agentTargetTab, .rail #clientsOpen, .rail #automationOpen, [data-open-setup]')`),
+      'Removed controls and preload API');
     assert(await agent("typeof window.SchaiModelSources?.sync==='function' && document.querySelector('#sourceButton').dataset.source==='schai'"),'Model sources initialized before local agent');
     assert.equal(await agent('window.schaiSystem.platform'), 'win32');
     assert(await agent('window.schaiSystem.listTabs().then(rows=>rows.some(row=>row.title==="Schai local test"))'));

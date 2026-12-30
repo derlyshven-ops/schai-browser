@@ -8,13 +8,7 @@ on:
       - 'electron-builder.win.yml'
       - 'scripts/test-installed-win.js'
       - 'scripts/test-first-visit.js'
-      - 'scripts/test-director-bundle.js'
-      - 'scripts/test-installed-portrait.js'
-      - 'scripts/test-portrait-*.js'
-      - 'renderer/portrait/**'
-      - 'vendor/portrait-voice/**'
-      - 'scripts/prepare-director-runtime.js'
-      - 'electron/director/**'
+      - 'scripts/test-desktop-package.js'
       - 'scripts/test-installed-tab-context.js'
       - 'scripts/browser-flow-fixture.js'
       - 'scripts/page-actions-fixture.js'
@@ -66,7 +60,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test scripts/test-portrait-lifecycle.js scripts/test-portrait-lips.js scripts/test-portrait-motion.js scripts/test-first-visit.js scripts/test-director-local.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
+      - run: node --test scripts/test-first-visit.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
       - run: node scripts/build-win-ui.js --fixture
       - run: node scripts/build-win-ui.js
       - run: node scripts/test-windows-ui.js
@@ -110,17 +104,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows UI failed' }
           node scripts/test-installed-tab-context.js (Join-Path $dest 'Schai.exe') dist-win/windows-tab-context.json
           if ($LASTEXITCODE -ne 0) { throw 'Installed tab context test failed' }
-          node scripts/test-director-bundle.js (Join-Path $dest 'resources')
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged Blender smoke failed' }
-          $blender = Join-Path $dest 'resources\director\Blender\blender.exe'
-          node scripts/test-portrait-export.js $blender
-          if ($LASTEXITCODE -ne 0) { throw 'Local MP4 tests failed' }
-          node scripts/test-portrait-scene.js $blender
-          if ($LASTEXITCODE -ne 0) { throw 'Local scene tests failed' }
-          node scripts/test-portrait-voice.js (Join-Path $dest 'resources') (Join-Path $dest 'Schai.exe')
-          if ($LASTEXITCODE -ne 0) { throw 'Installed voice tests failed' }
-          node scripts/test-installed-portrait.js (Join-Path $dest 'Schai.exe')
-          if ($LASTEXITCODE -ne 0) { throw 'Installed portrait tests failed' }
+          node scripts/test-desktop-package.js (Join-Path $dest 'resources')
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected desktop package contents' }
           Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
       - uses: actions/upload-artifact@v4
         with:

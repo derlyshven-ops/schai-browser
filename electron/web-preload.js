@@ -1731,7 +1731,6 @@ function boot() {
   bootMaskFingerprint();
   bootSchaiBrand();
   exposeSchaiDesktopFlag();
-  try { require('./director/preload').exposeDirectorBridge(); } catch (_) { /* unavailable on ordinary pages */ }
   installClaudeOauthRedirectBridge();
   installListeners();
   try {

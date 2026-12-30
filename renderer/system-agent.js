@@ -2944,19 +2944,6 @@ async function openDroppedPaths(paths) {
   window.__schaiOpenPath = (p) => openDroppedPaths([p]);
 })();
 
-const directorButton = document.querySelector('[data-director-open]');
-directorButton.addEventListener('click', async () => {
-  if (directorButton.disabled) return;
-  directorButton.disabled = true;
-  try {
-    await window.schaiSystem.openDirector();
-  } catch (error) {
-    appendStatus('Не удалось открыть «Blender». ' + (error.message || String(error)));
-  } finally {
-    directorButton.disabled = false;
-  }
-});
-
 document.getElementById('openWebGptBtn').addEventListener('click', () => {
   window.schaiSystem.openInBrowser({ url: SITE_GPT_URL }).catch((error) =>
     appendStatus(error.message || String(error))

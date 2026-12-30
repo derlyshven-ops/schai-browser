@@ -132,6 +132,11 @@ async function test(){
     await until(()=>shell.eval('!document.getElementById("firstVisit").open'),'guest browsing');
     assert.equal(await shell.eval('window.schai.claimWelcome()'),false);
     console.log('PASS first visit, interactive demo, guest access and no second tour',mode);
+    const localChat=await connect(target=>target.url.endsWith('/renderer/system-agent.html'),'Schai GPT');
+    await until(()=>localChat.eval('document.readyState==="complete" && typeof window.schaiSystem?.listTabs==="function"'),'local chat ready');
+    assert.equal(await localChat.eval(`!('openDirector' in window.schaiSystem) &&
+      !document.querySelector('[data-director-open],.director-entry') && !!document.querySelector('#chatList')`),true);
+    console.log('PASS local chat without retired editor',mode);
     // The full-screen Schai GPT tab intentionally has no side panel.
     // Open a regular fixture before requesting a panel, even on a slow startup.
     stage='opening first page';
