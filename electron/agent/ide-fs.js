@@ -108,7 +108,7 @@ async function sftpListDir(userDataPath, hostId, remotePath, ctx = {}) {
   const host = getHost(userDataPath, hostId);
   if (!host) throw new Error('SSH хост не найден');
   const target = String(remotePath || '.').trim() || '.';
-  return sftpList(withSshTrust(host, { userDataPath, ...ctx }), target);
+  return sftpList(withSshTrust(host, { userDataPath, ...ctx }), target, ctx.signal);
 }
 
 async function sftpReadFile(userDataPath, hostId, remotePath, ctx = {}) {

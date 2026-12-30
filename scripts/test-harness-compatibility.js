@@ -83,6 +83,38 @@ test('SSH cancellation before or during connection prevents command execution', 
   assert.equal(exec.mock.callCount(), 0);
 });
 
+test('Cancelling a directory read closes SFTP and ignores late callbacks', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { sftpList } = require('../electron/agent/ssh-client');
+  const connect = mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  const destroy = mock.method(Client.prototype, 'destroy', () => {});
+  let open;
+  let finish;
+  mock.method(Client.prototype, 'sftp', callback => { open = callback; });
+  const readdir = mock.fn((dir, callback) => { finish = callback; });
+  const controller = new AbortController();
+  const list = signal => sftpList({ password: 'fixture' }, '/tmp/orders', signal);
+
+  const opening = list(controller.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(opening, { name: 'AbortError' });
+  open(null, { readdir });
+  await assert.rejects(list(controller.signal), { name: 'AbortError' });
+  assert.equal(readdir.mock.callCount(), 0);
+
+  const second = new AbortController();
+  const reading = list(second.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  open(null, { readdir });
+  await new Promise(resolve => setImmediate(resolve));
+  second.abort();
+  await assert.rejects(reading, { name: 'AbortError' });
+  finish(null, []);
+  assert.equal(connect.mock.callCount(), 2);
+  assert.equal(destroy.mock.callCount(), 2);
+});
+
 test('SSH cancellation sends TERM once and a late exit code cannot turn it into success', async ({ mock }) => {
   const { Client } = require('ssh2');
   const { EventEmitter } = require('node:events');

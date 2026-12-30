@@ -62,6 +62,35 @@ const check = (ok, label) => {
   const final = events.filter((e) => e.type === 'assistant').pop();
   check(!!final && /Готово/.test(final.content), `финальный ответ: «${String(final?.content || '').slice(0, 60)}»`);
 
+  // Другой клиент может обновить файл между двумя чтениями в одном запросе.
+  {
+    const calls = ['sftp_list', 'sftp_read', 'sftp_list', 'sftp_read'];
+    const reads = [];
+    const observations = [];
+    await runAgentLoop(
+      { ...ctx, text: 'Сравни два чтения удалённого отчёта', onEvent: () => {} },
+      { classic: false, modelInfo: { id: 'test', label: 'Test' }, config: { stream: false }, systemPrompt: 'sys' },
+      {
+        askModel: async ({ messages }) => {
+          observations.push(JSON.stringify(messages.at(-1)));
+          const name = calls.shift();
+          const path = name === 'sftp_list' ? '/tmp/orders' : '/tmp/orders/report.txt';
+          return { content: name ? call(name, { hostId: 'fixture', path }) : 'Сравнил отчёты.' };
+        },
+        runToolStep: async ({ step }) => {
+          reads.push(step.tool);
+          const result = step.tool === 'sftp_read'
+            ? { content: reads.length === 2 ? 'Ожидает оплаты' : 'Оплачен' }
+            : { items: [{ name: 'report.txt', bytes: reads.length === 1 ? 15 : 28 }] };
+          return { ...step, result };
+        },
+      },
+    );
+    check(reads.join(',') === 'sftp_list,sftp_read,sftp_list,sftp_read', 'повторное чтение SFTP обращается к серверу');
+    check(observations.some(o => o.includes('Оплачен')) && observations.some(o => o.includes('28')),
+      'модель получила новый статус и размер удалённого файла');
+  }
+
   // Регрессия 0.45.181: на просьбу «сделай» модель сразу отвечает текстом без инструментов —
   // самопроверка обязана сработать и запустить реальные шаги, а не отдать пересказ пользователю.
   {

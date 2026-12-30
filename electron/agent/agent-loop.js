@@ -43,7 +43,9 @@ const TASK_REMINDER_EVERY = 6;
 const MAX_COMPLETION_REVIEWS = 5;
 // Повторный вызов тех же инструментов чтения с теми же аргументами не выполняем заново —
 // отдаём прошлый результат: сеть/система/файл за минуту не меняются, а модель любит перепроверять.
-const CACHEABLE_TOOLS = /^(network_diagnostics|app_diagnostics|system_info|system_diagnostics|process_diagnostics|read_file|list_folder|search_files|sftp_read|sftp_list|read_document|web_fetch|ssh_list_hosts)$/;
+// Состояние на сервере может измениться между чтениями без записи со стороны Schai.
+const LIVE_SFTP_READ = /^(sftp_read|sftp_list)$/;
+const CACHEABLE_TOOLS = /^(network_diagnostics|app_diagnostics|system_info|system_diagnostics|process_diagnostics|read_file|list_folder|search_files|read_document|web_fetch|ssh_list_hosts)$/;
 const DEBUG = process.env.SCHAI_AGENT_DEBUG === '1';
 
 const LOCAL_EXECUTION_TOOLS = new Set([
@@ -1219,7 +1221,7 @@ async function runAgentLoop(ctx, opts, deps) {
       // Keep partial stdout and stderr on unsuccessful commands.
       let payload = out.error ? { error: out.error, ...(issue ? out.result : {}) } : out.result;
       // Even a failing command can have changed the state before it failed.
-      if (!out.cached && !CACHEABLE_TOOLS.test(call.name)) {
+      if (!out.cached && !CACHEABLE_TOOLS.test(call.name) && !LIVE_SFTP_READ.test(call.name)) {
         for (const k of doneOk.keys()) if (CACHEABLE_TOOLS.test(k.split(':')[0])) doneOk.delete(k);
       }
       if (!out.error && !out.cached) {
@@ -1227,7 +1229,7 @@ async function runAgentLoop(ctx, opts, deps) {
         if (/^(browser_switch|browser_control|browser_navigate|browser_fill|browser_type|browser_click|mac_action|win_action|app_control)$/.test(call.name)) {
           for (const k of doneOk.keys()) if (/^(browser_snapshot|browser_page_text|mac_snapshot|win_snapshot|win_apps):/.test(k)) doneOk.delete(k);
         }
-        doneOk.set(key, payload);
+        if (!LIVE_SFTP_READ.test(call.name)) doneOk.set(key, payload);
       }
       if (out.cached) {
         payload = typeof payload === 'object' && payload ? { ...payload, note: '[Повтор: этот же вызов уже выполнялся выше, результат не изменился — не вызывай его снова]' } : payload;
@@ -1299,7 +1301,9 @@ async function runAgentLoop(ctx, opts, deps) {
       if (sameCount >= SAME_CALL_WARN) {
         toolFeedback +=
           `\n[Внимание: вызов ${call.name} с теми же аргументами повторён ${sameCount} раз подряд. ` +
-          'Результат уже известен — смени подход или дай итог пользователю.]';
+          (LIVE_SFTP_READ.test(call.name)
+            ? 'Сравни свежие данные с предыдущими и дай итог, если проверка закончена.]'
+            : 'Результат уже известен — смени подход или дай итог пользователю.]');
       }
       if (defsByName.has('browser_snapshot') && !out.error && !payload?.error && call===calls.at(-1) &&
           /^(browser_switch|browser_navigate|browser_click|browser_control|browser_fill|browser_type)$/.test(call.name) && ctx.helpers?.getActiveTab?.()) {

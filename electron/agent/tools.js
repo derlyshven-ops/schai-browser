@@ -3505,7 +3505,7 @@ async function executeTool(name, args, ctx) {
     case 'sftp_list': {
       const host = getHost(ctx.userDataPath, args.hostId);
       if (!host) throw new Error('SSH хост не найден');
-      return sftpList(withSshTrust(host, ctx), String(args.path || '.'));
+      return sftpList(withSshTrust(host, ctx), String(args.path || '.'), ctx.signal);
     }
     case 'sftp_read': {
       const host = getHost(ctx.userDataPath, args.hostId);

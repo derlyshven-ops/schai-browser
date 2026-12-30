@@ -192,14 +192,21 @@ async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
   }
 }
 
-async function sftpList(hostConfig, remotePath) {
-  const conn = await connect(hostConfig);
+async function sftpList(hostConfig, remotePath, signal) {
+  const conn = await connect(hostConfig, signal);
+  let cancel;
   try {
-    const sftp = await getSftp(conn);
     const target = String(remotePath || '.').trim() || '.';
     const list = await new Promise((resolve, reject) => {
-      sftp.readdir(target, (err, entries) => (err ? reject(err) : resolve(entries || [])));
+      cancel = () => reject(abortError());
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
+      getSftp(conn).then(sftp => {
+        if (signal?.aborted) return;
+        sftp.readdir(target, (err, entries) => (err ? reject(err) : resolve(entries || [])));
+      }).catch(reject);
     });
+    if (signal?.aborted) throw abortError();
     const items = list
       .map((entry) => {
         const attrs = entry.attrs || {};
@@ -225,7 +232,9 @@ async function sftpList(hostConfig, remotePath) {
       });
     return { path: target, root: 'ssh', hostId: hostConfig.id || null, items };
   } finally {
-    conn.end();
+    signal?.removeEventListener('abort', cancel);
+    if (signal?.aborted) conn.destroy();
+    else conn.end();
   }
 }
 
