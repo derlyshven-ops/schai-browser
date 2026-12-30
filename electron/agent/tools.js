@@ -2236,7 +2236,7 @@ async function executeTool(name, args, ctx) {
       if (args.hostId) {
         const host = getHost(ctx.userDataPath, args.hostId);
         if (!host) throw new Error('SSH хост не найден');
-        const remote = await sftpReadBuffer(withSshTrust(host, ctx), targetPath);
+        const remote = await sftpReadBuffer(withSshTrust(host, ctx), targetPath, { signal: ctx.signal });
         const remoteExt = path.extname(targetPath).toLowerCase();
         let doc;
         if (remoteExt === '.pdf' || remoteExt === '.doc' || docReader.RICH_DOC.has(remoteExt)) {
@@ -2376,7 +2376,7 @@ async function executeTool(name, args, ctx) {
       const host = getHost(ctx.userDataPath, args.hostId);
       if (!host) throw new Error('SSH хост не найден');
       const localPath = assertReadablePath(expandUserPath(args.localPath, workspace), workspace);
-      const buf = await readUploadFile(localPath);
+      const buf = await readUploadFile(localPath, ctx.signal);
       return sftpUpload(withSshTrust(host, ctx), String(args.remotePath || ''), buf, { signal: ctx.signal });
     }
     case 'write_file': {
@@ -3511,7 +3511,7 @@ async function executeTool(name, args, ctx) {
       const host = getHost(ctx.userDataPath, args.hostId);
       if (!host) throw new Error('SSH хост не найден');
       return sftpRead(withSshTrust(host, ctx), String(args.path || ''), {
-        offset: args.offset, tail: args.tail,
+        offset: args.offset, tail: args.tail, signal: ctx.signal,
       });
     }
     case 'sftp_write': {

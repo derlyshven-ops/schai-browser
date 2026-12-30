@@ -144,9 +144,9 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
   if (!check) return sftpWrite(host, remotePath, content, { signal });
   let prev = null;
   try {
-    prev = (await sftpReadBuffer(host, remotePath, { maxBytes: 4 * 1024 * 1024 })).buffer;
+    prev = (await sftpReadBuffer(host, remotePath, { maxBytes: 4 * 1024 * 1024, signal })).buffer;
   } catch (error) {
-    if (error.sshRefusal) throw error;
+    if (error.sshRefusal || signal?.aborted) throw error;
     // SFTP status 2 means the file does not exist. Other read errors leave its state unknown.
     if (error.code !== 2 && error.code !== 'ENOENT') {
       throw new Error(`Файл ${remotePath} не изменён: не удалось сохранить резервную копию. ${error.message}`);

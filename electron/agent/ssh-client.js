@@ -10,6 +10,7 @@ const { verifyOrPromptHostKey } = require('./ssh-host-keys');
 const { abortError } = require('./http-fetch');
 const READ_RESULT_MAX_CHARS = 60000;
 const SFTP_UPLOAD_MAX_BYTES = 16 * 1024 * 1024;
+const SFTP_WRITE_CHUNK_BYTES = 128 * 1024;
 
 function loadSsh2() {
   try {
@@ -235,7 +236,7 @@ async function sftpRead(hostConfig, remotePath, opts = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw Error('offset должен быть целым числом от 0.');
   if (opts.tail !== undefined && typeof opts.tail !== 'boolean') throw Error('tail должен быть true или false.');
   if (opts.tail && offset) throw Error('Укажите либо offset, либо tail.');
-  const { buffer, ...file } = await sftpReadBuffer(hostConfig, remotePath, { maxBytes });
+  const { buffer, ...file } = await sftpReadBuffer(hostConfig, remotePath, { maxBytes, signal: opts.signal });
   // Code points keep UTF-8 boundaries intact between successive reads.
   const text = buffer.toString('utf8');
   const chars = Array.from(text);
@@ -319,7 +320,11 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
     const handle = await call('open', tempPath, 'wx', 0o600);
     created = true;
     try {
-      await call('write', handle, buf, 0, buf.length, 0);
+      for (let offset = 0; offset < buf.length; offset += SFTP_WRITE_CHUNK_BYTES) {
+        if (signal?.aborted) throw abortError();
+        const length = Math.min(SFTP_WRITE_CHUNK_BYTES, buf.length - offset);
+        await call('write', handle, buf, offset, length, offset);
+      }
       const staged = await call('fstat', handle);
       if (staged.size !== buf.length) throw new Error('Размер записанного файла не совпадает с ожидаемым.');
       if (previous) {
@@ -372,7 +377,8 @@ async function sftpWrite(hostConfig, remotePath, content, options) {
   return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'), options);
 }
 
-async function readUploadFile(localPath) {
+async function readUploadFile(localPath, signal) {
+  if (signal?.aborted) throw abortError();
   const handle = await fs.promises.open(localPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -382,6 +388,7 @@ async function readUploadFile(localPath) {
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
+      if (signal?.aborted) throw abortError();
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
       if (!bytesRead) break;
       length += bytesRead;
@@ -405,13 +412,19 @@ async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {
 
 async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
   const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : 8 * 1024 * 1024;
-  const conn = await connect(hostConfig);
+  const conn = await connect(hostConfig, opts.signal);
+  let cancel;
   try {
     const sftp = await getSftp(conn);
     const buf = await new Promise((resolve, reject) => {
       const chunks = [];
       let total = 0;
       const stream = sftp.createReadStream(remotePath);
+      cancel = () => {
+        reject(abortError());
+        stream.destroy();
+      };
+      opts.signal?.addEventListener('abort', cancel, { once: true });
       stream.on('data', (c) => {
         total += c.length;
         if (total > maxBytes) {
@@ -424,6 +437,7 @@ async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
       });
       stream.on('error', reject);
       stream.on('end', () => resolve(Buffer.concat(chunks)));
+      if (opts.signal?.aborted) cancel();
     });
     return {
       path: remotePath,
@@ -433,6 +447,7 @@ async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
       size: buf.length,
     };
   } finally {
+    opts.signal?.removeEventListener('abort', cancel);
     conn.end();
   }
 }

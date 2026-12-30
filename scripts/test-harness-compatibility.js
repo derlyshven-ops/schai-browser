@@ -354,24 +354,32 @@ test('SFTP protects concurrent edits and never removes a newly published configu
 
 test('SFTP honours cancellation during staging and distinguishes a refused SSH key after the write', async ({ mock }) => {
   const { Client } = require('ssh2');
-  const { sftpWrite } = require('../electron/agent/ssh-client');
+  const { sftpWrite, sftpUpload, sftpReadBuffer } = require('../electron/agent/ssh-client');
   const { writeRemoteChecked } = require('../electron/agent/config-validate');
   const controller = new AbortController();
   const host = { password: 'fixture' };
   const files = new Map();
+  let bytesSent = 0;
+  let active = controller;
   const sftp = {
     mkdir: (path, attrs, done) => done(),
     rmdir: (path, done) => done(),
     lstat: (file, done) => done(Object.assign(new Error('Missing'), { code: 2 })),
     open: (file, flags, mode, done) => done(null, file),
     write(file, data, offset, length, position, done) {
-      files.set(file, data);
-      controller.abort();
+      bytesSent += length;
+      files.set(file, data.subarray(offset, offset + length));
+      active?.abort();
       done();
     },
     close: (file, done) => done(),
     fstat: (file, done) => done(null, { size: files.get(file).length }),
-    rename: () => assert.fail('A cancelled write must not be published'),
+    rename(file, dest, done) {
+      if (active) assert.fail('A cancelled write must not be published');
+      files.set(dest, files.get(file));
+      files.delete(file);
+      done();
+    },
     unlink(file, done) {
       files.delete(file);
       done();
@@ -382,6 +390,26 @@ test('SFTP honours cancellation during staging and distinguishes a refused SSH k
   mock.method(Client.prototype, 'end', () => {});
   await assert.rejects(sftpWrite(host, '/tmp/order.txt', 'data', { signal: controller.signal }), { name: 'AbortError' });
   assert.equal(files.size, 0);
+
+  active = new AbortController();
+  bytesSent = 0;
+  await assert.rejects(sftpUpload(host, '/tmp/large.bin', Buffer.alloc(512 * 1024), {
+    signal: active.signal,
+  }), { name: 'AbortError' });
+  assert.equal(bytesSent, 128 * 1024);
+  assert.equal(files.size, 0);
+  active = null;
+  await sftpWrite(host, '/tmp/order.txt', 'retry', { signal: new AbortController().signal });
+  assert.equal(files.get('/tmp/order.txt').toString(), 'retry');
+
+  const reader = new AbortController();
+  const stream = new (require('node:stream').PassThrough)();
+  sftp.createReadStream = () => {
+    setImmediate(() => reader.abort());
+    return stream;
+  };
+  await assert.rejects(sftpReadBuffer(host, '/tmp/order.txt', { signal: reader.signal }), { name: 'AbortError' });
+  assert.equal(stream.destroyed, true);
 
   let writes = 0;
   for (const before of [true, false]) {
