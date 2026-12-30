@@ -20,7 +20,7 @@ const toolCatalog=require('./tool-catalog');
  */
 
 const { normalizeAgentToolCall, publicAssistantText } = require('./stream-filter');
-const { osLabel, toolDefs: allToolDefs } = require('./tools');
+const { osLabel, toolDefs: allToolDefs, summarizeToolResult } = require('./tools');
 const { isToolAllowed } = require('./tool-profiles');
 const compaction = require('./compaction');
 const { readNativeCalls, nativeAssistantMessage, projectNativeMessages } = require('./native-tool-calls');
@@ -641,6 +641,22 @@ function clampResult(name, payload) {
   return text;
 }
 
+// A path is a single literal in chat, never a line of markup or a card.
+function chatPath(value) {
+  const text = String(value).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069`]/g,
+    char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+  return '`' + text + '`';
+}
+
+function fileOperationMessage(tool, paths, refused) {
+  const target = tool === 'delete_path'
+    ? { path: chatPath(paths.path) }
+    : { source: chatPath(paths.source), destination: chatPath(paths.destination) };
+  if (!refused) return summarizeToolResult(tool, target);
+  const action = { delete_path: 'удаление', move_path: 'перемещение', copy_path: 'копирование' }[tool];
+  return 'Вы отклонили ' + action + ' ' + (target.path || target.source + ' → ' + target.destination) + '.';
+}
+
 function serializeResult(name, id, payload) {
   return `<tool_result name="${name}" id="${id}">\n${clampResult(name, payload)}\n</tool_result>`;
 }
@@ -1178,12 +1194,13 @@ async function runAgentLoop(ctx, opts, deps) {
       if (out.fileRefusal) {
         emit({ type: 'stream_clear' });
         emit({ type: 'thinking_end' });
-        const content = [...completedFileOps, out.fileRefusal, 'Задача остановлена.'].join('\n');
+        const refusal = fileOperationMessage(call.name, out.fileRefusal, true);
+        const content = [...completedFileOps, refusal, 'Задача остановлена.'].join('\n');
         emit({ type: 'assistant', content });
         return;
       }
       if (!out.error && out.summary && ['move_path', 'copy_path', 'delete_path'].includes(call.name)) {
-        completedFileOps.push(out.summary);
+        completedFileOps.push(fileOperationMessage(call.name, out.result, false));
       }
       // Stop the whole turn, including pending calls and completion checks, on SSH refusal.
       if (out.sshRefusal) {

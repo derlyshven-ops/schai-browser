@@ -1689,12 +1689,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       });
       if (hostScoped) return { error: 'denied', sshRefusal: 'action' };
       if (['move_path', 'copy_path', 'delete_path'].includes(step.tool)) {
-        const { source, destination, path: target } = step.args;
-        const action = step.tool === 'delete_path'
-          ? 'удаление «' + target + '»'
-          : (step.tool === 'copy_path' ? 'копирование' : 'перемещение') +
-            ' «' + source + '» → «' + destination + '»';
-        return { error: 'denied', fileRefusal: 'Вы отклонили ' + action + '.' };
+        return { error: 'denied', fileRefusal: step.args };
       }
       return { error: 'denied' };
     }
