@@ -229,11 +229,46 @@ test('SSH partial failure retains evidence and prompts one independent check wit
   assert.match(answer,/доступен/);
 });
 
-test('do not loop or retry a denial or a conclusive command result',async()=>{
-  for(const first of [{error:'denied'},{result:{code:0}}]){
-    const r=await diagnosticTurn(first,['Связь не подтверждена.']);
-    assert.equal(r.prompts.length,2);
+test('SSH refusal stops before another model call, including pending actions', async () => {
+  for (const error of ['host denied', 'denied']) {
+    const r = await diagnosticTurn({ error }, ['Связь не подтверждена.']);
+    assert.equal(r.prompts.length, 1);
+    assert.equal(r.commands.length, 1);
+    assert.match(r.answer, /Вы отклонили.*Задача остановлена/);
   }
+  const tools = toolDefs().filter(t => ['sftp_write', 'ssh_exec'].includes(t.name));
+  const events = [];
+  const c = ctx('Обнови файл на сервере', []);
+  c.onEvent = event => events.push(event);
+  const seen = [];
+  await runAgentLoop(c, {
+    classic: false, modelInfo: { id: 'cursor/composer-2.5-fast' }, config: {}, systemPrompt: 'test',
+    nativeTools: tools.map(t => ({ type: 'function', function: t })), maxRounds: 4,
+  }, {
+    toolDefs: () => tools,
+    async askModel() {
+      seen.push('model');
+      return { tool_calls: [
+        { id: 'a', type: 'function', function: { name: 'sftp_write', arguments: JSON.stringify({
+          hostId: 'fixture', path: 'sample.txt', content: 'sample',
+        }) } },
+        { id: 'b', type: 'function', function: { name: 'ssh_exec', arguments: JSON.stringify({
+          hostId: 'fixture', command: 'wc -c sample.txt',
+        }) } },
+      ] };
+    },
+    async runToolStep({ step }) {
+      seen.push(step.tool);
+      return { error: 'denied' };
+    },
+  });
+  assert.deepEqual(seen, ['model', 'sftp_write']);
+  assert.match(events.find(e => e.type === 'assistant').content, /Вы отклонили действие по SSH/);
+});
+
+test('do not loop or retry a conclusive command result',async()=>{
+  const success = await diagnosticTurn({result:{code:0}},['Связь не подтверждена.']);
+  assert.equal(success.prompts.length,2);
   const r=await diagnosticTurn({result:{code:28}},['Связь не подтверждена.','Нет данных, связь не подтверждена.']);
   assert.equal(r.prompts.length,3);
   assert.equal(r.commands.length,1);
