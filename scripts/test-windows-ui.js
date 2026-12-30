@@ -7,6 +7,48 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { extractFile } = require('@electron/asar');
 
 
+// Two windows share a PID, process name and field labels. Only a fresh ref
+// from the intended window may change its value.
+async function testTwoWindows(run, consentCount) {
+  const child = spawn(path.resolve('build/SchaiFixture.exe'), ['dual'], { stdio: 'ignore' });
+  const ctx = {};
+  try {
+    let windows = [];
+    for (let i = 0; i < 30 && windows.length < 2; i++) {
+      await sleep(250);
+      windows = (await run('win_apps', {}, ctx)).apps.filter(w => w.pid === child.pid);
+    }
+    assert.equal(windows.length, 2);
+    assert.notEqual(windows[0].windowId, windows[1].windowId);
+    const snapshot = async ({ windowId }) => {
+      const view = await run('win_snapshot', { windowId }, ctx);
+      assert.equal(view.pid, child.pid);
+      assert.equal(view.windowId, windowId);
+      const edit = view.nodes.find(n => n.label === 'Message' && n.actions.includes('set_text'));
+      assert(edit, 'Missing editable Message field');
+      return { windowId, ...edit };
+    };
+    const prompts = consentCount();
+    const initial = [];
+    for (const window of windows) initial.push(await snapshot(window));
+    const target = initial.find(n => n.value === 'Заказ А-702');
+    const other = initial.find(n => n.value === 'Заказ Б-401');
+    assert(target && other);
+    await assert.rejects(run('win_action', { ref: initial[0].ref, action: 'set_text', text: 'stale' }, ctx), /ref/);
+    const fresh = await snapshot(target);
+    assert.equal(fresh.value, target.value);
+    const changed = await run('win_action', { ref: fresh.ref, action: 'set_text', text: 'Заказ А-702 принят' }, ctx);
+    assert.equal(changed.windowId, target.windowId);
+    assert.equal(changed.pid, child.pid);
+    assert.equal((await snapshot(target)).value, 'Заказ А-702 принят');
+    assert.equal((await snapshot(other)).value, 'Заказ Б-401');
+    assert.equal(consentCount() - prompts, 3);
+    console.log('PASS two Windows with one PID: independent consent, stale ref rejected, only target changed');
+  } finally {
+    child.kill();
+  }
+}
+
 async function test() {
   const resources = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve('build');
   const binary = 'schai-windows-ui.exe';
@@ -118,5 +160,6 @@ async function test() {
     console.log('PASS start and restart Notepad');
     console.log('PASS Windows UI Automation: window, consent, password exclusion, Unicode, button, menu, stale refs, quit');
   } finally { child.kill(); }
+  await testTwoWindows(run, () => prompts);
 }
 test().catch(e => { console.error(e); process.exitCode = 1; });

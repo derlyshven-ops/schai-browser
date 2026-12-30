@@ -97,7 +97,8 @@ function windowsController(send, ask) {
 
     if (name === 'win_snapshot') {
       const generation = invalidate();
-      const w = state.windows.get(args.windowId);
+      const { windowId } = args;
+      const w = state.windows.get(windowId);
       if (!w) throw Error('Выберите окно из win_apps.');
       if (!state.approved.has(w.identity)) {
         await confirm('Разрешить чтение окна Windows?', w.path + '\nPID ' + w.pid +
@@ -107,9 +108,9 @@ function windowsController(send, ask) {
       const result = await call({ action: 'snapshot', identity: w.identity });
       checkCurrent(generation);
       state.approved.add(w.identity);
-      return { app: w.name, pid: w.pid, truncated: result.truncated, nodes: result.nodes.map(({ target, actions, role, label, value }) => {
+      return { app: w.name, pid: w.pid, windowId, truncated: result.truncated, nodes: result.nodes.map(({ target, actions, role, label, value }) => {
         const ref = randomUUID();
-        if (actions.length) state.refs.set(ref, { w, target, actions, role, label });
+        if (actions.length) state.refs.set(ref, { w, windowId, target, actions, role, label });
         return { ref, actions, role, label, ...(value ? { value } : {}) };
       }) };
     }
@@ -120,13 +121,13 @@ function windowsController(send, ask) {
     const generation = invalidate();
     if (action === 'set_text' && (typeof text !== 'string' || text.length > 1000 || text.includes('\0')))
       throw Error('Введите строку до 1000 символов.');
-    const { w, target, role, label } = entry;
+    const { w, windowId, target, role, label } = entry;
     await confirm('Schai хочет выполнить действие в Windows', [
       w.path, 'PID ' + w.pid, role + ' · ' + label, labels.get(action), action === 'set_text' ? JSON.stringify(text) : '',
     ].join('\n'));
     checkCurrent(generation);
     const result = await call({ action, identity: w.identity, target, ...(action === 'set_text' ? { text } : {}) });
-    return { app: w.name, ...result };
+    return { app: w.name, pid: w.pid, windowId, ...result };
   };
 }
 
