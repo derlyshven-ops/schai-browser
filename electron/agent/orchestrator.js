@@ -372,8 +372,9 @@ function toolsPromptBlock(profile) {
     'Генерация: картинки → generate_image(prompt), видео → generate_video(prompt, duration 4|6|8). ' +
     'Это те же /api/skills/image|video, что на сайте. Музыку НЕ генерируй (недоступна).\n' +
     'Страница в браузере: browser_snapshot → browser_click/browser_type по ref. Не говори «не могу кликнуть» — действуй.\n' +
-    'macOS (этот Mac): macos_setting(action, enabled). Сейчас action=dock_autohide. ' +
-    '«выключи автоскрытие Dock / сделай сам / выполни» — СРАЗУ macos_setting, не отказывайся и не давай команду в чат.\n' +
+    (process.platform === 'win32' ? '' :
+      'macOS (этот Mac): macos_setting(action, enabled). Сейчас action=dock_autohide. ' +
+      '«выключи автоскрытие Dock / сделай сам / выполни» — СРАЗУ macos_setting, не отказывайся и не давай команду в чат.\n') +
     'Snapshot только для тебя: НЕ выводи пользователю дерево/список элементов страницы. ' +
     'Работай мышкой на открытой вкладке. В чат — короткий итог, что сделал.\n' +
     'Мессенджер / чат (schai.ru/messages и др.): открыл диалог → СРАЗУ browser_type в composer ' +
@@ -386,34 +387,42 @@ function toolsPromptBlock(profile) {
     'Если нужна страница — сначала browser_snapshot (внутри, без списка в чат), потом действие мышкой. ' +
     'После открытия чата следующий шаг ОБЯЗАТЕЛЬНО ввод текста (browser_type), не клики по списку.\n';
 
+  const localSystem = process.platform === 'win32' ? 'компьютер с Windows' : 'Mac';
+  const appDiagnostics = process.platform === 'win32'
+    ? 'Проверка приложения Windows — app_diagnostics с точным именем EXE. Для PID используй process_diagnostics. ' +
+      'Сверь все процессы по PID. Отсутствие процесса в снимке не доказывает, что программа не установлена. ' +
+      'Не запускай приложение при запросе о состоянии.\n'
+    : 'Приложение на этом маке не работает / не запускается / вылетает / зависает: ШАГ 1 — ' +
+    'app_diagnostics с названием как сказал пользователь (опечатки не важны, инструмент найдёт ' +
+    'бандл сам и покажет: запущено ли, отчёты о падениях с причиной, карантин Gatekeeper, подпись, ' +
+    'агенты launchctl, свежий системный лог, место на диске). ШАГ 2 — читай отчёт и копай дальше ' +
+    'через run_terminal. Не спрашивай у пользователя путь к приложению и версию — посмотри сам.\n';
   const systemExtra =
     'Ты IDE-агент НА ЭТОЙ машине, как Cursor: у тебя есть терминал, файлы, сеть и SSH.\n' +
-    'У тебя одновременно ДВЕ независимые рабочие среды: (1) локальный Mac, где запущен Schai — ' +
+    `У тебя одновременно ДВЕ независимые рабочие среды: (1) локальный ${localSystem}, где запущен Schai — ` +
     'run_terminal, network_diagnostics, read_file/write_file, app_control и остальные локальные tools; ' +
     '(2) удалённые серверы — ssh_exec и sftp_*. Активный SSH-проект задаёт сервер и его файлы, но НЕ ' +
-    'лишает тебя доступа к Mac. Если задача связывает Mac и сервер (прокси, туннель, Remote SSH, передача ' +
+    `лишает тебя доступа к локальной машине. Если задача связывает ${localSystem} и сервер (прокси, туннель, Remote SSH, передача ` +
     'файлов), обязательно проверь и выполни нужные действия в ОБЕИХ средах до финального ответа.\n' +
     'Сеть / трафик / прокси / VPN («трафик не идёт», «нет интернета», «не работает прокси»): ' +
     'ШАГ 1 — network_diagnostics (без пароля, отдаёт интерфейсы, маршруты, шлюз, DNS, системный ' +
     'прокси, IP-forwarding, NAT/pf, слушающие порты, внешний IP). ШАГ 2 — читай отчёт и уточняй ' +
     'через run_terminal. Диагностику НЕ надо согласовывать — read-only команды идут без вопросов.\n' +
-    'Приложение на этом маке не работает / не запускается / вылетает / зависает: ШАГ 1 — ' +
-    'app_diagnostics с названием как сказал пользователь (опечатки не важны, инструмент найдёт ' +
-    'бандл сам и покажет: запущено ли, отчёты о падениях с причиной, карантин Gatekeeper, подпись, ' +
-    'агенты launchctl, свежий системный лог, место на диске). ШАГ 2 — читай отчёт и копай дальше ' +
-    'через run_terminal. Не спрашивай у пользователя путь к приложению и версию — посмотри сам.\n' +
+    appDiagnostics +
     'Пользователь просит запустить/открыть приложение — app_control. В коротком продолжении вроде ' +
     '«запусти пожалуйста» бери название приложения из предыдущих сообщений, не заявляй, что памяти нет.\n' +
-    'Какой чип / какой Mac / «Об этом Mac» — сразу system_info. Не отправляй пользователя в меню Apple и не диктуй sysctl: чип уже в результате tool.\n' +
-    'Ресурсы Mac (CPU/RAM/диск/процессы/батарея) — system_diagnostics, слово CPU не является именем приложения. '
-    'CLI, daemon и Homebrew service — process_diagnostics. Буфер обмена — clipboard_read/clipboard_write. ' +
-    'Скриншот всего экрана Mac — desktop_screenshot, не browser_screenshot. ' +
-    'Разделы настроек macOS — open_system_settings. Для файлов используй move_path/copy_path/delete_path, ' +
+    (process.platform === 'win32' ? 'Сведения о Windows — system_info.\n' : 'Какой чип / какой Mac / «Об этом Mac» — сразу system_info. Не отправляй пользователя в меню Apple и не диктуй sysctl: чип уже в результате tool.\n') +
+    'Ресурсы компьютера (CPU/RAM/диск/процессы) — system_diagnostics, слово CPU не является именем приложения. ' +
+    (process.platform === 'win32' ? 'Процесс по имени или PID — process_diagnostics. ' : 'CLI, daemon и Homebrew service — process_diagnostics. ') +
+    'Буфер обмена — clipboard_read/clipboard_write. ' +
+    'Скриншот всего экрана — desktop_screenshot, не browser_screenshot. ' +
+    (process.platform === 'win32' ? '' : 'Разделы настроек macOS — open_system_settings. ') +
+    'Для файлов используй move_path/copy_path/delete_path, ' +
     'не shell-команды mv/rm/cp.\n' +
     'ГЛАВНОЕ ПРАВИЛО: ты работаешь ЗА пользователя, а не даёшь ему инструкции. ЗАПРЕЩЕНО отвечать ' +
     '«я не могу», «недостаточно инструментов», «выполни в терминале», «сделай сам», «добавь в ssh config», ' +
     '«переподключись» — это провал задачи. Просьба сделать, починить или посмотреть на сервере — сразу tool ' +
-    '(ssh_list, затем ssh_exec), на этом Mac — run_terminal / write_file. Не перечисляй шаги, которые ' +
+    '(ssh_list, затем ssh_exec), на локальной машине — run_terminal / write_file. Не перечисляй шаги, которые ' +
     'пользователь должен проделать: делай их сам через tools и отчитайся результатом. ' +
     'Не хватает данных — возьми их ещё одним вызовом tool.\n' +
     'Сохраняй выбранный стиль Персоны, но стиль не заменяет работу: после tools обязательно дай факты ' +
@@ -969,7 +978,7 @@ function appNameFromText(text) {
   const quoted = raw.match(/[«"']([^»"']{2,40})[»"']/);
   if (quoted?.[1]) return quoted[1].trim();
   const latin = raw.match(/(?:^|\s)([A-Za-z][A-Za-z0-9._+-]{1,30})(?=\s|$|[,.!?])/g) || [];
-  const skip = /^(?:app|mac|macbook|os|pc|vpn|dns|ip|wifi|help|the|and|not)$/i;
+  const skip = /^(?:app|mac|macbook|windows|win32|win64|os|pc|vpn|dns|ip|wifi|cpu|ram|pid|help|the|and|not)$/i;
   for (const token of latin) {
     const word = token.trim();
     if (!skip.test(word)) return word;
@@ -1111,6 +1120,7 @@ function diagnosticFallbackAnswer(state = {}) {
   const app = state.app;
   const network = state.network;
   const lines = [];
+  if (app?.resourceReport) lines.push(app.resourceReport);
   if (app?.found) {
     lines.push(
       `${app.appName || app.query} ${app.running ? 'запущен' : 'не запущен'}${
@@ -1203,6 +1213,9 @@ function localPlanUnfiltered(userText, history) {
   }
   const terminal = safeTerminalPlan(userText, history);
   if (terminal) return terminal;
+  if (process.platform === 'win32' && looksLikeAppStatusTask(userText) && /приложени|программ|\.exe\b/iu.test(userText)) {
+    return [{ tool: 'app_diagnostics', args: { app: appNameFromText(userText) } }];
+  }
   if (looksLikeSystemResourceTask(userText)) {
     return [{ tool: 'system_diagnostics', args: {} }];
   }

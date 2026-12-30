@@ -1221,7 +1221,7 @@ function toolDefs() {
     },
     {
       name: 'app_diagnostics',
-      description: process.platform==='win32' ? 'Диагностика приложения по имени, CPU, память, зависание.' :
+      description: process.platform==='win32' ? 'Проверить запущенные процессы приложения Windows по точному имени файла EXE. Показывает PID, CPU, память и признаки зависания окна. Не запускает приложение.' :
         'Разобраться, почему приложение на этом компьютере не работает — одним шагом, только чтение. ' +
         'Находит сам бандл приложения (даже если название написано с опечаткой), показывает: запущено ли ' +
         'оно и сколько процессов, последние отчёты о падениях с причиной краша, карантин Gatekeeper и ' +
@@ -1243,7 +1243,7 @@ function toolDefs() {
     },
     {
       name: 'process_diagnostics',
-      description: process.platform==='win32' ? 'Поиск запущенных процессов Windows по имени или PID, загрузка и состояние окон.' :
+      description: process.platform==='win32' ? 'Поиск запущенных процессов Windows по точному имени или PID, загрузка и признаки зависания окон.' :
         'Проверить локальный процесс, CLI-службу или Homebrew service, которые не являются .app: ' +
         'процессы, launchctl, brew services и путь исполняемого файла. Только чтение.',
       parameters: {
@@ -2799,7 +2799,7 @@ async function executeTool(name, args, ctx) {
       };
     }
     case 'app_diagnostics': {
-      if (process.platform==='win32') return require('./resources').report(args.app,ctx.signal);
+      if (process.platform==='win32') return require('./resources').report(args.app,ctx.signal,'app');
       const query = String(args.app || '').trim();
       if (!query) throw new Error('Укажите название приложения');
       const cwd = safeCwd(workspace);
@@ -2888,7 +2888,7 @@ async function executeTool(name, args, ctx) {
       return report;
     }
     case 'process_diagnostics': {
-      if (process.platform==='win32') return require('./resources').report(args.query,ctx.signal);
+      if (process.platform==='win32') return require('./resources').report(args.query,ctx.signal,'process');
       const query = String(args.query || '').trim();
       if (!query || !/^[a-z0-9а-яё._+\-\s]{2,80}$/i.test(query)) {
         throw new Error('Укажите безопасное имя процесса или службы');

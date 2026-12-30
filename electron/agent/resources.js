@@ -22,18 +22,30 @@ async function monitor(signal) {
   const [nextIdle,nextTotal]=ticks();
   const disk=await fs.statfs(os.homedir()).catch(()=>null);
   const gb=n=>+(n/1024**3).toFixed(1);
-  return {cpu:Math.round(100*(1-(nextIdle-idle)/Math.max(1,nextTotal-total))),
+  return {cpu:nextTotal>total?Math.round(100*(1-(nextIdle-idle)/(nextTotal-total))):null,
     memoryGB:gb(os.totalmem()),freeGB:gb(os.freemem()),diskFreeGB:disk?gb(disk.bavail*disk.bsize):null,
     rows:rows.sort((a,b)=>b.cpu-a.cpu || b.mb-a.mb)};
 }
-async function report(query,signal) {
-  const stats=await monitor(signal);
-  const key=String(query||'').toLowerCase().trim().replace(/\.exe$/,'');
-  const selected=stats.rows.filter(r=>r.name.toLowerCase().includes(key)||String(r.pid)===key);
-  const rows=key?selected.slice(0,40):[...new Set([...selected.filter(r=>r.hung),...selected.slice(0,12),
-    ...[...selected].sort((a,b)=>b.mb-a.mb).slice(0,8)])];
-  const resourceReport=['CPU '+stats.cpu+'%, ОЗУ свободно '+stats.freeGB+' из '+stats.memoryGB+' ГБ, диск '+stats.diskFreeGB+' ГБ свободно',
-    ...rows.map(r=>r.name+' PID '+r.pid+' · CPU '+r.cpu+'% · '+r.mb+' МБ'+(r.hung?' · не отвечает':''))].join('\n');
-  return {...stats,rows,running:!!rows.length,query,resourceReport};
+async function report(query, signal, kind = 'system') {
+  const name = String(query || '').trim();
+  const key = name.toLowerCase().replace(/\.exe$/, '');
+  if (kind !== 'system' && !key) throw new Error('Укажите имя приложения или PID.');
+  const stats = await monitor(signal);
+  const rows = key
+    ? stats.rows.filter(r => r.name.toLowerCase() === key || String(r.pid) === key)
+    : [...new Set([...stats.rows.filter(r => r.hung), ...stats.rows.slice(0, 12),
+      ...[...stats.rows].sort((a, b) => b.mb - a.mb).slice(0, 8)])];
+  const system = 'CPU системы ' + (stats.cpu == null ? 'не измерен' : stats.cpu + '%') +
+    ', ОЗУ свободно ' + stats.freeGB + ' из ' + stats.memoryGB + ' ГБ' +
+    (stats.diskFreeGB == null ? '' : ', диск ' + stats.diskFreeGB + ' ГБ свободно');
+  const status = rows.length
+    ? `«${name}» — найдено процессов: ${rows.length}.`
+    : `«${name}» — в доступном снимке процессов совпадений нет. Установка приложения не проверялась.`;
+  const resourceReport = [
+    key ? status : system,
+    ...rows.map(r => r.name + ' PID ' + r.pid + ' · CPU ' + r.cpu + '% · ' + r.mb + ' МБ' +
+      (r.hung ? ' · окно не отвечает' : ' · признаков зависания окна не обнаружено')),
+  ].join('\n');
+  return { ...stats, rows, running: !!rows.length, query: name, resourceReport };
 }
 module.exports={monitor,report};
