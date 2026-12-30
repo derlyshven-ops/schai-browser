@@ -10,7 +10,7 @@ const { shell, clipboard } = require('electron');
 const { isIgnored, loadIgnoreRules } = require('./ignore');
 const { assertToolAllowed } = require('./tool-profiles');
 const { listHostsPublic, getHost } = require('./ssh-store');
-const { sshExec, sftpList, sftpRead, sftpWrite, sftpUpload, sftpReadBuffer } = require('./ssh-client');
+const { sshExec, sftpList, sftpRead, sftpWrite, sftpUpload, readUploadFile, sftpReadBuffer } = require('./ssh-client');
 const docReader = require('./document-reader');
 const integrations = require('./integrations-api');
 const { siteGenerateImage, siteGenerateVideo, siteWebSearch } = require('./site-capabilities');
@@ -905,7 +905,7 @@ function toolDefs() {
         type: 'object',
         properties: {
           hostId: { type: 'string' },
-          localPath: { type: 'string', description: 'Путь на этом Mac' },
+          localPath: { type: 'string', description: 'Путь на этом компьютере' },
           remotePath: { type: 'string', description: 'Куда положить на сервере' },
         },
         required: ['hostId', 'localPath', 'remotePath'],
@@ -1848,7 +1848,7 @@ function toolDefs() {
     },
     {
       name: 'sftp_list',
-      description: 'Показать содержимое удалённой папки по SFTP',
+      description: 'Показать содержимое удалённой папки по SFTP и размер файлов в байтах, если сервер его передал',
       parameters: {
         type: 'object',
         properties: {
@@ -2376,7 +2376,7 @@ async function executeTool(name, args, ctx) {
       const host = getHost(ctx.userDataPath, args.hostId);
       if (!host) throw new Error('SSH хост не найден');
       const localPath = assertReadablePath(expandUserPath(args.localPath, workspace), workspace);
-      const buf = await fs.readFile(localPath);
+      const buf = await readUploadFile(localPath);
       return sftpUpload(withSshTrust(host, ctx), String(args.remotePath || ''), buf);
     }
     case 'write_file': {
@@ -4068,7 +4068,7 @@ function summarizeToolResult(name, result) {
     return `Файл сохранён:\n${result.path}`;
   }
   if (name === 'upload_file') {
-    return `Загружено ${result.bytes || '?'} байт → ${result.path}`;
+    return `Загружено ${result.bytes ?? '?'} байт → ${result.path}`;
   }
   if (/^(sheet_(overview|find|read|query|write|tabs|format|undo|structure)|doc_(overview|find|read|edit|export|undo))$/.test(name)) {
     return String(result?.text || '').slice(0, 30000);

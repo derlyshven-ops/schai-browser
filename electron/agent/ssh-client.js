@@ -7,6 +7,7 @@ const { randomUUID } = require('node:crypto');
 const { promisify } = require('node:util');
 const { verifyOrPromptHostKey } = require('./ssh-host-keys');
 const READ_RESULT_MAX_CHARS = 60000;
+const SFTP_UPLOAD_MAX_BYTES = 16 * 1024 * 1024;
 
 function loadSsh2() {
   try {
@@ -164,6 +165,7 @@ async function sftpList(hostConfig, remotePath) {
         return {
           name,
           type: isDir ? 'folder' : 'file',
+          ...(!isDir && Number.isSafeInteger(attrs.size) ? { bytes: attrs.size } : {}),
           path: joined,
         };
       })
@@ -280,8 +282,29 @@ async function sftpWrite(hostConfig, remotePath, content, { expectedExisting } =
   return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'), expectedExisting);
 }
 
+async function readUploadFile(localPath) {
+  const handle = await fs.promises.open(localPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error('Для загрузки нужен обычный файл.');
+    if (stat.size > SFTP_UPLOAD_MAX_BYTES) throw new Error('Файл > 16 МБ. Загрузка не начата.');
+    // Bound the read even if the file grows after stat. The last byte detects growth.
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length !== stat.size) throw new Error('Размер файла изменился во время чтения. Повторите загрузку.');
+    return buffer.subarray(0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {
-  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : 16 * 1024 * 1024;
+  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : SFTP_UPLOAD_MAX_BYTES;
   const buf = Buffer.isBuffer(localBuffer) ? localBuffer : Buffer.from(localBuffer || []);
   if (buf.length > maxBytes) {
     throw new Error(`Файл > ${Math.round(maxBytes / 1024 / 1024)} МБ`);
@@ -332,6 +355,7 @@ module.exports = {
   sftpRead,
   sftpWrite,
   sftpUpload,
+  readUploadFile,
   sftpReadBuffer,
   resolvePrivateKey,
   looksLikeKeyPath,

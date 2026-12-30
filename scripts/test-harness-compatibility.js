@@ -23,6 +23,32 @@ async function tempDirectory(context) {
   return dir;
 }
 
+test('SFTP upload bounds local reads and preserves binary bytes including empty files', async context => {
+  const { readUploadFile } = require('../electron/agent/ssh-client');
+  const dir = await tempDirectory(context);
+  const file = path.join(dir, 'образец.bin');
+  const bytes = Buffer.from([0, 255, 10, 128, 0]);
+  await fs.writeFile(file, bytes);
+  assert.deepEqual(await readUploadFile(file), bytes);
+  await fs.truncate(file, 0);
+  assert.equal((await readUploadFile(file)).length, 0);
+  await fs.truncate(file, 16 * 1024 * 1024 + 1);
+  await assert.rejects(readUploadFile(file), /16 МБ/);
+  await assert.rejects(readUploadFile(dir), /обычный файл|EISDIR|EPERM/);
+});
+
+test('SFTP upload rejects a file growing beyond the checked size and closes the handle', async ({ mock }) => {
+  const { readUploadFile } = require('../electron/agent/ssh-client');
+  const handle = {
+    stat: async () => ({ isFile: () => true, size: 1 }),
+    read: async (buffer, offset, length) => ({ bytesRead: length }),
+    close: mock.fn(),
+  };
+  mock.method(fs, 'open', async () => handle);
+  await assert.rejects(readUploadFile('fixture.bin'), /Размер файла изменился/);
+  assert.equal(handle.close.mock.callCount(), 1);
+});
+
 test('an interrupted SFTP write leaves the original intact and removes the partial upload', async ({ mock }) => {
   const { Client } = require('ssh2');
   const { sftpWrite } = require('../electron/agent/ssh-client');
