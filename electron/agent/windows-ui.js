@@ -47,6 +47,9 @@ function verifyTextWrite(pending, window, nodes) {
 function windowsController(send, ask) {
   return async function runWindowsUi(name, args, ctx) {
     const state = ctx.windowsUi ??= { windows: new Map(), approved: new Set(), refs: new Map(), generation: 0 };
+    // Do not invalidate the generation or read an intermediate value during a write.
+    if (state.writeInFlight) await state.writeInFlight;
+    ctx.signal?.throwIfAborted();
     const invalidate = () => {
       state.refs.clear();
       return ++state.generation;
@@ -145,12 +148,19 @@ function windowsController(send, ask) {
     ].join('\n'));
     checkCurrent(generation);
     state.pendingText = undefined;
-    const result = await call({ action, identity: w.identity, target, ...(action === 'set_text' ? { text } : {}) });
-    const needsVerification = action === 'set_text' && result.ok === true;
-    if (needsVerification && !ctx.signal?.aborted && state.generation === generation)
-      state.pendingText = { identity: w.identity, target, text, label };
-    return { app: w.name, pid: w.pid, windowId, ...result,
-      ...(needsVerification ? { verificationRequired: true } : {}) };
+    let release;
+    state.writeInFlight = new Promise(resolve => { release = resolve; });
+    try {
+      const result = await call({ action, identity: w.identity, target, ...(action === 'set_text' ? { text } : {}) });
+      checkCurrent(generation);
+      const needsVerification = action === 'set_text' && result.ok === true;
+      if (needsVerification) state.pendingText = { identity: w.identity, target, text, label };
+      return { app: w.name, pid: w.pid, windowId, ...result,
+        ...(needsVerification ? { verificationRequired: true } : {}) };
+    } finally {
+      state.writeInFlight = undefined;
+      release();
+    }
   };
 }
 
