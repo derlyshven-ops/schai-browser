@@ -720,6 +720,7 @@ async function runAgentLoop(ctx, opts, deps) {
   const defsByName = new Map((deps.toolDefs ? deps.toolDefs() : allToolDefs()).map((d) => [d.name, d]));
   let brokenJsonNudges = 0;
   let completionReviews = 0;
+  let correctWindowsAnswer = false;
   let callCounter = 0;
   let lastKey = '';
   let sameCount = 0;
@@ -846,7 +847,7 @@ async function runAgentLoop(ctx, opts, deps) {
           model: modelInfo.id,
           text: classicText,
           messages: classic ? classicMessages : nativeTools ? projectNativeMessages(messages, KEEP_RECENT_MESSAGES) : messages,
-          tools: nativeTools,
+          tools: correctWindowsAnswer ? undefined : nativeTools,
           imageBase64: classic ? imageForRound : null,
           stream: config.stream !== false,
           webSearch: false,
@@ -901,6 +902,17 @@ async function runAgentLoop(ctx, opts, deps) {
     const { prose, calls: rawCalls } = nativeTools
       ? { prose: content, calls: nativeCalls }
       : parseToolCalls(content);
+    if (correctWindowsAnswer) {
+      const corrected = publicAssistantText(prose).trim();
+      const invalid = rawCalls.length || msg?.tool_calls?.length || parseToolCalls(content).calls.length ||
+        looksLikeBrokenToolJson(content) || !corrected;
+      emit({ type: 'stream_clear' });
+      emit({ type: 'thinking_end' });
+      emit({ type: 'assistant', content: invalid
+        ? 'Не удалось сверить итоговое описание окон. Проверьте результаты последних снимков.'
+        : corrected });
+      return;
+    }
     let executionProse = prose;
     let stopHookInjected = false;
 
@@ -1017,6 +1029,14 @@ async function runAgentLoop(ctx, opts, deps) {
           completionReviews += 1;
           emit({ type: 'stream_clear' });
           messages.push({ role: 'assistant', content: finalText.slice(0, 8000) });
+          if (review.kind === 'answer' && !review.nextCalls?.length && !review.missingTargets?.length &&
+              taskLedger.some(entry => entry.tool === 'win_snapshot' && entry.ok)) {
+            correctWindowsAnswer = true;
+            messages.push({ role: 'user', content:
+              'Исправь только текст ответа по последним снимкам Windows. Не вызывай инструменты и не повторяй действия. ' +
+              (review.reason || '') + ' ' + (review.nextStep || '') });
+            continue;
+          }
           const browserOnly = taskLedger.length > 0 && taskLedger.every(entry => entry.tool.startsWith('browser_'));
           const injectedCalls = (Array.isArray(review.nextCalls) ? review.nextCalls : [])
             .map((call) => {
