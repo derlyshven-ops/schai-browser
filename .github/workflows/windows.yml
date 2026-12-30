@@ -107,7 +107,7 @@ jobs:
           node scripts/test-installed-tab-context.js (Join-Path $dest 'Schai.exe') dist-win/windows-tab-context.json
           if ($LASTEXITCODE -ne 0) { throw 'Installed tab context test failed' }
           $archive = Join-Path $dest 'resources/app.asar'
-          node -e "const archive = process.argv[1]; for (const file of ['agent-loop.js', 'tools.js', 'ssh-client.js', 'ide-fs.js']) { const source = 'electron/agent/' + file; require('node:assert/strict').deepEqual(require('@electron/asar').extractFile(archive, source), require('node:fs').readFileSync(source)); } console.log('PASS packaged SFTP sources match the tested commit');" $archive
+          node -e "const archive = process.argv[1]; for (const file of ['agent-loop.js', 'tools.js', 'ssh-client.js', 'ide-fs.js']) { const source = require('node:path').join('electron', 'agent', file); require('node:assert/strict').deepEqual(require('@electron/asar').extractFile(archive, source), require('node:fs').readFileSync(source)); } console.log('PASS packaged SFTP sources match the tested commit');" $archive
           if ($LASTEXITCODE -ne 0) { throw 'Installed SFTP sources differ' }
           node scripts/test-desktop-package.js (Join-Path $dest 'resources')
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected desktop package contents' }
