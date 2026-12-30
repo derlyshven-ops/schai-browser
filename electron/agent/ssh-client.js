@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const { randomUUID, createHash } = require('node:crypto');
 const { promisify } = require('node:util');
+const { StringDecoder } = require('node:string_decoder');
 const { verifyOrPromptHostKey } = require('./ssh-host-keys');
 const { abortError } = require('./http-fetch');
 const READ_RESULT_MAX_CHARS = 60000;
@@ -119,6 +120,30 @@ function getSftp(conn) {
   });
 }
 
+function captureSshOutput(stream, limit) {
+  const decoder = new StringDecoder('utf8');
+  let head = '';
+  let tail = '';
+  let length = 0;
+  function append(text) {
+    length += text.length;
+    if (head.length < limit) head = (head + text).slice(0, limit);
+    tail = (tail + text).slice(-limit / 2);
+  }
+  stream.on('data', chunk => append(decoder.write(chunk)));
+  return () => {
+    append(decoder.end());
+    // Keep both tails inside the agent's JSON budget, including escaped control characters.
+    const escaped = JSON.stringify(head).length + (length > limit ? JSON.stringify(tail).length : 0);
+    if (length <= limit && escaped <= limit * 2) return { text: head };
+    const half = escaped > limit * 2 ? Math.floor(limit / 6) : limit / 2;
+    // A slice may have cut a surrogate pair. Only return complete characters.
+    const start = head.slice(0, half).replace(/[\uD800-\uDBFF]$/, '');
+    const end = tail.slice(-half).replace(/^[\uDC00-\uDFFF]/, '');
+    return { text: start, tail: end, omitted: length - start.length - end.length };
+  };
+}
+
 async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
   const conn = await connect(hostConfig, signal);
   let cancel;
@@ -126,8 +151,6 @@ async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
   try {
     if (signal?.aborted) throw abortError();
     return await new Promise((resolve, reject) => {
-      let stdout = '';
-      let stderr = '';
       let stream;
       let stopped;
       const stop = error => {
@@ -145,13 +168,19 @@ async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
       conn.exec(command, (err, channel) => {
         if (err) return reject(stopped || err);
         stream = channel;
+        const readStdout = captureSshOutput(stream, 4000);
+        const readStderr = captureSshOutput(stream.stderr, 2000);
         stream.on('error', error => reject(stopped || error));
         stream.on('close', code => {
           if (stopped) return reject(stopped);
-          resolve({ code, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 2000) });
+          const stdout = readStdout();
+          const stderr = readStderr();
+          resolve({
+            code, stdout: stdout.text, stderr: stderr.text,
+            ...(stdout.omitted ? { stdoutOmitted: stdout.omitted, stdoutTail: stdout.tail } : {}),
+            ...(stderr.omitted ? { stderrOmitted: stderr.omitted, stderrTail: stderr.tail } : {}),
+          });
         });
-        stream.on('data', d => { stdout += d.toString('utf8'); });
-        stream.stderr.on('data', d => { stderr += d.toString('utf8'); });
         if (stopped) stream.signal('TERM');
       });
     });

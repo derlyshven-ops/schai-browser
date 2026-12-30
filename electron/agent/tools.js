@@ -1640,7 +1640,7 @@ function toolDefs() {
     },
     {
       name: 'ssh_exec',
-      description: 'Выполнить команду по SSH',
+      description: 'Выполнить команду по SSH. Для длинного вывода stdout и stderr содержат начало, stdoutTail и stderrTail — конец. Поля stdoutOmitted и stderrOmitted указывают на пропуск в середине.',
       parameters: {
         type: 'object',
         properties: {
@@ -4063,7 +4063,12 @@ function summarizeToolResult(name, result) {
     }`;
   }
   if (name === 'ssh_exec') {
-    return `SSH exit=${result.code}\n${result.stdout || ''}${result.stderr ? '\nstderr:\n' + result.stderr : ''}`;
+    const output = key => {
+      const text = result[key] || '';
+      const omitted = result[key + 'Omitted'];
+      return omitted ? text + '\n… [пропущено: ' + omitted + '] …\n' + result[key + 'Tail'] : text;
+    };
+    return 'SSH exit=' + result.code + '\n' + output('stdout') + (result.stderr ? '\nstderr:\n' + output('stderr') : '');
   }
   if (name === 'write_file' || name === 'sftp_write' || name === 'write_document') {
     return `Файл сохранён:\n${result.path}`;

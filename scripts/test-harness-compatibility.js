@@ -23,6 +23,49 @@ async function tempDirectory(context) {
   return dir;
 }
 
+test('SSH keeps both ends of long output with UTF-8 boundaries and independent omission counts', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { EventEmitter } = require('node:events');
+  const { sshExec } = require('../electron/agent/ssh-client');
+  const { summarizeToolResult } = require('../electron/agent/tools');
+  const host = { password: 'fixture' };
+  let stdout = 'Ж' + 'a'.repeat(1998) + '📦' + 'b'.repeat(4000) + '📦' + 'c'.repeat(1999);
+  let stderr = 'Ошибка\n' + 'z'.repeat(3000) + 'Итог\n';
+  mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  mock.method(Client.prototype, 'end', () => {});
+  mock.method(Client.prototype, 'exec', (command, done) => {
+    const channel = new EventEmitter();
+    channel.stderr = new EventEmitter();
+    done(null, channel);
+    for (const [stream, text] of [[channel, stdout], [channel.stderr, stderr]]) {
+      const bytes = Buffer.from(text);
+      stream.emit('data', bytes.subarray(0, 1));
+      stream.emit('data', bytes.subarray(1));
+    }
+    channel.emit('close', 19);
+  });
+
+  const long = await sshExec(host, 'fixture');
+  assert.equal(long.code, 19);
+  for (const [key, text] of [['stdout', stdout], ['stderr', stderr]]) {
+    assert.ok(text.startsWith(long[key]));
+    assert.ok(text.endsWith(long[key + 'Tail']));
+    assert.equal(long[key].length + long[key + 'Omitted'] + long[key + 'Tail'].length, text.length);
+    assert.doesNotMatch(long[key] + long[key + 'Tail'], /[\uD800-\uDFFF\uFFFD]/);
+  }
+  assert.match(summarizeToolResult('ssh_exec', long), /пропущено:.*Итог/s);
+
+  stdout = 'д'.repeat(4000);
+  stderr = 'я'.repeat(2000);
+  assert.deepEqual(await sshExec(host, 'fixture'), { code: 19, stdout, stderr });
+  stdout = '\u0001'.repeat(4000) + 'Финал';
+  stderr = '\u0000'.repeat(2000) + 'Причина';
+  const escaped = await sshExec(host, 'fixture');
+  assert.ok(JSON.stringify(escaped).length < 14000);
+  assert.ok(escaped.stdoutTail.endsWith('Финал'));
+  assert.ok(escaped.stderrTail.endsWith('Причина'));
+});
+
 test('SSH cancellation before or during connection prevents command execution', async ({ mock }) => {
   const { Client } = require('ssh2');
   const { sshExec } = require('../electron/agent/ssh-client');
