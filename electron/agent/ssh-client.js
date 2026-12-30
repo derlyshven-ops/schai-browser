@@ -217,64 +217,67 @@ async function sftpRead(hostConfig, remotePath, opts = {}) {
   };
 }
 
-async function writeRemoteBuffer(hostConfig, remotePath, buf) {
-  const conn = await connect(hostConfig);
+async function writeRemoteBuffer(hostConfig, remotePath, buf, expectedExisting) {
+  const tempPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + randomUUID() + '.tmp');
+  let conn;
+  let call;
+  let created = false;
+  let publishing = false;
   try {
+    conn = await connect(hostConfig);
     const sftp = await getSftp(conn);
-    const call = (method, ...args) => promisify(sftp[method]).call(sftp, ...args);
-    const tempPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + randomUUID() + '.tmp');
-    let created = false;
-    let publishing = false;
+    call = (method, ...args) => promisify(sftp[method]).call(sftp, ...args);
+    let previous;
     try {
-      let previous;
-      try {
-        previous = await call('lstat', remotePath);
-      } catch (error) {
-        if (error.code !== 2 && error.code !== 'ENOENT') throw error;
-      }
-      if (previous) {
-        if (!previous.isFile()) throw new Error('Для записи нужен обычный файл, без символических ссылок.');
-        // A rename checks directory permissions. Also check write access to the file itself.
-        const original = await call('open', remotePath, 'r+');
-        await call('close', original);
-      }
-
-      const handle = await call('open', tempPath, 'wx', 0o600);
-      created = true;
-      try {
-        await call('write', handle, buf, 0, buf.length, 0);
-        const staged = await call('fstat', handle);
-        if (staged.size !== buf.length) throw new Error('Размер записанного файла не совпадает с ожидаемым.');
-        if (previous) {
-          if (previous.uid !== staged.uid || previous.gid !== staged.gid) {
-            await call('fchown', handle, previous.uid, previous.gid);
-          }
-          await call('fchmod', handle, previous.mode & 0o777);
-        }
-      } finally {
-        await call('close', handle);
-      }
-      publishing = true;
-      // Standard SFTP rename refuses an existing destination. OpenSSH replaces it atomically.
-      await call(previous ? 'ext_openssh_rename' : 'rename', tempPath, remotePath);
-      return { path: remotePath, root: 'ssh', hostId: hostConfig.id || null, ok: true };
+      previous = await call('lstat', remotePath);
     } catch (error) {
-      const cleanup = created ? await call('unlink', tempPath).catch(err => err) : null;
-      const reason = publishing
-        ? 'Замена не подтверждена. Прочитайте файл перед повтором.'
-        : 'Исходный файл не изменён.';
-      const warning = cleanup && cleanup.code !== 2 ? ' Проверьте временный файл ' + tempPath + '.' : '';
-      const failure = new Error(reason + ' ' + error.message + warning, { cause: error });
-      failure.beforeReplace = !publishing;
-      throw failure;
+      if (error.code !== 2 && error.code !== 'ENOENT') throw error;
     }
+    if (expectedExisting !== undefined && Boolean(previous) !== expectedExisting) {
+      throw new Error('Файл появился или исчез после проверки. Перечитайте его перед повтором.');
+    }
+    if (previous) {
+      if (!previous.isFile()) throw new Error('Для записи нужен обычный файл, без символических ссылок.');
+      // A rename checks directory permissions. Also check write access to the file itself.
+      const original = await call('open', remotePath, 'r+');
+      await call('close', original);
+    }
+
+    const handle = await call('open', tempPath, 'wx', 0o600);
+    created = true;
+    try {
+      await call('write', handle, buf, 0, buf.length, 0);
+      const staged = await call('fstat', handle);
+      if (staged.size !== buf.length) throw new Error('Размер записанного файла не совпадает с ожидаемым.');
+      if (previous) {
+        if (previous.uid !== staged.uid || previous.gid !== staged.gid) {
+          await call('fchown', handle, previous.uid, previous.gid);
+        }
+        await call('fchmod', handle, previous.mode & 0o777);
+      }
+    } finally {
+      await call('close', handle);
+    }
+    publishing = true;
+    // Standard SFTP rename refuses an existing destination. OpenSSH replaces it atomically.
+    await call(previous ? 'ext_openssh_rename' : 'rename', tempPath, remotePath);
+    return { path: remotePath, root: 'ssh', hostId: hostConfig.id || null, ok: true };
+  } catch (error) {
+    const cleanup = created ? await call('unlink', tempPath).catch(err => err) : null;
+    const reason = publishing
+      ? 'Замена не подтверждена. Прочитайте файл перед повтором.'
+      : 'Исходный файл не изменён.';
+    const warning = cleanup && cleanup.code !== 2 ? ' Проверьте временный файл ' + tempPath + '.' : '';
+    const failure = new Error(reason + ' ' + error.message + warning, { cause: error });
+    failure.replacementUnconfirmed = true;
+    throw failure;
   } finally {
-    conn.end();
+    conn?.end();
   }
 }
 
-async function sftpWrite(hostConfig, remotePath, content) {
-  return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'));
+async function sftpWrite(hostConfig, remotePath, content, { expectedExisting } = {}) {
+  return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'), expectedExisting);
 }
 
 async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {

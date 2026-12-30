@@ -23,7 +23,7 @@ async function tempDirectory(context) {
   return dir;
 }
 
-test('an interrupted SFTP write leaves the original intact and removes the partial upload', async () => {
+test('an interrupted SFTP write leaves the original intact and removes the partial upload', async ({ mock }) => {
   const { Client } = require('ssh2');
   const { sftpWrite } = require('../electron/agent/ssh-client');
   const target = '/tmp/заказ.txt';
@@ -45,15 +45,44 @@ test('an interrupted SFTP write leaves the original intact and removes the parti
       done();
     },
   };
-  const { mock } = require('node:test');
   mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
   mock.method(Client.prototype, 'sftp', done => done(null, sftp));
   mock.method(Client.prototype, 'end', () => {});
-  try {
-    await assert.rejects(sftpWrite({ password: 'fixture' }, target, 'новый текст'), /Connection lost/);
-    assert.deepEqual([...files], [[target, 'оригинал']]);
-  } finally {
-    mock.restoreAll();
+  await assert.rejects(sftpWrite({ password: 'fixture' }, target, 'новый текст'), /Connection lost/);
+  assert.deepEqual([...files], [[target, 'оригинал']]);
+});
+
+test('a config created by another process survives connection errors and a late existence check', async (context) => {
+  const { Client } = require('ssh2');
+  const { sftpWrite } = require('../electron/agent/ssh-client');
+  const { writeRemoteChecked } = require('../electron/agent/config-validate');
+  const file = '/tmp/other.sh';
+  const original = 'created by another process';
+  let stored;
+  const input = {
+    host: { password: 'fixture' }, remotePath: file, content: 'if then',
+    sftpReadBuffer: async () => {
+      stored = original;
+      throw Object.assign(new Error('Missing'), { code: 2 });
+    },
+    sftpWrite,
+    sshExec: () => { stored = null; },
+  };
+  let stage = 'connect';
+  context.mock.method(Client.prototype, 'connect', function () {
+    this.emit(stage === 'connect' ? 'error' : 'ready', new Error('Disconnected'));
+  });
+  context.mock.method(Client.prototype, 'end', () => {});
+  context.mock.method(Client.prototype, 'sftp', done => {
+    if (stage === 'sftp') return done(new Error('Disconnected'));
+    done(null, {
+      lstat: (path, callback) => callback(null, { isFile: () => true }),
+      open: () => { stored = null; throw new Error('Unexpected write'); },
+    });
+  });
+  for (stage of ['connect', 'sftp', 'lstat']) {
+    await assert.rejects(writeRemoteChecked(input), stage === 'lstat' ? /Файл появился/ : /Disconnected/);
+    assert.equal(stored, original);
   }
 });
 

@@ -159,7 +159,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
   }
   let failure;
   try {
-    const res = await sftpWrite(host, remotePath, content);
+    const res = await sftpWrite(host, remotePath, content, { expectedExisting: prev !== null });
     const result = await sshExec(host, `bash -c ${shq(check.cmd)}`);
     if (result.code === 0) return { ...res, checked: check.tool };
     const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim().split('\n').slice(0, 8).join('\n');
@@ -168,7 +168,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
     }
     failure = `${check.tool} не принял файл ${remotePath} (код ${result.code ?? 'не получен'}).${output ? `\n${output}` : ''}`;
   } catch (error) {
-    if (error.beforeReplace) throw error;
+    if (error.replacementUnconfirmed) throw error;
     failure = `Запись или проверка файла ${remotePath} прервалась: ${error.message}`;
   }
 
