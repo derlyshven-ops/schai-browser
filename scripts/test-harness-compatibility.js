@@ -500,6 +500,49 @@ test('remote config reports a pre-existing validation failure without marking th
   assert(restored);
 });
 
+test('clipboard file requests retain the whole unquoted folder and never copy the instruction', async context => {
+  const { localPlan } = require('../electron/agent/orchestrator');
+  const { runAgentLoop } = require('../electron/agent/agent-loop');
+  const { executeTool, toolDefs } = require('../electron/agent/tools');
+  const workspace = await tempDirectory(context);
+  const folder = 'мой первый файл 2026';
+  const file = folder + '/config.txt';
+  const text = 'Скопируй содержимое файла config.txt в буфер обмена из папки с пробелом ' + folder + '.';
+  const [plan] = localPlan(text);
+  assert.equal(plan.tool, 'read_file');
+  assert.equal(plan.args.path, file);
+  assert.equal(plan.copyToClipboard, true);
+  assert.equal(localPlan(text.replace(folder, '«' + folder + '»'))[0].args.path, file);
+  assert.equal(localPlan('Скопируй «Привет» в буфер обмена')[0].args.text, 'Привет');
+  assert.equal(localPlan(text.replace(folder, '../другая')), null);
+  await fs.mkdir(path.join(workspace, folder));
+  await fs.mkdir(path.join(workspace, 'мой'));
+  await fs.writeFile(path.join(workspace, 'мой', 'config.txt'), 'Неверный файл');
+  const content = 'Код 71\r\nСумма 12845 ₽\n';
+  await fs.writeFile(path.join(workspace, file), content);
+  const ctx = { text, workspace, toolProfile: 'system', onEvent() {} };
+  async function copy(request, denied = false) {
+    const writes = [];
+    await runAgentLoop(ctx, { modelInfo: { id: 'test' }, config: { stream: false }, systemPrompt: 'sys' }, {
+      copyFile: file,
+      toolDefs,
+      askModel: async () => ({ content: '<tool_call>' + JSON.stringify({ name: 'read_file', arguments: { path: request } }) + '</tool_call>' }),
+      runToolStep: async ({ step }) => {
+        if (step.tool === 'clipboard_write') {
+          writes.push(step.args.text);
+          return { result: { written: true } };
+        }
+        if (denied) return { error: 'denied' };
+        return { result: await executeTool(step.tool, step.args, { ...ctx, clipboardSource: step.copyToClipboard }) };
+      },
+    });
+    return writes;
+  }
+  assert.deepEqual(await copy(file), [content]);
+  assert.deepEqual(await copy('мой/config.txt'), []);
+  assert.deepEqual(await copy(file, true), []);
+});
+
 test('read_file honors explicit line ranges in text and Markdown documents', async (context) => {
   const dir = await tempDirectory(context);
   const { executeTool } = require('../electron/agent/tools');

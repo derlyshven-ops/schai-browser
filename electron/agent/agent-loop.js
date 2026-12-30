@@ -697,6 +697,19 @@ function callKey(call) {
 
 /* ---------------------------------------------------------------- loop */
 
+async function copyFileToClipboard(ctx, read, runToolStep) {
+  const file = read.result;
+  if (read.error === 'denied') return 'Вы отклонили чтение файла. Копирование остановлено.';
+  if (read.error || file?.truncated || file?.kind || typeof file?.content !== 'string' || !file.content) {
+    return 'Не удалось получить полный текст файла. Буфер обмена не изменён.';
+  }
+  if (ctx.signal?.aborted) return;
+  const copy = await runToolStep({ step: { tool: 'clipboard_write', args: { text: file.content } }, ctx, onEvent: ctx.onEvent });
+  if (copy.error === 'denied') return 'Вы отклонили запись в буфер обмена.';
+  if (copy.error || !copy.result?.written) return 'Запись в буфер обмена не подтверждена.';
+  return 'Содержимое файла ' + chatPath(file.path) + ' скопировано в буфер обмена.';
+}
+
 /**
  * @param {object} ctx       orchestrator ctx (text, history, onEvent, signal, toolProfile, …)
  * @param {object} opts      { classic, tokens, modelInfo, config, systemPrompt, userText, imageBase64 }
@@ -928,6 +941,21 @@ async function runAgentLoop(ctx, opts, deps) {
         return norm?.tool ? { ...c, name: norm.tool, args: norm.args || {} } : c;
       })
       .filter((c) => c.name);
+
+    if (deps.copyFile) {
+      const read = calls.find(c => c.name === 'read_file' && !c.invalidArgs && c.args.path === deps.copyFile);
+      emit({ type: 'stream_clear' });
+      let content = 'Не удалось подтвердить путь к файлу. Буфер обмена не изменён.';
+      if (read && defsByName.has('read_file') && !aborted()) {
+        const step = { tool: 'read_file', args: { path: deps.copyFile }, copyToClipboard: true };
+        const result = await runToolStep({ step, ctx, onEvent: ctx.onEvent });
+        content = await copyFileToClipboard(ctx, result, runToolStep);
+      }
+      if (aborted()) return;
+      emit({ type: 'thinking_end' });
+      emit({ type: 'assistant', content });
+      return;
+    }
 
     if (!nativeTools && !calls.length && brokenJsonNudges < 2 && looksLikeBrokenToolJson(content)) {
       brokenJsonNudges += 1;
@@ -1387,6 +1415,7 @@ async function runAgentLoop(ctx, opts, deps) {
 }
 
 module.exports = {
+  copyFileToClipboard,
   runAgentLoop,
   splitDependentBatch,
   toolExecutionTarget,

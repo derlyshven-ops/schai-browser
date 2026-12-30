@@ -60,7 +60,7 @@ const {
   buildIntentNudge,
 } = require('./build-intent');
 const { resolveLocalOsAction } = require('./local-os');
-const { runAgentLoop, buildSystemPrompt, localAgentDate } = require('./agent-loop');
+const { runAgentLoop, buildSystemPrompt, localAgentDate, copyFileToClipboard } = require('./agent-loop');
 
 function aborted(ctx) {
   return !!(ctx?.signal?.aborted);
@@ -879,11 +879,24 @@ function looksLikeClipboardTask(text) {
   );
 }
 
+// File contents are a source, not a quoted clipboard literal. Keep the folder name intact.
+function clipboardFilePath(text) {
+  const request = String(text || '').trim();
+  const match = request.match(/^(?:пожалуйста,?\s+)?скопируй(?:те)?\s+(?:содержимое|текст)\s+файла\s+([`"«]?[\p{L}\d_.-]+[`"»]?)\s+в\s+буфер\s+обмена\s+из\s+папки\s+(?:с\s+пробелом\s+)?(.+?)[.!]?$/iu);
+  if (!match) return;
+  const file = match[1].replace(/^[`"«]|[`"»]$/g, '');
+  const folder = match[2].match(/^(?:`([^`\r\n]+)`|"([^"\r\n]+)"|«([^»\r\n]+)»|([\p{L}\d_.-]+(?:[ \t]+[\p{L}\d_.-]+)*))$/u);
+  const name = folder?.slice(1).find(Boolean);
+  if (!name || /[\\/]/.test(name) || [name, file].some(part => part === '..' || part === '.')) return;
+  return name + '/' + file;
+}
+
 function clipboardWriteTextFromText(text) {
   const t = String(text || '');
   if (!/(?:скопируй|запиши|помести|положи|copy).{0,80}(?:буфер|clipboard)|(?:буфер|clipboard).{0,80}(?:скопируй|запиши|помести|положи)/i.test(t)) {
     return null;
   }
+  if (/(?:содержимое|текст)\s+файла\s+/iu.test(t)) return null;
   const quoted = t.match(/[«"]([^»"]*)[»"]/);
   if (quoted) return quoted[1];
   const plain = t.match(/(?:скопируй|запиши|помести|положи)\s+(?:текст\s+)?(.+?)\s+(?:в|to)\s+(?:буфер|clipboard)/i);
@@ -1211,6 +1224,9 @@ function localPlanUnfiltered(userText, history) {
     return [{ tool: 'process_diagnostics', args: { query: processQueryFromText(userText) } }];
   }
   if (looksLikeClipboardTask(userText)) {
+    const file = clipboardFilePath(userText);
+    if (file) return [{ tool: 'read_file', args: { path: file }, copyToClipboard: true }];
+    if (/(?:содержимое|текст)\s+файла\s+/iu.test(userText)) return null;
     const clipboardText = clipboardWriteTextFromText(userText);
     if (clipboardText !== null) {
       return [{ tool: 'clipboard_write', args: { text: clipboardText } }];
@@ -1420,6 +1436,7 @@ function localPlan(userText, profile = 'system', history) {
   }
   const plan = localPlanUnfiltered(userText, history);
   if (!plan || plan.some((step) => !isToolAllowed(profile, step.tool))) return null;
+  if (plan.some(step => step.copyToClipboard) && !isToolAllowed(profile, 'clipboard_write')) return null;
   return plan;
 }
 
@@ -1707,7 +1724,8 @@ async function runToolStep({ step, ctx, onEvent }) {
   throwIfAborted(ctx);
   try {
     ctx.onEvent = onEvent;
-    const result = await executeTool(step.tool, execArgs, ctx);
+    const toolContext = step.copyToClipboard ? { ...ctx, clipboardSource: true } : ctx;
+    const result = await executeTool(step.tool, execArgs, toolContext);
     if (aborted(ctx) && result?.ok && ['upload_file', 'sftp_write', 'write_document'].includes(step.tool) && step.args.hostId) {
       const content = 'Запись на сервер подтверждена: ' + result.path +
         (result.validationWarning ? '\n' + result.validationWarning : '');
@@ -2062,6 +2080,12 @@ async function runLocalAgent(ctx) {
       onEvent({ type: 'thinking_end' });
       onEvent({ type: 'assistant', content: `Не получилось: ${out.error}` });
       return;
+    }
+    if (step.copyToClipboard) {
+      const content = await copyFileToClipboard(ctx, out, runToolStep);
+      throwIfAborted(ctx);
+      onEvent({ type: 'assistant', content });
+      break;
     }
     onEvent({ type: 'assistant', content: out.summary });
   }
@@ -2994,8 +3018,16 @@ async function runApiAgent(ctx, selection) {
     (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
     (ctx.canControlPage?.() !== false || (!PAGE_ACTION_TOOLS.has(tool.name) && tool.name !== 'open_url'))
   );
-  const definitions = ctx.planOnly ? planningTools(profileDefinitions) : profileDefinitions;
-  const individualReview = !pagePlan && canDelegate(ctx);
+  const copyFile = !ctx.planOnly && !ctx.reviewOnly && !pagePlan && !ctx.sidebarFallback &&
+    ctx.toolProfile === 'system' && !ctx.projectSkill && !ctx.attachments?.length && clipboardFilePath(ctx.text);
+  const definitions = ctx.planOnly ? planningTools(profileDefinitions) : copyFile
+    ? profileDefinitions.filter(t => t.name === 'read_file' || t.name === 'ask_user')
+    : profileDefinitions;
+  if (copyFile) {
+    extraBlocks.push('Вызови read_file только для ' + JSON.stringify(copyFile) +
+      '. Schai передаст содержимое в буфер после подтверждения. Не пересказывай файл.');
+  }
+  const individualReview = !copyFile && !pagePlan && canDelegate(ctx);
   const delegationAllowed = individualReview || !!ctx.teamOnly;
   const executeReview = delegationAllowed ? async ({ description, prompt }) => {
     const deadline = AbortSignal.timeout(90_000);
@@ -3043,7 +3075,7 @@ async function runApiAgent(ctx, selection) {
       return executeReview(args);
     } };
   }
-  const plugins = !pagePlan && ctx.toolProfile === 'system' && !ctx.reviewOnly
+  const plugins = !copyFile && !pagePlan && ctx.toolProfile === 'system' && !ctx.reviewOnly
     ? await openAgentPlugins(ctx, config, {
       analyze: (mode,question) => require('./local-runtimes').runtimeCommand({
         ...ctx, conversationId:'analysis:'+ctx.conversationId, attachments:[], text:'/'+mode+' run '+question,
@@ -3101,6 +3133,7 @@ async function runApiAgent(ctx, selection) {
           return subscriptions.chat(ctx.userDataPath,subscription.id,{...opts,pageTurn:!!pagePlan});
         } : external ? (opts) => chatExternal(external, opts) : askModel,
         runToolStep,
+        copyFile,
         toolDefs: () => definitions,
         refreshTokens: external ? undefined : () => ensureFreshTokens(ctx.userDataPath),
         describeScreenshot: external ? undefined : (base64) => describeScreenshotForModel(tokens, base64, ctx.signal),
