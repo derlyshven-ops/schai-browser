@@ -9103,7 +9103,8 @@ async function runChatMessage(
     tabContext: helpers.getActiveTab() ? { ...helpers.getActiveTab(), selection } : null,
     signal: ac.signal,
     onEvent: (event) => {
-      if (ac.signal.aborted && event.type !== 'thinking_end' && event.type !== 'aborted') {
+      if (ac.signal.aborted && event.type !== 'thinking_end' && event.type !== 'aborted' &&
+          !(event.type === 'status' && event.sftpOutcome)) {
         return;
       }
       if (localTask && event.type==='tool_result') steps.push({tool:event.tool,ok:event.ok});

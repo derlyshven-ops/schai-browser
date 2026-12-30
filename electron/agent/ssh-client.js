@@ -280,7 +280,7 @@ async function remoteVersion(sftp, remotePath, attrs) {
   return hash.digest('hex');
 }
 
-async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting, expectedContent } = {}) {
+async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting, expectedContent, signal, validateStage } = {}) {
   const key = createHash('sha256').update(path.posix.basename(remotePath)).digest('hex');
   const lockPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + key + '.lock');
   const tempPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + randomUUID() + '.tmp');
@@ -290,7 +290,7 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
   let created = false;
   let publishing = false;
   try {
-    conn = await connect(hostConfig);
+    conn = await connect(hostConfig, signal);
     const sftp = await getSftp(conn);
     call = (method, ...args) => promisify(sftp[method]).call(sftp, ...args);
     // Serialize cooperating Schai writers and recheck the bytes for other editors.
@@ -305,17 +305,11 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
     if (expectedExisting !== undefined && Boolean(previous) !== expectedExisting) {
       throw new Error('Файл появился или исчез после проверки. Перечитайте его перед повтором.');
     }
-    if (buf === null && !previous) throw new Error('Файл для отката отсутствует.');
     let version;
     if (previous) {
       version = await remoteVersion(sftp, remotePath, previous);
       if (expectedContent != null && version !== createHash('sha256').update(expectedContent).digest('hex')) {
         throw new Error('Файл изменён другим процессом. Перечитайте его перед повтором.');
-      }
-      if (buf === null) {
-        publishing = true;
-        await call('unlink', remotePath);
-        return;
       }
       // A rename checks directory permissions. Also check write access to the file itself.
       const original = await call('open', remotePath, 'r+');
@@ -337,6 +331,8 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
     } finally {
       await call('close', handle);
     }
+    if (signal?.aborted) throw abortError();
+    if (validateStage) await validateStage(tempPath);
     if (previous) {
       const current = await call('lstat', remotePath);
       if (['size', 'mtime', 'mode', 'uid', 'gid'].some(key => previous[key] !== current[key]) ||
@@ -344,6 +340,8 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
         throw new Error('Файл изменён другим процессом. Перечитайте его перед повтором.');
       }
     }
+    // Cancellation wins until the rename request is issued. After that we need its real outcome.
+    if (signal?.aborted) throw abortError();
     publishing = true;
     // Standard SFTP rename refuses an existing destination. OpenSSH replaces it atomically.
     await call(previous ? 'ext_openssh_rename' : 'rename', tempPath, remotePath);
@@ -356,6 +354,8 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
     const warning = cleanup && cleanup.code !== 2 ? ' Проверьте временный файл ' + tempPath + '.' : '';
     const failure = new Error(reason + ' ' + error.message + warning, { cause: error });
     failure.replacementUnconfirmed = true;
+    if (error.name === 'AbortError') failure.name = 'AbortError';
+    if (publishing) failure.sftpOutcome = reason;
     if (error.sshRefusal) failure.sshRefusal = error.sshRefusal;
     throw failure;
   } finally {
@@ -370,11 +370,6 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting
 
 async function sftpWrite(hostConfig, remotePath, content, options) {
   return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'), options);
-}
-
-async function sftpRemoveIfUnchanged(hostConfig, remotePath, expectedContent) {
-  if (!Buffer.isBuffer(expectedContent)) throw new Error('Для отката нужна проверяемая версия файла.');
-  return writeRemoteBuffer(hostConfig, remotePath, null, { expectedExisting: true, expectedContent });
 }
 
 async function readUploadFile(localPath) {
@@ -450,7 +445,6 @@ module.exports = {
   sftpRead,
   sftpWrite,
   sftpUpload,
-  sftpRemoveIfUnchanged,
   readUploadFile,
   sftpReadBuffer,
   resolvePrivateKey,

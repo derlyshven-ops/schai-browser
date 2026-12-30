@@ -114,9 +114,9 @@ async function validateLocalConfig(filePath, content) {
 }
 
 /** Штатная проверка на сервере для пути. Команда печатает ответ проверщика; код ≠ 0 — конфиг не принят. */
-function remoteCheckCommand(remotePath) {
+function remoteCheckCommand(remotePath, target = remotePath) {
   const p = String(remotePath || '');
-  const q = `'${p.replace(/'/g, "'\\''")}'`;
+  const q = `'${String(target).replace(/'/g, "'\\''")}'`;
   const base = path.posix.basename(p).toLowerCase();
   if (/^\/etc\/nginx\//.test(p) || /nginx/.test(p) && base.endsWith('.conf')) return { tool: 'nginx -t', cmd: 'command -v nginx >/dev/null && nginx -t 2>&1', global: true };
   if (base === 'sshd_config' || /\/etc\/ssh\/sshd_config\.d\//.test(p)) return { tool: 'sshd -t', cmd: 'sshd -t 2>&1', global: true };
@@ -132,16 +132,16 @@ function remoteCheckCommand(remotePath) {
 
 /**
  * Записать файл на сервер с проверкой: если проверщик программы не принял — вернуть прежнее содержимое
- * (или убрать новый файл) и бросить ошибку с его ответом.
+ * Новые файлы проверяются до публикации, если проверщик принимает временный путь.
  */
 /** Безопасно в одинарные кавычки для удалённой оболочки (иначе $(…) и $? раскрывались раньше времени). */
 function shq(text) {
   return `'${String(text).replace(/'/g, "'\\''")}'`;
 }
 
-async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpReadBuffer, sftpWrite, sftpUpload, sftpRemoveIfUnchanged }) {
+async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpReadBuffer, sftpWrite, sftpUpload, signal }) {
   const check = remoteCheckCommand(remotePath);
-  if (!check) return sftpWrite(host, remotePath, content);
+  if (!check) return sftpWrite(host, remotePath, content, { signal });
   let prev = null;
   try {
     prev = (await sftpReadBuffer(host, remotePath, { maxBytes: 4 * 1024 * 1024 })).buffer;
@@ -155,12 +155,28 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
   // Проверщики «всей конфигурации» (nginx, sshd): если конфиг был сломан ещё до правки — не блокируем.
   let baselineFailed = false;
   if (check.global) {
-    const base = await sshExec(host, `bash -lc ${shq(check.cmd)}`).catch(() => null);
+    const base = await sshExec(host, `bash -lc ${shq(check.cmd)}`, undefined, signal).catch(error => {
+      if (error.sshRefusal || signal?.aborted) throw error;
+      return null;
+    });
     baselineFailed = Number.isInteger(base?.code) && base.code !== 0;
   }
+  const options = { expectedExisting: prev !== null, expectedContent: prev, signal };
+  // A new file has no backup. Validate its private staging path instead of deleting
+  // a public path that a different process could replace between a check and unlink.
+  if (!prev && !check.global && check.tool !== 'systemd-analyze verify') {
+    options.validateStage = async staged => {
+      const validation = remoteCheckCommand(remotePath, staged);
+      const result = await sshExec(host, 'bash -c ' + shq(validation.cmd), undefined, signal);
+      if (result.code !== 0) {
+        throw new Error(check.tool + ' не принял новый файл. ' + (result.stderr || result.stdout || ''));
+      }
+    };
+    return { ...await sftpWrite(host, remotePath, content, options), checked: check.tool };
+  }
+  const res = await sftpWrite(host, remotePath, content, options);
   let failure;
   try {
-    const res = await sftpWrite(host, remotePath, content, { expectedExisting: prev !== null, expectedContent: prev });
     const result = await sshExec(host, `bash -c ${shq(check.cmd)}`);
     if (result.code === 0) return { ...res, checked: check.tool };
     const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim().split('\n').slice(0, 8).join('\n');
@@ -169,19 +185,33 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
     }
     failure = `${check.tool} не принял файл ${remotePath} (код ${result.code ?? 'не получен'}).${output ? `\n${output}` : ''}`;
   } catch (error) {
-    if (error.replacementUnconfirmed || error.sshRefusal) throw error;
+    if (error.sshRefusal) {
+      error.sftpOutcome = 'Файл записан, проверка остановлена. Состояние файла требует проверки.';
+      throw error;
+    }
     failure = `Запись или проверка файла ${remotePath} прервалась: ${error.message}`;
   }
 
+  if (!prev) {
+    const error = new Error(failure + ' Новый файл сохранён. Проверьте его перед ручным откатом.');
+    error.sftpOutcome = error.message;
+    throw error;
+  }
   try {
     const expectedContent = Buffer.from(String(content ?? ''), 'utf8');
-    if (prev) await sftpUpload(host, remotePath, prev, { expectedExisting: true, expectedContent });
-    else await sftpRemoveIfUnchanged(host, remotePath, expectedContent);
+    await sftpUpload(host, remotePath, prev, { expectedExisting: true, expectedContent });
   } catch (error) {
-    if (error.sshRefusal) throw error;
-    throw new Error(`Не удалось подтвердить откат файла ${remotePath}: ${error.message}\n${failure}`);
+    if (error.sshRefusal) {
+      error.sftpOutcome = 'Файл записан. Откат не подтверждён.';
+      throw error;
+    }
+    const rollback = new Error('Не удалось подтвердить откат файла ' + remotePath + ': ' + error.message + '\n' + failure);
+    rollback.sftpOutcome = rollback.message;
+    throw rollback;
   }
-  throw new Error(`Правка отменена: ${failure}\n${prev ? 'Прежнее содержимое возвращено.' : 'Новый файл удалён.'}`);
+  const rollback = new Error('Правка отменена: ' + failure + '\nПрежнее содержимое возвращено.');
+  rollback.sftpOutcome = rollback.message;
+  throw rollback;
 }
 
 module.exports = { validateLocalConfig, writeRemoteChecked, remoteCheckCommand, localKind };

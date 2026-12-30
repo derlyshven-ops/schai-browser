@@ -1183,7 +1183,7 @@ async function runAgentLoop(ctx, opts, deps) {
         }[out.sshRefusal];
         emit({ type: 'stream_clear' });
         emit({ type: 'thinking_end' });
-        emit({ type: 'assistant', content: refusal + ' Действие не выполнено. Задача остановлена.' });
+        emit({ type: 'assistant', content: refusal + ' ' + (out.sftpOutcome || 'Действие не выполнено.') + ' Задача остановлена.' });
         return;
       }
       // A declined Windows consent dialog ends the turn before another call or stop-hook.

@@ -10,7 +10,7 @@ const { shell, clipboard } = require('electron');
 const { isIgnored, loadIgnoreRules } = require('./ignore');
 const { assertToolAllowed } = require('./tool-profiles');
 const { listHostsPublic, getHost } = require('./ssh-store');
-const { sshExec, sftpList, sftpRead, sftpWrite, sftpUpload, sftpRemoveIfUnchanged, readUploadFile, sftpReadBuffer } = require('./ssh-client');
+const { sshExec, sftpList, sftpRead, sftpWrite, sftpUpload, readUploadFile, sftpReadBuffer } = require('./ssh-client');
 const docReader = require('./document-reader');
 const integrations = require('./integrations-api');
 const { siteGenerateImage, siteGenerateVideo, siteWebSearch } = require('./site-capabilities');
@@ -2284,7 +2284,7 @@ async function executeTool(name, args, ctx) {
       if (args.hostId) {
         const host = getHost(ctx.userDataPath, args.hostId);
         if (!host) throw new Error('SSH хост не найден');
-        return sftpWrite(withSshTrust(host, ctx), targetPath, body);
+        return sftpWrite(withSshTrust(host, ctx), targetPath, body, { signal: ctx.signal });
       }
       const filePath = assertAllowedPath(expandUserPath(targetPath, workspace), workspace);
       // Текст в .docx/.xlsx/.pdf превращает документ в битый файл — для них есть office_edit.
@@ -2377,7 +2377,7 @@ async function executeTool(name, args, ctx) {
       if (!host) throw new Error('SSH хост не найден');
       const localPath = assertReadablePath(expandUserPath(args.localPath, workspace), workspace);
       const buf = await readUploadFile(localPath);
-      return sftpUpload(withSshTrust(host, ctx), String(args.remotePath || ''), buf);
+      return sftpUpload(withSshTrust(host, ctx), String(args.remotePath || ''), buf, { signal: ctx.signal });
     }
     case 'write_file': {
       const filePath = assertAllowedPath(expandUserPath(args.path, workspace), workspace);
@@ -3527,7 +3527,7 @@ async function executeTool(name, args, ctx) {
         sftpReadBuffer,
         sftpWrite,
         sftpUpload,
-        sftpRemoveIfUnchanged,
+        signal: ctx.signal,
       });
     }
     default: {

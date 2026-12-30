@@ -1696,6 +1696,11 @@ async function runToolStep({ step, ctx, onEvent }) {
   try {
     ctx.onEvent = onEvent;
     const result = await executeTool(step.tool, execArgs, ctx);
+    if (aborted(ctx) && result?.ok && ['upload_file', 'sftp_write', 'write_document'].includes(step.tool) && step.args.hostId) {
+      const content = 'Запись на сервер подтверждена: ' + result.path +
+        (result.validationWarning ? '\n' + result.validationWarning : '');
+      onEvent({ type: 'status', content, sftpOutcome: true });
+    }
     throwIfAborted(ctx);
     const summary = summarizeToolResult(step.tool, result);
     const issue = resultIssue(step.tool, result);
@@ -1711,7 +1716,10 @@ async function runToolStep({ step, ctx, onEvent }) {
     appendAudit(ctx.userDataPath, { tool: step.tool, ok: !issue, args: auditArgs, reason: issue || undefined });
     return { result, summary, tool: step.tool, args: step.args, ...(issue ? { error: issue } : {}) };
   } catch (err) {
-    if (aborted(ctx)) throw abortError();
+    if (aborted(ctx)) {
+      if (err.sftpOutcome) onEvent({ type: 'status', content: err.sftpOutcome, sftpOutcome: true });
+      throw abortError();
+    }
     const summary = String(err.message || err);
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
     appendAudit(ctx.userDataPath, {
@@ -1720,7 +1728,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       reason: summary,
       args: auditArgs,
     });
-    return { error: summary, ...(err.sshRefusal ? { sshRefusal: err.sshRefusal } : {}) };
+    return { error: summary, ...(err.sshRefusal ? { sshRefusal: err.sshRefusal, sftpOutcome: err.sftpOutcome } : {}) };
   }
 }
 

@@ -278,10 +278,10 @@ test('a config created by another process survives connection errors and a late 
   }
 });
 
-test('SFTP detects concurrent edits during staging and before both kinds of rollback', async ({ mock }) => {
+test('SFTP protects concurrent edits and never removes a newly published configuration', async ({ mock }) => {
   const { Client } = require('ssh2');
   const { Readable } = require('node:stream');
-  const { sftpWrite, sftpUpload, sftpRemoveIfUnchanged, sftpReadBuffer } = require('../electron/agent/ssh-client');
+  const { sftpWrite, sftpUpload, sftpReadBuffer } = require('../electron/agent/ssh-client');
   const { writeRemoteChecked } = require('../electron/agent/config-validate');
   const remotePath = '/tmp/test.sh';
   const host = { password: 'fixture' };
@@ -340,14 +340,61 @@ test('SFTP detects concurrent edits during staging and before both kinds of roll
     files.clear();
     if (exists) files.set(remotePath, Buffer.from('first'));
     await assert.rejects(writeRemoteChecked({
-      host, remotePath, content: 'write', sftpWrite, sftpUpload, sftpRemoveIfUnchanged, sftpReadBuffer,
-      sshExec: async () => {
-        files.set(remotePath, other);
+      host, remotePath: exists ? remotePath : '/tmp/nginx-test.conf', content: 'write', sftpWrite, sftpUpload, sftpReadBuffer,
+      sshExec: async (host, command) => {
+        if (command.startsWith('bash -lc')) return { code: 0 };
+        files.set(exists ? remotePath : '/tmp/nginx-test.conf', other);
         throw new Error('Connection lost');
       },
-    }), /Не удалось подтвердить откат.*изменён другим процессом/s);
-    assert.deepEqual([...files], [[remotePath, other]]);
+    }), exists ? /Не удалось подтвердить откат.*изменён другим процессом/s : /Новый файл сохранён/);
+    assert.deepEqual([...files], [[exists ? remotePath : '/tmp/nginx-test.conf', other]]);
     assert.equal(locked, false);
+  }
+});
+
+test('SFTP honours cancellation during staging and distinguishes a refused SSH key after the write', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { sftpWrite } = require('../electron/agent/ssh-client');
+  const { writeRemoteChecked } = require('../electron/agent/config-validate');
+  const controller = new AbortController();
+  const host = { password: 'fixture' };
+  const files = new Map();
+  const sftp = {
+    mkdir: (path, attrs, done) => done(),
+    rmdir: (path, done) => done(),
+    lstat: (file, done) => done(Object.assign(new Error('Missing'), { code: 2 })),
+    open: (file, flags, mode, done) => done(null, file),
+    write(file, data, offset, length, position, done) {
+      files.set(file, data);
+      controller.abort();
+      done();
+    },
+    close: (file, done) => done(),
+    fstat: (file, done) => done(null, { size: files.get(file).length }),
+    rename: () => assert.fail('A cancelled write must not be published'),
+    unlink(file, done) {
+      files.delete(file);
+      done();
+    },
+  };
+  mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  mock.method(Client.prototype, 'sftp', done => done(null, sftp));
+  mock.method(Client.prototype, 'end', () => {});
+  await assert.rejects(sftpWrite(host, '/tmp/order.txt', 'data', { signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(files.size, 0);
+
+  let writes = 0;
+  for (const before of [true, false]) {
+    await assert.rejects(writeRemoteChecked({
+      host, remotePath: '/tmp/nginx.conf', content: 'data',
+      sftpReadBuffer: async () => ({ buffer: Buffer.from('previous') }),
+      sftpWrite: async () => { writes++; return { ok: true }; },
+      sshExec: async (host, command) => {
+        if (!before && command.startsWith('bash -lc')) return { code: 0 };
+        throw Object.assign(new Error('Key declined'), { sshRefusal: 'key' });
+      },
+    }), error => error.sshRefusal === 'key' && Boolean(error.sftpOutcome) === !before);
+    assert.equal(writes, before ? 0 : 1);
   }
 });
 
@@ -383,7 +430,7 @@ test('remote config rollback preserves the original bytes and reports failed cle
 
   await assert.rejects(writeRemoteChecked({
     ...input,
-    sftpWrite: async () => { stored = Buffer.from('частичная запись'); throw new Error('Connection lost'); },
+    sshExec: async () => { throw new Error('Connection lost'); },
   }), /Connection lost.*Прежнее содержимое возвращено/s);
   assert.deepEqual(stored, original);
 
@@ -391,8 +438,11 @@ test('remote config rollback preserves the original bytes and reports failed cle
     ...input,
     sftpReadBuffer: async () => { throw Object.assign(new Error('No such file'), { code: 2 }); },
     sftpUpload: () => assert.fail('There was no previous file'),
-    sftpRemoveIfUnchanged: async () => { throw new Error('Permission denied'); },
-  }), /^Error: Не удалось подтвердить откат.*Permission denied/s);
+    sftpWrite: async (host, file, content, options) => {
+      await options.validateStage('/tmp/.fixture.tmp');
+      assert.fail('Invalid new file must not be published');
+    },
+  }), /bash -n не принял новый файл/);
 });
 
 test('remote config reports a pre-existing validation failure without marking the edit checked', async () => {
