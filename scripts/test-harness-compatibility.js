@@ -747,6 +747,7 @@ test('file operations confirm each target and deletion still prompts in auto mod
       } },
     } };
     const { runToolStep } = require('./electron/agent/orchestrator');
+    const { runAgentLoop } = require('./electron/agent/agent-loop');
     const { saveConfig } = require('./electron/agent/config');
     const run = (tool, args) => runToolStep({ step: { tool, args }, ctx, onEvent() {} });
     (async () => {
@@ -760,10 +761,25 @@ test('file operations confirm each target and deletion still prompts in auto mod
         const args = (source, destination) => deleting ? { path: source } : { source, destination };
         fs.writeFileSync(path.join(workspace, first), 'first');
         fs.writeFileSync(path.join(workspace, second), 'second');
-        assert.ok((await run(tool, args(first, destination))).result);
+        const events = [];
+        let requests = 0;
+        const calls = [args(first, destination), args(second, other), args(second, 'retry.txt')];
+        await runAgentLoop({ ...ctx, text: 'Выполни операции с файлами', onEvent: e => events.push(e) },
+          { config: { stream: false }, modelInfo: { id: 'test' }, systemPrompt: 'sys' }, {
+            askModel: async () => {
+              assert.equal(++requests, 1);
+              return { content: calls.map(a => '<tool_call>' + JSON.stringify({ name: tool, arguments: a }) + '</tool_call>').join('\\n') };
+            },
+            runToolStep,
+          });
+        const answer = events.at(-1).content;
+        assert.match(answer, /Вы отклонили/);
+        assert.ok(answer.includes(first) && answer.includes(second));
+        assert.ok(!answer.includes('retry.txt'));
+        assert.equal(events.filter(e => e.type === 'tool_start').length, 2);
         assert.equal(fs.existsSync(path.join(workspace, first)), tool === 'copy_path');
         if (!deleting) assert.equal(fs.readFileSync(path.join(workspace, destination), 'utf8'), 'first');
-        assert.equal((await run(tool, args(second, other))).error, 'denied');
+        if (!deleting) assert.ok(answer.includes(destination) && answer.includes(other));
         assert.equal(prompts.length, 2);
         assert.ok(prompts[0].detail.includes(path.join(workspace, first)));
         assert.ok(prompts[1].detail.includes(path.join(workspace, second)));

@@ -726,6 +726,7 @@ async function runAgentLoop(ctx, opts, deps) {
   let imageForRound = opts.imageBase64 || null;
   let liveTokens = tokens;
   const taskLedger = [];
+  const completedFileOps = [];
   let reviewedOutcome = false;
   let openSteps = 0;
   const browserGoal = ctx.pagePlan?.task || ctx.text;
@@ -1174,6 +1175,16 @@ async function runAgentLoop(ctx, opts, deps) {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
       if (aborted()) return;
+      if (out.fileRefusal) {
+        emit({ type: 'stream_clear' });
+        emit({ type: 'thinking_end' });
+        const content = [...completedFileOps, out.fileRefusal, 'Задача остановлена.'].join('\n');
+        emit({ type: 'assistant', content });
+        return;
+      }
+      if (!out.error && out.summary && ['move_path', 'copy_path', 'delete_path'].includes(call.name)) {
+        completedFileOps.push(out.summary);
+      }
       // Stop the whole turn, including pending calls and completion checks, on SSH refusal.
       if (out.sshRefusal) {
         const refusal = {
