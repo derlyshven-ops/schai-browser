@@ -2416,6 +2416,11 @@ summary,
   cursor: pointer;
   padding: 0;
 }
+.bm-modal-main:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 5px;
+}
 .bm-modal-main img {
   width: 16px;
   height: 16px;

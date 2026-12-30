@@ -1190,6 +1190,29 @@ function handleFindShortcut(payload) {
   if (input?.value) runFindInPage({ forward: true, findNext: false });
 }
 
+function handleBookmarkSearchKey(event) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const search = document.getElementById('bookmarksModalSearch');
+  const items = [...document.querySelectorAll('#bookmarksModalList .bm-modal-main')];
+  const index = items.indexOf(event.target);
+  if (!items.length || (event.target !== search && index < 0)) return;
+  if (event.key === 'Enter') {
+    if (index < 0 && (items.length !== 1 || !search.value.trim())) return;
+    event.preventDefault();
+    if (!event.repeat) items[index < 0 ? 0 : index].click();
+    return;
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  if (event.key === 'ArrowUp' && index === 0) {
+    search.focus();
+    return;
+  }
+  const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
+    : index + (event.key === 'ArrowDown' ? 1 : -1);
+  items[next]?.focus();
+}
+
 function renderBookmarksModalList(query) {
   const list = document.getElementById('bookmarksModalList');
   if (!list) return;
@@ -3538,6 +3561,7 @@ function bindFindAndBookmarksUi() {
   document.getElementById('bookmarksModal')?.addEventListener('click', (event) => {
     if (event.target?.id === 'bookmarksModal') closeBookmarksModal();
   });
+  document.getElementById('bookmarksModal')?.addEventListener('keydown', handleBookmarkSearchKey);
   document.getElementById('bookmarksModalSearch')?.addEventListener('input', (event) => {
     renderBookmarksModalList(event.target.value);
   });
