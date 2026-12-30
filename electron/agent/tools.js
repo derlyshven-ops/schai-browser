@@ -10,7 +10,7 @@ const { shell, clipboard } = require('electron');
 const { isIgnored, loadIgnoreRules } = require('./ignore');
 const { assertToolAllowed } = require('./tool-profiles');
 const { listHostsPublic, getHost } = require('./ssh-store');
-const { sshExec, sftpList, sftpRead, sftpWrite, sftpUpload, readUploadFile, sftpReadBuffer } = require('./ssh-client');
+const { sshExec, sftpList, sftpRead, sftpWrite, sftpUpload, sftpRemoveIfUnchanged, readUploadFile, sftpReadBuffer } = require('./ssh-client');
 const docReader = require('./document-reader');
 const integrations = require('./integrations-api');
 const { siteGenerateImage, siteGenerateVideo, siteWebSearch } = require('./site-capabilities');
@@ -3527,6 +3527,7 @@ async function executeTool(name, args, ctx) {
         sftpReadBuffer,
         sftpWrite,
         sftpUpload,
+        sftpRemoveIfUnchanged,
       });
     }
     default: {

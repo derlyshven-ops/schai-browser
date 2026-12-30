@@ -66,6 +66,8 @@ test('SFTP tools upload a binary file from a Unicode workspace path and report i
 
   const files = new Map();
   const sftp = {
+    mkdir: (file, mode, done) => done(),
+    rmdir: (file, done) => done(),
     lstat: (file, done) => done(Object.assign(new Error('Missing'), { code: 2 })),
     open(file, flags, mode, done) {
       assert.equal(flags, 'wx');
@@ -111,7 +113,10 @@ test('an interrupted SFTP write leaves the original intact and removes the parti
   const target = '/tmp/заказ.txt';
   const files = new Map([[target, 'оригинал']]);
   const sftp = {
-    lstat: (file, done) => done(null, { isFile: () => true }),
+    mkdir: (file, mode, done) => done(),
+    rmdir: (file, done) => done(),
+    lstat: (file, done) => done(null, { size: Buffer.byteLength(files.get(file)), isFile: () => true }),
+    createReadStream: file => require('node:stream').Readable.from([Buffer.from(files.get(file))]),
     open(file, flags, ...args) {
       if (flags === 'wx') files.set(file, '');
       else assert.equal(flags, 'r+');
@@ -158,6 +163,8 @@ test('a config created by another process survives connection errors and a late 
   context.mock.method(Client.prototype, 'sftp', done => {
     if (stage === 'sftp') return done(new Error('Disconnected'));
     done(null, {
+      mkdir: (path, mode, done) => done(),
+      rmdir: (path, done) => done(),
       lstat: (path, callback) => callback(null, { isFile: () => true }),
       open: () => { stored = null; throw new Error('Unexpected write'); },
     });
@@ -165,6 +172,79 @@ test('a config created by another process survives connection errors and a late 
   for (stage of ['connect', 'sftp', 'lstat']) {
     await assert.rejects(writeRemoteChecked(input), stage === 'lstat' ? /Файл появился/ : /Disconnected/);
     assert.equal(stored, original);
+  }
+});
+
+test('SFTP detects concurrent edits during staging and before both kinds of rollback', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { Readable } = require('node:stream');
+  const { sftpWrite, sftpUpload, sftpRemoveIfUnchanged, sftpReadBuffer } = require('../electron/agent/ssh-client');
+  const { writeRemoteChecked } = require('../electron/agent/config-validate');
+  const remotePath = '/tmp/test.sh';
+  const host = { password: 'fixture' };
+  const files = new Map();
+  const other = Buffer.from('other');
+  let locked = false;
+  let changeDuringWrite = true;
+  const sftp = {
+    mkdir(file, mode, done) {
+      assert.equal(locked, false);
+      locked = true;
+      done();
+    },
+    rmdir(file, done) {
+      locked = false;
+      done();
+    },
+    lstat(file, done) {
+      if (!files.has(file)) return done(Object.assign(new Error('Missing'), { code: 2 }));
+      done(null, { isFile: () => true, size: files.get(file).length, mode: 0o644, mtime: 1 });
+    },
+    createReadStream(file) {
+      if (files.has(file)) return Readable.from([files.get(file)]);
+      return Readable.from((async function* () { throw Object.assign(new Error('Missing'), { code: 2 }); })());
+    },
+    open: (file, flags, ...args) => args.at(-1)(null, file),
+    close: (file, done) => done(),
+    fstat: (file, done) => done(null, { size: files.get(file).length }),
+    fchmod: (file, mode, done) => done(),
+    write(file, data, offset, length, position, done) {
+      files.set(file, data);
+      if (changeDuringWrite) files.set(remotePath, other);
+      done();
+    },
+    rename(file, dest, done) {
+      files.set(dest, files.get(file));
+      files.delete(file);
+      done();
+    },
+    unlink(file, done) {
+      files.delete(file);
+      done();
+    },
+  };
+  sftp.ext_openssh_rename = sftp.rename;
+  mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  mock.method(Client.prototype, 'sftp', done => done(null, sftp));
+  mock.method(Client.prototype, 'end', () => {});
+  files.set(remotePath, Buffer.from('first'));
+  await assert.rejects(sftpWrite(host, remotePath, 'write'), /изменён другим процессом/);
+  assert.deepEqual([...files], [[remotePath, other]]);
+  assert.equal(locked, false);
+
+  changeDuringWrite = false;
+  for (const exists of [false, true]) {
+    files.clear();
+    if (exists) files.set(remotePath, Buffer.from('first'));
+    await assert.rejects(writeRemoteChecked({
+      host, remotePath, content: 'write', sftpWrite, sftpUpload, sftpRemoveIfUnchanged, sftpReadBuffer,
+      sshExec: async () => {
+        files.set(remotePath, other);
+        throw new Error('Connection lost');
+      },
+    }), /Не удалось подтвердить откат.*изменён другим процессом/s);
+    assert.deepEqual([...files], [[remotePath, other]]);
+    assert.equal(locked, false);
   }
 });
 
@@ -208,7 +288,7 @@ test('remote config rollback preserves the original bytes and reports failed cle
     ...input,
     sftpReadBuffer: async () => { throw Object.assign(new Error('No such file'), { code: 2 }); },
     sftpUpload: () => assert.fail('There was no previous file'),
-    sshExec: async (_host, command) => command.startsWith('rm ') ? { code: 1, stderr: 'Permission denied' } : invalid,
+    sftpRemoveIfUnchanged: async () => { throw new Error('Permission denied'); },
   }), /^Error: Не удалось подтвердить откат.*Permission denied/s);
 });
 

@@ -139,7 +139,7 @@ function shq(text) {
   return `'${String(text).replace(/'/g, "'\\''")}'`;
 }
 
-async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpReadBuffer, sftpWrite, sftpUpload }) {
+async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpReadBuffer, sftpWrite, sftpUpload, sftpRemoveIfUnchanged }) {
   const check = remoteCheckCommand(remotePath);
   if (!check) return sftpWrite(host, remotePath, content);
   let prev = null;
@@ -159,7 +159,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
   }
   let failure;
   try {
-    const res = await sftpWrite(host, remotePath, content, { expectedExisting: prev !== null });
+    const res = await sftpWrite(host, remotePath, content, { expectedExisting: prev !== null, expectedContent: prev });
     const result = await sshExec(host, `bash -c ${shq(check.cmd)}`);
     if (result.code === 0) return { ...res, checked: check.tool };
     const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim().split('\n').slice(0, 8).join('\n');
@@ -173,11 +173,9 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
   }
 
   try {
-    if (prev) await sftpUpload(host, remotePath, prev);
-    else {
-      const removed = await sshExec(host, `rm -f -- ${shq(remotePath)}`);
-      if (removed.code !== 0) throw new Error(removed.stderr?.trim() || `код удаления ${removed.code ?? 'не получен'}`);
-    }
+    const expectedContent = Buffer.from(String(content ?? ''), 'utf8');
+    if (prev) await sftpUpload(host, remotePath, prev, { expectedExisting: true, expectedContent });
+    else await sftpRemoveIfUnchanged(host, remotePath, expectedContent);
   } catch (error) {
     throw new Error(`Не удалось подтвердить откат файла ${remotePath}: ${error.message}\n${failure}`);
   }

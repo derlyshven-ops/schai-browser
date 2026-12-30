@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { promisify } = require('node:util');
 const { verifyOrPromptHostKey } = require('./ssh-host-keys');
 const READ_RESULT_MAX_CHARS = 60000;
@@ -219,16 +219,35 @@ async function sftpRead(hostConfig, remotePath, opts = {}) {
   };
 }
 
-async function writeRemoteBuffer(hostConfig, remotePath, buf, expectedExisting) {
+async function remoteVersion(sftp, remotePath, attrs) {
+  if (!attrs.isFile()) throw new Error('Для записи нужен обычный файл, без символических ссылок.');
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of sftp.createReadStream(remotePath)) {
+    size += chunk.length;
+    if (size > attrs.size) throw new Error('Файл изменился во время чтения.');
+    hash.update(chunk);
+  }
+  if (size !== attrs.size) throw new Error('Файл изменился во время чтения.');
+  return hash.digest('hex');
+}
+
+async function writeRemoteBuffer(hostConfig, remotePath, buf, { expectedExisting, expectedContent } = {}) {
+  const key = createHash('sha256').update(path.posix.basename(remotePath)).digest('hex');
+  const lockPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + key + '.lock');
   const tempPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + randomUUID() + '.tmp');
   let conn;
   let call;
+  let locked = false;
   let created = false;
   let publishing = false;
   try {
     conn = await connect(hostConfig);
     const sftp = await getSftp(conn);
     call = (method, ...args) => promisify(sftp[method]).call(sftp, ...args);
+    // Serialize cooperating Schai writers and recheck the bytes for other editors.
+    await call('mkdir', lockPath, { mode: 0o700 });
+    locked = true;
     let previous;
     try {
       previous = await call('lstat', remotePath);
@@ -238,8 +257,18 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, expectedExisting) 
     if (expectedExisting !== undefined && Boolean(previous) !== expectedExisting) {
       throw new Error('Файл появился или исчез после проверки. Перечитайте его перед повтором.');
     }
+    if (buf === null && !previous) throw new Error('Файл для отката отсутствует.');
+    let version;
     if (previous) {
-      if (!previous.isFile()) throw new Error('Для записи нужен обычный файл, без символических ссылок.');
+      version = await remoteVersion(sftp, remotePath, previous);
+      if (expectedContent != null && version !== createHash('sha256').update(expectedContent).digest('hex')) {
+        throw new Error('Файл изменён другим процессом. Перечитайте его перед повтором.');
+      }
+      if (buf === null) {
+        publishing = true;
+        await call('unlink', remotePath);
+        return;
+      }
       // A rename checks directory permissions. Also check write access to the file itself.
       const original = await call('open', remotePath, 'r+');
       await call('close', original);
@@ -260,6 +289,13 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, expectedExisting) 
     } finally {
       await call('close', handle);
     }
+    if (previous) {
+      const current = await call('lstat', remotePath);
+      if (['size', 'mtime', 'mode', 'uid', 'gid'].some(key => previous[key] !== current[key]) ||
+          version !== await remoteVersion(sftp, remotePath, current)) {
+        throw new Error('Файл изменён другим процессом. Перечитайте его перед повтором.');
+      }
+    }
     publishing = true;
     // Standard SFTP rename refuses an existing destination. OpenSSH replaces it atomically.
     await call(previous ? 'ext_openssh_rename' : 'rename', tempPath, remotePath);
@@ -274,12 +310,22 @@ async function writeRemoteBuffer(hostConfig, remotePath, buf, expectedExisting) 
     failure.replacementUnconfirmed = true;
     throw failure;
   } finally {
+    if (locked) {
+      await call('rmdir', lockPath).catch(error => {
+        console.warn('Не удалось снять блокировку SFTP ' + lockPath + ': ' + error.message);
+      });
+    }
     conn?.end();
   }
 }
 
-async function sftpWrite(hostConfig, remotePath, content, { expectedExisting } = {}) {
-  return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'), expectedExisting);
+async function sftpWrite(hostConfig, remotePath, content, options) {
+  return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'), options);
+}
+
+async function sftpRemoveIfUnchanged(hostConfig, remotePath, expectedContent) {
+  if (!Buffer.isBuffer(expectedContent)) throw new Error('Для отката нужна проверяемая версия файла.');
+  return writeRemoteBuffer(hostConfig, remotePath, null, { expectedExisting: true, expectedContent });
 }
 
 async function readUploadFile(localPath) {
@@ -309,7 +355,7 @@ async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {
   if (buf.length > maxBytes) {
     throw new Error(`Файл > ${Math.round(maxBytes / 1024 / 1024)} МБ`);
   }
-  const result = await writeRemoteBuffer(hostConfig, remotePath, buf);
+  const result = await writeRemoteBuffer(hostConfig, remotePath, buf, opts);
   return { ...result, bytes: buf.length };
 }
 
@@ -355,6 +401,7 @@ module.exports = {
   sftpRead,
   sftpWrite,
   sftpUpload,
+  sftpRemoveIfUnchanged,
   readUploadFile,
   sftpReadBuffer,
   resolvePrivateKey,
