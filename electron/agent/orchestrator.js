@@ -977,6 +977,12 @@ function appNameFromText(text) {
   const raw = String(text || '');
   const quoted = raw.match(/[«"']([^»"']{2,40})[»"']/);
   if (quoted?.[1]) return quoted[1].trim();
+  if (process.platform === 'win32') {
+    const executable = raw.match(/(?:приложени[а-яё]*|программ[а-яё]*|процесс[а-яё]*|файл[а-яё]*)\s+([\p{L}\p{N}._+-][\p{L}\p{N} ._+-]{0,75}\.exe)(?=\s|$|[,.!?])/iu);
+    if (executable) return executable[1].trim();
+    const named = raw.match(/(?:^|\s)([\p{L}\p{N}._+-]{1,76}\.exe)(?=\s|$|[,.!?])/iu);
+    if (named) return named[1];
+  }
   const latin = raw.match(/(?:^|\s)([A-Za-z][A-Za-z0-9._+-]{1,30})(?=\s|$|[,.!?])/g) || [];
   const skip = /^(?:app|mac|macbook|windows|win32|win64|os|pc|vpn|dns|ip|wifi|cpu|ram|pid|help|the|and|not)$/i;
   for (const token of latin) {
@@ -1213,8 +1219,19 @@ function localPlanUnfiltered(userText, history) {
   }
   const terminal = safeTerminalPlan(userText, history);
   if (terminal) return terminal;
-  if (process.platform === 'win32' && looksLikeAppStatusTask(userText) && /приложени|программ|\.exe\b/iu.test(userText)) {
-    return [{ tool: 'app_diagnostics', args: { app: appNameFromText(userText) } }];
+  if (process.platform === 'win32' && /проверь|покажи|узнай|диагност|сколько|посмотри|статус|работает|запущен/iu.test(userText)) {
+    const pid = userText.match(/\bPID\s*[:#№]?\s*(\d+)\b/iu);
+    if (pid) return [{ tool: 'process_diagnostics', args: { query: pid[1] } }];
+    const processName = userText.match(/(?:^|\s)процесс[а-яё]*\s+([\p{L}\p{N}._+-]{1,80})(?=\s|$|[,.!?])/iu);
+    if (processName && !/^(?:этого|этой|приложения|программы|системы|компьютера|cpu|ram|pid)$/iu.test(processName[1])) {
+      const query = /\.exe$/iu.test(processName[1]) ? appNameFromText(userText) : processName[1];
+      return [{ tool: 'process_diagnostics', args: { query } }];
+    }
+    const app = appNameFromText(userText);
+    if (app && (/приложени|программ|\.exe\b/iu.test(userText)) &&
+        (looksLikeAppStatusTask(userText) || looksLikeSystemResourceTask(userText))) {
+      return [{ tool: 'app_diagnostics', args: { app } }];
+    }
   }
   if (looksLikeSystemResourceTask(userText)) {
     return [{ tool: 'system_diagnostics', args: {} }];

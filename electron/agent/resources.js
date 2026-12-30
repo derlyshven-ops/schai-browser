@@ -31,8 +31,9 @@ async function report(query, signal, kind = 'system') {
   const key = name.toLowerCase().replace(/\.exe$/, '');
   if (kind !== 'system' && !key) throw new Error('Укажите имя приложения или PID.');
   const stats = await monitor(signal);
+  const isPid = kind === 'process' && /^\d+$/.test(name);
   const rows = key
-    ? stats.rows.filter(r => r.name.toLowerCase() === key || String(r.pid) === key)
+    ? stats.rows.filter(r => isPid ? String(r.pid) === name : r.name.toLowerCase() === key)
     : [...new Set([...stats.rows.filter(r => r.hung), ...stats.rows.slice(0, 12),
       ...[...stats.rows].sort((a, b) => b.mb - a.mb).slice(0, 8)])];
   const system = 'CPU системы ' + (stats.cpu == null ? 'не измерен' : stats.cpu + '%') +
@@ -44,7 +45,8 @@ async function report(query, signal, kind = 'system') {
   const resourceReport = [
     key ? status : system,
     ...rows.map(r => r.name + ' PID ' + r.pid + ' · CPU ' + r.cpu + '% · ' + r.mb + ' МБ' +
-      (r.hung ? ' · окно не отвечает' : ' · признаков зависания окна не обнаружено')),
+      (r.hung === true ? ' · окно не отвечает' : r.hung === false
+        ? ' · признаков зависания окна не обнаружено' : ' · состояние окна не проверено')),
   ].join('\n');
   return { ...stats, rows, running: !!rows.length, query: name, resourceReport };
 }

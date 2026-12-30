@@ -171,7 +171,18 @@ class WindowsUI {
         return new { nodes, truncated=budget <= 0 || queue.Count > 0 };
     }
     static object Stats() {
-        var hung = new HashSet<int>(Windows().Where(w=>IsHungAppWindow(w.handle)).Select(w=>w.pid));
+        // Only collect a PID and a responsiveness flag. Never expose handles or window contents.
+        var visible = new HashSet<int>();
+        var hung = new HashSet<int>();
+        bool checkedWindows = EnumWindows(delegate(IntPtr h, IntPtr ignored) {
+            if (!IsWindowVisible(h)) return true;
+            int pid;
+            if (GetWindowThreadProcessId(h, out pid) != 0 && pid > 0) {
+                visible.Add(pid);
+                if (IsHungAppWindow(h)) hung.Add(pid);
+            }
+            return true;
+        }, IntPtr.Zero);
         var before = new Dictionary<string,double>();
         var clock=Stopwatch.StartNew();
         foreach (var p in Process.GetProcesses()) using (p) {
@@ -187,7 +198,8 @@ class WindowsUI {
                 double delta=p.TotalProcessorTime.TotalMilliseconds-prev;
                 double cpu=Math.Max(0,100*delta/clock.Elapsed.TotalMilliseconds/Environment.ProcessorCount);
                 rows.Add(new {pid=p.Id,name=p.ProcessName,cpu=Math.Round(cpu,1),
-                    mb=Math.Round(p.WorkingSet64/1048576.0,1), hung=hung.Contains(p.Id)});
+                    mb=Math.Round(p.WorkingSet64/1048576.0,1),
+                    hung=checkedWindows && visible.Contains(p.Id) ? (bool?)hung.Contains(p.Id) : null});
             } catch (Exception) { continue; }
         }
         return new { rows };
