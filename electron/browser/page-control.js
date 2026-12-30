@@ -334,7 +334,9 @@ function assertPageAllowed(webContents) {
 async function readChatContext(webContents) {
   assertPageAllowed(webContents);
   return runRefWorld(webContents, `(() => {
-    const selection = String(window.getSelection?.() || '').trim().slice(0, 1600);
+    const selected = window.getSelection?.();
+    const selectedRange = selected && !selected.isCollapsed && selected.rangeCount ? selected.getRangeAt(0) : null;
+    let selection = '';
     const blocks = [];
     const formControls = [];
     const visible = el => {
@@ -382,6 +384,12 @@ async function readChatContext(webContents) {
         if (!node) break;
         const value = visibleText(node);
         if (!value) continue;
+        if (selectedRange && selection.length < 1600 && selectedRange.intersectsNode(node)) {
+          const start = node === selectedRange.startContainer ? selectedRange.startOffset : 0;
+          const end = node === selectedRange.endContainer ? selectedRange.endOffset : node.length;
+          const part = node.textContent.slice(start, end).trim();
+          if (part) selection += (selection ? ' ' : '') + part;
+        }
         blocks.push(value);
         length += value.length + 1;
       }
@@ -439,7 +447,7 @@ async function readChatContext(webContents) {
       if (title) headings.push(title);
       if (headings.length >= 30) break;
     }
-    return { title: document.title, selection, headings, formControls, textPreview: blocks.join('\\n').slice(0, 6800) };
+    return { title: document.title, selection: selection.slice(0, 1600), headings, formControls, textPreview: blocks.join('\\n').slice(0, 6800) };
   })()`);
 }
 

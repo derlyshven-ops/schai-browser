@@ -66,6 +66,7 @@ function questionUsesPage(question, selection) {
   const picked = String(selection || '').trim().toLowerCase();
   if (OPEN_CONTENT_RU.test(text) || OPEN_STATE_RU.test(text) || READ_FROM_TEXT_RU.test(text) || OPEN_CONTENT_EN.test(text) ||
       looksLikeReadTabTask(text) ||
+      /(?:в|на)\s+(?:этой|открытой|текущей|видимой)\s+форме|(?:эту|текущую|открытую)\s+форму|(?:this|the\s+(?:open|current))\s+form\b/iu.test(text) ||
       /(?:выделенн|на\s+экране|что\s+(?:тут|здесь|у\s+меня\s+открыто)|selected\s+text|what(?:'s| is) on (?:the )?screen)/i.test(text)) return true;
   return !!picked && (text.toLowerCase().includes(picked) ||
     /^(?:что\s+(?:это|значит)|(?:объясни|переведи|расшифруй)\s+(?:это|вот это)|what is this|(?:explain|translate) this)[?!.\s]*$/i.test(text));
@@ -73,6 +74,7 @@ function questionUsesPage(question, selection) {
 
 function forbidsExternalSearch(text) {
   const question = String(text || '').replace(/\s+/g, ' ');
+  if (/(?:^|[\s,;.!?])не\s+(?:погугли|гугли|гуглить|погуглить)(?![\p{L}\p{N}_])/iu.test(question)) return true;
   return /\b(?:do not|don['’]t|never|without|no)\b[^.!?;]{0,120}\b(?:online|internet|web|google|search|external\s+sources|look\s+(?:it|anything|things)?\s*up)\b/i.test(question) ||
     /\b(?:stay|keep\s+it|work)\s+offline\b|\b(?:search|online|internet|web)\b[^.!;]{0,80}\?\s*(?:absolutely\s+)?(?:not|no)\b/i.test(question) ||
     /\b(?:only|solely|just)\s+(?:use\s+)?(?:this|the\s+(?:current|open|active))\s+(?:tab|page|site)\b/i.test(question) ||
