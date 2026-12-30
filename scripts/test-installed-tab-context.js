@@ -267,7 +267,26 @@ async function test(){
     await shell.eval(open);
     await waitForBookmarkModal('повторное открытие');
     assert.deepEqual(await filter('/harbor-fixture'),['Сапфир — Порт']);
-    await shell.eval('document.querySelector(".bm-modal-main").click()');
+    const pressKey = async (key, code) => {
+      for (const type of ['keyDown', 'keyUp'])
+        await shell.call('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code });
+    };
+    await filter('Сапфир');
+    await pressKey('Enter', 13);
+    assert.equal(await shell.eval('document.activeElement.id'), 'bookmarksModalSearch');
+    assert.equal(await shell.eval('window.schai.getState().then(s=>s.activeTabId)'), right);
+    await pressKey('ArrowDown', 40);
+    const firstMatch = await shell.eval('document.activeElement.title');
+    assert.ok([origin+'/left', origin+'/harbor-fixture'].includes(firstMatch));
+    await pressKey('ArrowDown', 40);
+    assert.notEqual(await shell.eval('document.activeElement.title'), firstMatch);
+    await pressKey('ArrowUp', 38);
+    assert.equal(await shell.eval('document.activeElement.title'), firstMatch);
+    await pressKey('ArrowUp', 38);
+    assert.equal(await shell.eval('document.activeElement.id'), 'bookmarksModalSearch');
+    await filter('/harbor-fixture');
+    await pressKey('Enter', 13);
+    console.log('PASS bookmark keyboard search, ambiguous matches, arrow navigation and Enter', mode);
     await until(()=>shell.eval(`window.schai.getState().then(s=>s.activeUrl===${JSON.stringify(origin+'/harbor-fixture')})`),'открытие найденной закладки');
     const harbor=await connect(target=>target.url===origin+'/harbor-fixture','страница из закладки');
     await until(()=>harbor.eval('document.body?.innerText.includes("HARBOR-862")'),'данные из закладки');

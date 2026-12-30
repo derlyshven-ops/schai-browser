@@ -34,14 +34,28 @@ function request(params, signal) {
 
 async function runMacUi(name, args, ctx) {
   const state = ctx.macUi ??= { apps: new Map(), refs: new Map(), approved: new Set() };
+  function ensureAllowed() {
+    ctx.signal?.throwIfAborted();
+    if (state.denied) throw new Error('Пользователь запретил доступ к приложению. Задача остановлена.');
+  }
+  function deny(message) {
+    state.denied = true;
+    state.refs.clear();
+    state.approved.clear();
+    state.apps.clear();
+    throw new Error(message);
+  }
+  ensureAllowed();
   if (name === 'mac_apps') {
     const { accessibility, apps } = await request({ action: 'list' }, ctx.signal);
+    ensureAllowed();
     state.apps = new Map(apps.filter(({ bundleId }) => !BLOCKED_APPS.test(bundleId)).map((app) => [app.pid, app]));
     return { accessibility, apps: [...state.apps.values()] };
   }
   if (name === 'mac_snapshot') {
     const pid = Number(args.pid);
     const { accessibility, apps } = await request({ action: 'list' }, ctx.signal);
+    ensureAllowed();
     const selected = state.apps.get(pid);
     if (!selected || !apps.some((app) => app.pid === pid && app.bundleId === selected.bundleId)) {
       throw new Error('Выберите запущенное приложение из mac_apps.');
@@ -54,10 +68,11 @@ async function runMacUi(name, args, ctx) {
         dangerous: true,
         remember: false,
       });
-      ctx.signal?.throwIfAborted();
-      if (!allowed) throw new Error('Пользователь запретил чтение приложения.');
+      ensureAllowed();
+      if (!allowed) deny('Пользователь запретил чтение приложения.');
     }
     const { app: name, nodes } = await request({ action: 'snapshot', pid }, ctx.signal);
+    ensureAllowed();
     state.approved.add(pid);
     state.refs.clear();
     return {
@@ -80,9 +95,11 @@ async function runMacUi(name, args, ctx) {
     dangerous: true,
     remember: false,
   });
-  ctx.signal?.throwIfAborted();
-  if (!allowed) throw new Error('Пользователь запретил действие.');
+  ensureAllowed();
+  if (!allowed) deny('Пользователь запретил действие.');
   const { apps } = await request({ action: 'list' }, ctx.signal);
+  ensureAllowed();
+  if (state.refs.get(args.ref) !== entry) throw new Error('Снимок устарел. Вызовите mac_snapshot заново.');
   if (!apps.some((app) => app.pid === entry.pid && app.bundleId === entry.app.bundleId)) {
     throw new Error('Приложение закрыто. Вызовите mac_apps заново.');
   }

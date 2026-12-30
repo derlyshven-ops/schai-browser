@@ -1186,13 +1186,17 @@ async function runAgentLoop(ctx, opts, deps) {
         emit({ type: 'assistant', content: refusal + ' ' + (out.sftpOutcome || 'Действие не выполнено.') + ' Задача остановлена.' });
         return;
       }
-      // A declined Windows consent dialog ends the turn before another call or stop-hook.
-      if (out.error && ctx.windowsUi?.denied && ['win_snapshot', 'win_action', 'app_control'].includes(call.name)) {
+      // An explicit refusal ends the turn before pending calls or completion checks.
+      const macDenied = ctx.macUi?.denied && ['mac_snapshot', 'mac_action'].includes(call.name);
+      const windowsDenied = ctx.windowsUi?.denied && ['win_snapshot', 'win_action', 'app_control'].includes(call.name);
+      if (out.error && (macDenied || windowsDenied)) {
         emit({ type: 'stream_clear' });
         emit({ type: 'thinking_end' });
-        emit({ type: 'assistant', content: call.name === 'win_snapshot'
-          ? 'Вы отклонили чтение окна Windows. Задача остановлена.'
-          : 'Вы отклонили действие в Windows. Действие не выполнено. Задача остановлена.' });
+        const action = call.name.endsWith('_snapshot')
+          ? (macDenied ? 'чтение приложения macOS' : 'чтение окна Windows')
+          : (macDenied ? 'действие в macOS' : 'действие в Windows');
+        const result = call.name.endsWith('_snapshot') ? '' : ' Действие не выполнено.';
+        emit({ type: 'assistant', content: `Вы отклонили ${action}.${result} Задача остановлена.` });
         return;
       }
       const issue = resultIssue(call.name, out.result);
