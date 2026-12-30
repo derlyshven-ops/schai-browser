@@ -49,6 +49,62 @@ test('SFTP upload rejects a file growing beyond the checked size and closes the 
   assert.equal(handle.close.mock.callCount(), 1);
 });
 
+test('SFTP tools upload a binary file from a Unicode workspace path and report its exact size', async context => {
+  const { Client } = require('ssh2');
+  const { executeTool } = require('../electron/agent/tools');
+  const workspace = await tempDirectory(context);
+  const localPath = path.join('Данные 7', 'отчёт №7.bin');
+  const remotePath = '/tmp/отчёт №7.bin';
+  const bytes = Buffer.alloc(65539, 0xff);
+  bytes[0] = 0;
+  await fs.mkdir(path.dirname(path.join(workspace, localPath)));
+  await fs.writeFile(path.join(workspace, localPath), bytes);
+  const hostId = 'fixture';
+  await fs.writeFile(path.join(workspace, 'ssh-hosts.json'), JSON.stringify({
+    hosts: [{ id: hostId, host: 'fixture.invalid', username: 'test', password: 'fixture' }],
+  }));
+
+  const files = new Map();
+  const sftp = {
+    lstat: (file, done) => done(Object.assign(new Error('Missing'), { code: 2 })),
+    open(file, flags, mode, done) {
+      assert.equal(flags, 'wx');
+      files.set(file, Buffer.alloc(0));
+      done(null, file);
+    },
+    write(file, data, offset, length, position, done) {
+      assert.equal(position, 0);
+      files.set(file, Buffer.from(data.subarray(offset, offset + length)));
+      done();
+    },
+    fstat: (file, done) => done(null, { size: files.get(file).length }),
+    close: (file, done) => done(),
+    rename(file, dest, done) {
+      files.set(dest, files.get(file));
+      files.delete(file);
+      done();
+    },
+    readdir(dir, done) {
+      done(null, [...files].map(([file, data]) => ({
+        filename: path.posix.basename(file), attrs: { size: data.length, isDirectory: () => false },
+      })));
+    },
+  };
+  context.mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  context.mock.method(Client.prototype, 'sftp', done => done(null, sftp));
+  context.mock.method(Client.prototype, 'end', () => {});
+  const ctx = { toolProfile: 'system', workspace, userDataPath: workspace };
+  const upload = await executeTool('upload_file', { hostId, localPath, remotePath }, ctx);
+  const listing = await executeTool('sftp_list', { hostId, path: '/tmp' }, ctx);
+  assert.equal(upload.bytes, bytes.length);
+  assert.deepEqual(files.get(remotePath), bytes);
+  assert.deepEqual(listing.items, [{ name: 'отчёт №7.bin', path: remotePath, type: 'file', bytes: bytes.length }]);
+  if (process.env.CI) {
+    const evidence = { platform: process.platform, localPath, upload, listing };
+    console.log('SFTP_FIXTURE ' + Buffer.from(JSON.stringify(evidence)).toString('base64'));
+  }
+});
+
 test('an interrupted SFTP write leaves the original intact and removes the partial upload', async ({ mock }) => {
   const { Client } = require('ssh2');
   const { sftpWrite } = require('../electron/agent/ssh-client');
