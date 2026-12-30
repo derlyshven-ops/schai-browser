@@ -168,6 +168,7 @@ async function writeRemoteChecked({ host, remotePath, content, sshExec, sftpRead
     }
     failure = `${check.tool} не принял файл ${remotePath} (код ${result.code ?? 'не получен'}).${output ? `\n${output}` : ''}`;
   } catch (error) {
+    if (error.beforeReplace) throw error;
     failure = `Запись или проверка файла ${remotePath} прервалась: ${error.message}`;
   }
 

@@ -23,6 +23,40 @@ async function tempDirectory(context) {
   return dir;
 }
 
+test('an interrupted SFTP write leaves the original intact and removes the partial upload', async () => {
+  const { Client } = require('ssh2');
+  const { sftpWrite } = require('../electron/agent/ssh-client');
+  const target = '/tmp/заказ.txt';
+  const files = new Map([[target, 'оригинал']]);
+  const sftp = {
+    lstat: (file, done) => done(null, { isFile: () => true }),
+    open(file, flags, ...args) {
+      if (flags === 'wx') files.set(file, '');
+      else assert.equal(flags, 'r+');
+      args.at(-1)(null, file);
+    },
+    close: (handle, done) => done(),
+    write(handle, bytes, offset, length, position, done) {
+      files.set(handle, bytes.subarray(0, 4));
+      done(new Error('Connection lost'));
+    },
+    unlink(file, done) {
+      files.delete(file);
+      done();
+    },
+  };
+  const { mock } = require('node:test');
+  mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  mock.method(Client.prototype, 'sftp', done => done(null, sftp));
+  mock.method(Client.prototype, 'end', () => {});
+  try {
+    await assert.rejects(sftpWrite({ password: 'fixture' }, target, 'новый текст'), /Connection lost/);
+    assert.deepEqual([...files], [[target, 'оригинал']]);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
 test('remote config write stops when the existing file cannot be backed up', async () => {
   const { writeRemoteChecked } = require('../electron/agent/config-validate');
   const never = () => assert.fail('The remote file must be left alone');

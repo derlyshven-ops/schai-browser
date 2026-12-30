@@ -3,6 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { randomUUID } = require('node:crypto');
+const { promisify } = require('node:util');
 const { verifyOrPromptHostKey } = require('./ssh-host-keys');
 const READ_RESULT_MAX_CHARS = 60000;
 
@@ -215,20 +217,64 @@ async function sftpRead(hostConfig, remotePath, opts = {}) {
   };
 }
 
-async function sftpWrite(hostConfig, remotePath, content) {
+async function writeRemoteBuffer(hostConfig, remotePath, buf) {
   const conn = await connect(hostConfig);
   try {
     const sftp = await getSftp(conn);
-    await new Promise((resolve, reject) => {
-      const stream = sftp.createWriteStream(remotePath);
-      stream.on('error', reject);
-      stream.on('close', resolve);
-      stream.end(Buffer.from(String(content ?? ''), 'utf8'));
-    });
-    return { path: remotePath, root: 'ssh', hostId: hostConfig.id || null, ok: true };
+    const call = (method, ...args) => promisify(sftp[method]).call(sftp, ...args);
+    const tempPath = path.posix.join(path.posix.dirname(remotePath), '.schai-' + randomUUID() + '.tmp');
+    let created = false;
+    let publishing = false;
+    try {
+      let previous;
+      try {
+        previous = await call('lstat', remotePath);
+      } catch (error) {
+        if (error.code !== 2 && error.code !== 'ENOENT') throw error;
+      }
+      if (previous) {
+        if (!previous.isFile()) throw new Error('Для записи нужен обычный файл, без символических ссылок.');
+        // A rename checks directory permissions. Also check write access to the file itself.
+        const original = await call('open', remotePath, 'r+');
+        await call('close', original);
+      }
+
+      const handle = await call('open', tempPath, 'wx', 0o600);
+      created = true;
+      try {
+        await call('write', handle, buf, 0, buf.length, 0);
+        const staged = await call('fstat', handle);
+        if (staged.size !== buf.length) throw new Error('Размер записанного файла не совпадает с ожидаемым.');
+        if (previous) {
+          if (previous.uid !== staged.uid || previous.gid !== staged.gid) {
+            await call('fchown', handle, previous.uid, previous.gid);
+          }
+          await call('fchmod', handle, previous.mode & 0o777);
+        }
+      } finally {
+        await call('close', handle);
+      }
+      publishing = true;
+      // Standard SFTP rename refuses an existing destination. OpenSSH replaces it atomically.
+      await call(previous ? 'ext_openssh_rename' : 'rename', tempPath, remotePath);
+      return { path: remotePath, root: 'ssh', hostId: hostConfig.id || null, ok: true };
+    } catch (error) {
+      const cleanup = created ? await call('unlink', tempPath).catch(err => err) : null;
+      const reason = publishing
+        ? 'Замена не подтверждена. Прочитайте файл перед повтором.'
+        : 'Исходный файл не изменён.';
+      const warning = cleanup && cleanup.code !== 2 ? ' Проверьте временный файл ' + tempPath + '.' : '';
+      const failure = new Error(reason + ' ' + error.message + warning, { cause: error });
+      failure.beforeReplace = !publishing;
+      throw failure;
+    }
   } finally {
     conn.end();
   }
+}
+
+async function sftpWrite(hostConfig, remotePath, content) {
+  return writeRemoteBuffer(hostConfig, remotePath, Buffer.from(String(content ?? ''), 'utf8'));
 }
 
 async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {
@@ -237,25 +283,8 @@ async function sftpUpload(hostConfig, remotePath, localBuffer, opts = {}) {
   if (buf.length > maxBytes) {
     throw new Error(`Файл > ${Math.round(maxBytes / 1024 / 1024)} МБ`);
   }
-  const conn = await connect(hostConfig);
-  try {
-    const sftp = await getSftp(conn);
-    await new Promise((resolve, reject) => {
-      const stream = sftp.createWriteStream(remotePath);
-      stream.on('error', reject);
-      stream.on('close', resolve);
-      stream.end(buf);
-    });
-    return {
-      path: remotePath,
-      root: 'ssh',
-      hostId: hostConfig.id || null,
-      ok: true,
-      bytes: buf.length,
-    };
-  } finally {
-    conn.end();
-  }
+  const result = await writeRemoteBuffer(hostConfig, remotePath, buf);
+  return { ...result, bytes: buf.length };
 }
 
 async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
