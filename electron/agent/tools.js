@@ -1863,12 +1863,16 @@ function toolDefs() {
     },
     {
       name: 'sftp_read',
-      description: 'Прочитать файл по SFTP',
+      description: 'Прочитать текст по SFTP (UTF-8, до 512 КБ). Один вызов возвращает до 20 000 символов. ' +
+        'При truncated=true прочитана только часть файла. Для продолжения передай nextOffset как offset. ' +
+        'Для конца файла используй tail=true. Не делай вывод о непрочитанной части.',
       parameters: {
         type: 'object',
         properties: {
           hostId: { type: 'string' },
           path: { type: 'string' },
+          offset: { type: 'integer', minimum: 0, description: 'Сколько символов пропустить от начала, по умолчанию 0.' },
+          tail: { type: 'boolean', description: 'Прочитать последние 20 000 символов. Не сочетать с offset.' },
         },
         required: ['hostId', 'path'],
       },
@@ -3506,7 +3510,9 @@ async function executeTool(name, args, ctx) {
     case 'sftp_read': {
       const host = getHost(ctx.userDataPath, args.hostId);
       if (!host) throw new Error('SSH хост не найден');
-      return sftpRead(withSshTrust(host, ctx), String(args.path || ''));
+      return sftpRead(withSshTrust(host, ctx), String(args.path || ''), {
+        offset: args.offset, tail: args.tail,
+      });
     }
     case 'sftp_write': {
       const host = getHost(ctx.userDataPath, args.hostId);
@@ -4126,6 +4132,12 @@ function summarizeToolResult(name, result) {
   }
   if (name === 'open_path') return `Открыл:\n${result.path}`;
   if (name === 'open_url' || name === 'browser_navigate') return `Открыл:\n${result.url}`;
+  if (name === 'sftp_read' && result.truncated) {
+    const first = result.offset + 1;
+    const last = result.nextOffset ?? result.totalChars;
+    const continuation = result.nextOffset === null ? '' : ' Следующее смещение: ' + result.nextOffset + '.';
+    return `Файл ${result.path}. Фрагмент ${first}–${last} из ${result.totalChars} символов.${continuation}\n\n${result.content}`;
+  }
   if (name === 'read_file' || name === 'sftp_read') {
     return `Файл ${result.path}:\n\n${result.content || ''}`;
   }

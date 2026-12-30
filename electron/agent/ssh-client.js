@@ -178,35 +178,22 @@ async function sftpList(hostConfig, remotePath) {
 async function sftpRead(hostConfig, remotePath, opts = {}) {
   const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : 512 * 1024;
   const maxChars = Number(opts.maxChars) > 0 ? Number(opts.maxChars) : 20000;
-  const conn = await connect(hostConfig);
-  try {
-    const sftp = await getSftp(conn);
-    const buf = await new Promise((resolve, reject) => {
-      const chunks = [];
-      let total = 0;
-      const stream = sftp.createReadStream(remotePath);
-      stream.on('data', (c) => {
-        total += c.length;
-        if (total > maxBytes) {
-          stream.destroy();
-          reject(new Error(`Удалённый файл > ${Math.round(maxBytes / 1024)} КБ`));
-          return;
-        }
-        chunks.push(c);
-      });
-      stream.on('error', reject);
-      stream.on('end', () => resolve(Buffer.concat(chunks)));
-    });
-    return {
-      path: remotePath,
-      root: 'ssh',
-      hostId: hostConfig.id || null,
-      content: buf.toString('utf8').slice(0, maxChars),
-      size: buf.length,
-    };
-  } finally {
-    conn.end();
-  }
+  const offset = opts.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw Error('offset должен быть целым числом от 0.');
+  if (opts.tail !== undefined && typeof opts.tail !== 'boolean') throw Error('tail должен быть true или false.');
+  if (opts.tail && offset) throw Error('Укажите либо offset, либо tail.');
+  const { buffer, ...file } = await sftpReadBuffer(hostConfig, remotePath, { maxBytes });
+  // Code points keep UTF-8 boundaries intact between successive reads.
+  const text = buffer.toString('utf8');
+  const chars = Array.from(text);
+  const totalChars = chars.length;
+  const start = opts.tail ? Math.max(0, totalChars - maxChars) : offset;
+  if (start > totalChars) throw Error('Смещение вне файла. Всего символов: ' + totalChars);
+  const end = Math.min(start + maxChars, totalChars);
+  return {
+    ...file, totalChars, offset: start, truncated: start > 0 || end < totalChars,
+    nextOffset: end < totalChars ? end : null, content: chars.slice(start, end).join(''),
+  };
 }
 
 async function sftpWrite(hostConfig, remotePath, content) {
@@ -265,7 +252,8 @@ async function sftpReadBuffer(hostConfig, remotePath, opts = {}) {
         total += c.length;
         if (total > maxBytes) {
           stream.destroy();
-          reject(new Error(`Удалённый файл > ${Math.round(maxBytes / 1024 / 1024)} МБ`));
+          const size = maxBytes < 1024 * 1024 ? Math.round(maxBytes / 1024) + ' КБ' : Math.round(maxBytes / 1024 / 1024) + ' МБ';
+          reject(new Error('Удалённый файл > ' + size));
           return;
         }
         chunks.push(c);
