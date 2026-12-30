@@ -134,20 +134,16 @@ async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
         if (stopped) return;
         stopped = error;
         clearTimeout(timer);
-        if (!stream) return reject(error);
-        // Keep the channel alive briefly so it can deliver TERM and report closure.
+        // An exec request may already be running before its channel reaches the callback.
+        // Allow a bounded interval for the channel to arrive and deliver TERM.
         timer = setTimeout(() => reject(error), 750);
-        stream.signal('TERM');
+        stream?.signal('TERM');
       };
       cancel = () => stop(abortError('Команда SSH отменена.'));
       signal?.addEventListener('abort', cancel, { once: true });
       timer = setTimeout(() => stop(new Error('SSH timeout')), timeoutMs);
       conn.exec(command, (err, channel) => {
-        if (stopped) {
-          channel?.signal('TERM');
-          return;
-        }
-        if (err) return reject(err);
+        if (err) return reject(stopped || err);
         stream = channel;
         stream.on('error', error => reject(stopped || error));
         stream.on('close', code => {
@@ -156,6 +152,7 @@ async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
         });
         stream.on('data', d => { stdout += d.toString('utf8'); });
         stream.stderr.on('data', d => { stderr += d.toString('utf8'); });
+        if (stopped) stream.signal('TERM');
       });
     });
   } finally {

@@ -60,6 +60,29 @@ test('SSH cancellation sends TERM once and a late exit code cannot turn it into 
   assert.equal(end.mock.callCount(), 1);
 });
 
+test('SSH cancellation waits for a pending exec channel before closing the connection', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { EventEmitter } = require('node:events');
+  const { sshExec } = require('../electron/agent/ssh-client');
+  const controller = new AbortController();
+  const events = [];
+  const channel = new EventEmitter();
+  channel.stderr = new EventEmitter();
+  channel.signal = signal => {
+    events.push(signal);
+    channel.emit('close', 0);
+  };
+  mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  mock.method(Client.prototype, 'exec', (command, done) => {
+    events.push('exec');
+    controller.abort();
+    setImmediate(() => done(null, channel));
+  });
+  mock.method(Client.prototype, 'end', () => events.push('end'));
+  await assert.rejects(sshExec({ password: 'fixture' }, 'test', 30000, controller.signal), { name: 'AbortError' });
+  assert.deepEqual(events, ['exec', 'TERM', 'end']);
+});
+
 test('SFTP upload bounds local reads and preserves binary bytes including empty files', async context => {
   const { readUploadFile } = require('../electron/agent/ssh-client');
   const dir = await tempDirectory(context);
