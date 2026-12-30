@@ -1173,6 +1173,7 @@ async function runAgentLoop(ctx, opts, deps) {
       } else {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
+      if (aborted()) return;
       // Stop the whole turn, including pending calls and completion checks, on SSH refusal.
       if (out.sshRefusal) {
         const refusal = {

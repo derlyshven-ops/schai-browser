@@ -1696,6 +1696,7 @@ async function runToolStep({ step, ctx, onEvent }) {
   try {
     ctx.onEvent = onEvent;
     const result = await executeTool(step.tool, execArgs, ctx);
+    throwIfAborted(ctx);
     const summary = summarizeToolResult(step.tool, result);
     const issue = resultIssue(step.tool, result);
     onEvent({
@@ -1710,6 +1711,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     appendAudit(ctx.userDataPath, { tool: step.tool, ok: !issue, args: auditArgs, reason: issue || undefined });
     return { result, summary, tool: step.tool, args: step.args, ...(issue ? { error: issue } : {}) };
   } catch (err) {
+    if (aborted(ctx)) throw abortError();
     const summary = String(err.message || err);
     onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
     appendAudit(ctx.userDataPath, {

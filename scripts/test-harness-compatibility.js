@@ -23,6 +23,43 @@ async function tempDirectory(context) {
   return dir;
 }
 
+test('SSH cancellation before or during connection prevents command execution', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { sshExec } = require('../electron/agent/ssh-client');
+  const controller = new AbortController();
+  const connect = mock.method(Client.prototype, 'connect', () => {});
+  const destroy = mock.method(Client.prototype, 'destroy', () => {});
+  const exec = mock.method(Client.prototype, 'exec', () => assert.fail('Command must not run'));
+  const run = () => sshExec({ password: 'fixture' }, 'test', 30000, controller.signal);
+  const pending = run();
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await assert.rejects(run(), { name: 'AbortError' });
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(destroy.mock.callCount(), 1);
+  assert.equal(exec.mock.callCount(), 0);
+});
+
+test('SSH cancellation sends TERM once and a late exit code cannot turn it into success', async ({ mock }) => {
+  const { Client } = require('ssh2');
+  const { EventEmitter } = require('node:events');
+  const { sshExec } = require('../electron/agent/ssh-client');
+  const controller = new AbortController();
+  const channel = new EventEmitter();
+  channel.stderr = new EventEmitter();
+  channel.signal = mock.fn();
+  mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  mock.method(Client.prototype, 'exec', (command, done) => {
+    done(null, channel);
+    controller.abort();
+    channel.emit('close', 0);
+  });
+  const end = mock.method(Client.prototype, 'end', () => {});
+  await assert.rejects(sshExec({ password: 'fixture' }, 'test', 30000, controller.signal), { name: 'AbortError' });
+  assert.deepEqual(channel.signal.mock.calls.map(call => call.arguments), [['TERM']]);
+  assert.equal(end.mock.callCount(), 1);
+});
+
 test('SFTP upload bounds local reads and preserves binary bytes including empty files', async context => {
   const { readUploadFile } = require('../electron/agent/ssh-client');
   const dir = await tempDirectory(context);

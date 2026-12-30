@@ -3364,7 +3364,7 @@ async function executeTool(name, args, ctx) {
     case 'ssh_exec': {
       const host = getHost(ctx.userDataPath, args.hostId);
       if (!host) throw new Error('SSH хост не найден. Добавьте его в настройках.');
-      const result = await sshExec(withSshTrust(host, ctx), String(args.command || ''));
+      const result = await sshExec(withSshTrust(host, ctx), String(args.command || ''), undefined, ctx.signal);
       return { hostId: host.id, ...result };
     }
     case 'metrika_status':

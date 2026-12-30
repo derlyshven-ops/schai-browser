@@ -6,6 +6,7 @@ const os = require('os');
 const { randomUUID, createHash } = require('node:crypto');
 const { promisify } = require('node:util');
 const { verifyOrPromptHostKey } = require('./ssh-host-keys');
+const { abortError } = require('./http-fetch');
 const READ_RESULT_MAX_CHARS = 60000;
 const SFTP_UPLOAD_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -55,7 +56,9 @@ function resolvePrivateKey(privateKey) {
   return fs.readFileSync(filePath, 'utf8');
 }
 
-function connect(hostConfig) {
+function connect(hostConfig, signal) {
+  if (signal?.aborted) return Promise.reject(abortError());
+  let cancel;
   return new Promise((resolve, reject) => {
     const { Client } = loadSsh2();
     const conn = new Client();
@@ -98,11 +101,16 @@ function connect(hostConfig) {
       reject(new Error('Для SSH нужен пароль или private key'));
       return;
     }
+    cancel = () => {
+      reject(abortError());
+      conn.destroy();
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
     conn
       .on('ready', () => resolve(conn))
       .on('error', reject)
       .connect(cfg);
-  });
+  }).finally(() => signal?.removeEventListener('abort', cancel));
 }
 
 function getSftp(conn) {
@@ -111,40 +119,48 @@ function getSftp(conn) {
   });
 }
 
-async function sshExec(hostConfig, command, timeoutMs = 30000) {
-  const conn = await connect(hostConfig);
+async function sshExec(hostConfig, command, timeoutMs = 30000, signal) {
+  const conn = await connect(hostConfig, signal);
+  let cancel;
+  let timer;
   try {
+    if (signal?.aborted) throw abortError();
     return await new Promise((resolve, reject) => {
       let stdout = '';
       let stderr = '';
-      const timer = setTimeout(() => {
-        conn.end();
-        reject(new Error('SSH timeout'));
-      }, timeoutMs);
-      conn.exec(command, (err, stream) => {
-        if (err) {
-          clearTimeout(timer);
-          reject(err);
+      let stream;
+      let stopped;
+      const stop = error => {
+        if (stopped) return;
+        stopped = error;
+        clearTimeout(timer);
+        if (!stream) return reject(error);
+        // Keep the channel alive briefly so it can deliver TERM and report closure.
+        timer = setTimeout(() => reject(error), 750);
+        stream.signal('TERM');
+      };
+      cancel = () => stop(abortError('Команда SSH отменена.'));
+      signal?.addEventListener('abort', cancel, { once: true });
+      timer = setTimeout(() => stop(new Error('SSH timeout')), timeoutMs);
+      conn.exec(command, (err, channel) => {
+        if (stopped) {
+          channel?.signal('TERM');
           return;
         }
-        stream
-          .on('close', (code) => {
-            clearTimeout(timer);
-            resolve({
-              code,
-              stdout: stdout.slice(0, 4000),
-              stderr: stderr.slice(0, 2000),
-            });
-          })
-          .on('data', (d) => {
-            stdout += d.toString('utf8');
-          });
-        stream.stderr.on('data', (d) => {
-          stderr += d.toString('utf8');
+        if (err) return reject(err);
+        stream = channel;
+        stream.on('error', error => reject(stopped || error));
+        stream.on('close', code => {
+          if (stopped) return reject(stopped);
+          resolve({ code, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 2000) });
         });
+        stream.on('data', d => { stdout += d.toString('utf8'); });
+        stream.stderr.on('data', d => { stderr += d.toString('utf8'); });
       });
     });
   } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
     conn.end();
   }
 }
