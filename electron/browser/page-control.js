@@ -453,17 +453,17 @@ async function readChatContext(webContents) {
 }
 
 function readPage(webContents) {
-  return readStablePage(webContents, capturePage);
+  return readStablePage(webContents, capturePage, { publishRefs: true });
 }
 
-async function capturePage(webContents) {
+async function capturePage(webContents, refs) {
   assertPageAllowed(webContents);
   await runRefWorld(webContents, INSTALL_REFS);
   const snap = await runRefWorld(webContents, SNAPSHOT_SCRIPT);
   if (!snap || snap.error) {
     throw new Error(snap?.error || 'Не удалось прочитать страницу');
   }
-  const pierce = await collectPierceExtras(webContents, snap).catch(() => null);
+  const pierce = await collectPierceExtras(webContents, snap, refs).catch(() => null);
   const pierceText = pierce?.texts?.length ? pierce.texts.join('\n\n') : '';
   const pageText = String(`${snap.text || ''}${pierceText ? `\n\n${pierceText}` : ''}`).slice(
     0,

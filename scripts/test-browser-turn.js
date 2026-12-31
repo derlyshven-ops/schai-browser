@@ -196,6 +196,45 @@ test('navigation to another address or repeated reloads discard the snapshot wit
   assert.equal(result.text,'Основная страница');
 });
 
+test('a late text read cannot remove the frame references of a newer snapshot',async()=>{
+  const {EventEmitter}=require('node:events');
+  const {browserPageText,browserSnapshot}=require('../electron/browser/page-agent');
+  const {inspectPierceRef}=require('../electron/browser/cdp-pierce');
+  const wc=new EventEmitter();
+  const url='https://example.org/orders';
+  wc.getURL=()=>url;
+  wc.isDestroyed=()=>false;
+  wc.isLoadingMainFrame=()=>false;
+  wc.mainFrame={};
+  wc.mainFrame.framesInSubtree=[wc.mainFrame];
+  let resume;
+  const gate=new Promise(resolve=>{resume=resolve;});
+  let initial=true;
+  wc.executeJavaScript=async()=>{
+    if (initial) {
+      initial=false;
+      await gate;
+    }
+    return {url,items:[],text:'Заказы'};
+  };
+  const text=browserPageText(wc);
+  wc.emit('did-start-navigation',{url,isMainFrame:true});
+  wc.debugger={
+    isAttached:()=>true,
+    async sendCommand(command){
+      if(command==='Page.getFrameTree')return {frameTree:{frame:{id:'main',url},childFrames:[
+        {frame:{id:'child',parentId:'main',url:url+'/frame'}},
+      ]}};
+      if(command==='Runtime.evaluate')return {result:{value:{items:[{text:'Сверить',tag:'button',x:40,y:80}]}}};
+      return {};
+    },
+  };
+  const snapshot=await browserSnapshot(wc);
+  const ref=snapshot.items.find(item=>item.text==='Сверить').ref;
+  resume();
+  await text;
+  assert.equal(inspectPierceRef(wc,ref)?.tag,'button');
+});
 test('a failed initial observation cannot be presented to the model as the current page',async()=>{
   const c=ctx('Посмотри открытую вкладку');
   c.pagePlan=planPage(c);

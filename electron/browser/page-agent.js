@@ -875,17 +875,17 @@ async function browserWait(webContents, ms = 350) {
 }
 
 function browserSnapshot(webContents) {
-  return readStablePage(webContents, captureSnapshot);
+  return readStablePage(webContents, captureSnapshot, { publishRefs: true });
 }
 
-async function captureSnapshot(webContents) {
+async function captureSnapshot(webContents, refs) {
   if (webContents && !webContents.isDestroyed?.()) {
     await flashAgentWorking(webContents, 700);
   }
   const snap = await webContents.executeJavaScript(SNAPSHOT_SCRIPT, true);
   if (!snap || snap.error) return snap;
   try {
-    const pierce = await collectPierceExtras(webContents, snap);
+    const pierce = await collectPierceExtras(webContents, snap, refs);
     snap.items = pierce.items;
     snap.iframes = pierce.iframes;
     snap.pierce = pierce.meta;

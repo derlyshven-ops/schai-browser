@@ -125,6 +125,7 @@ const FRAME_COLLECT_SCRIPT = `(() => {
 
 /** @type {WeakMap<object, Map<string, object>>} */
 const pierceRefs = new WeakMap();
+const pendingSnapshots = new WeakMap();
 
 function originOf(url) {
   try {
@@ -250,15 +251,6 @@ function nextRefIndex(items) {
     if (m) max = Math.max(max, Number(m[1]));
   }
   return max + 1;
-}
-
-function getMap(webContents) {
-  let map = pierceRefs.get(webContents);
-  if (!map) {
-    map = new Map();
-    pierceRefs.set(webContents, map);
-  }
-  return map;
 }
 
 function clearPierceRefs(webContents) {
@@ -468,9 +460,11 @@ async function collectClosedShadowDom(dbg, seenBackend) {
 
 // A same-address reload may reuse the WebFrameMain object. Keep the DOM
 // and the CDP frame results from a single navigation, even in that case.
-async function readStablePage(webContents, read) {
+async function readStablePage(webContents, read, { publishRefs = false } = {}) {
   if (!webContents || webContents.isDestroyed?.()) throw Error('Нет активной вкладки');
   const initialUrl = webContents.getURL();
+  const request = publishRefs ? {} : null;
+  if (request) pendingSnapshots.set(webContents, request);
   const changed = () => Error('Страница изменилась во время чтения. Прочитайте вкладку ещё раз.');
   let navigations = 0;
   let differentUrl = false;
@@ -483,11 +477,12 @@ async function readStablePage(webContents, read) {
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const frame = webContents.mainFrame;
+      const refs = publishRefs ? new Map() : undefined;
       const version = navigations;
       let result;
       let failure;
       try {
-        result = await read(webContents);
+        result = await read(webContents, refs);
       } catch (error) {
         failure = error;
       }
@@ -495,11 +490,17 @@ async function readStablePage(webContents, read) {
         webContents.isLoadingMainFrame?.();
       if (invalid || version !== navigations || frame !== webContents.mainFrame ||
           (result?.url && result.url !== initialUrl)) {
-        clearPierceRefs(webContents);
+        if (request && pendingSnapshots.get(webContents) !== request) throw changed();
         if (!invalid && navigations === 1 && version === 0 && attempt === 0) continue;
         throw changed();
       }
       if (failure) throw failure;
+      if (request) {
+        if (pendingSnapshots.get(webContents) !== request) throw changed();
+        // Публикуем только проверенные ссылки этого снимка. Обычное чтение
+        // текста, скриншот или поиск по странице не меняют карту действий.
+        pierceRefs.set(webContents, refs);
+      }
       return result;
     }
   } finally {
@@ -507,7 +508,7 @@ async function readStablePage(webContents, read) {
   }
 }
 
-async function collectPierceExtras(webContents, snap = {}) {
+async function collectPierceExtras(webContents, snap = {}, map = new Map()) {
   const existing = Array.isArray(snap.items)
     ? snap.items
     : Array.isArray(snap.elements)
@@ -520,8 +521,6 @@ async function collectPierceExtras(webContents, snap = {}) {
   const extras = [];
   const iframes = [];
   const texts = [];
-  const map = getMap(webContents);
-  map.clear();
 
   let frames = [];
   let axAdded = 0;
