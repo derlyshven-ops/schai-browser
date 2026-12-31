@@ -585,6 +585,25 @@ test('clipboard file requests retain the whole unquoted folder and never copy th
   assert.deepEqual(await copy(file, true), []);
 });
 
+test('listing spreadsheet tabs is read-only and does not produce an edited file', async context => {
+  const { executeTool, isReadOnlyToolCall } = require('../electron/agent/tools');
+  const { xlsxCreate } = require('../electron/agent/office-docs');
+  const workspace = await tempDirectory(context);
+  const file = 'Отчёт.xlsx';
+  const original = xlsxCreate([{ name: 'Архив' }, { name: 'Декабрь' }]).toBuffer();
+  await fs.writeFile(path.join(workspace, file), original);
+  const args = { action: 'list', file };
+  assert.equal(isReadOnlyToolCall('sheet_tabs', args), true);
+  const result = await executeTool('sheet_tabs', args, { toolProfile: 'system', workspace, userDataPath: workspace });
+  assert.match(result.text, /1. «Архив», 2. «Декабрь»/);
+  assert.equal(result.changed, undefined);
+  assert.equal(result.path, undefined);
+  assert.deepEqual(await fs.readFile(path.join(workspace, file)), original);
+  for (const action of ['add', 'rename', 'delete', undefined]) {
+    assert.equal(isReadOnlyToolCall('sheet_tabs', { action }), false);
+  }
+});
+
 test('read_file honors explicit line ranges in text and Markdown documents', async (context) => {
   const dir = await tempDirectory(context);
   const { executeTool } = require('../electron/agent/tools');

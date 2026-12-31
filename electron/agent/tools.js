@@ -641,9 +641,9 @@ function toolDefs() {
     {
       name: 'sheet_overview',
       description:
-        'Таблица (Google или .xlsx/.csv на Mac): вкладки и ПРОФИЛЬ столбцов — заголовок, тип (число/процент/деньги/дата/текст/формула), ' +
+        'Таблица (Google или .xlsx/.csv на компьютере): вкладки и ПРОФИЛЬ столбцов — заголовок, тип (число/процент/деньги/дата/текст/формула), ' +
         'заполненность, диапазон значений. Начинай с него ЛЮБУЮ работу с таблицей — так ты знаешь, что где лежит, а не угадываешь.',
-      parameters: { type: 'object', properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом Mac; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' } } },
+      parameters: { type: 'object', properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом компьютере; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' } } },
       risk: 'low',
       needsPermission: false,
     },
@@ -652,7 +652,7 @@ function toolDefs() {
       description: 'Найти в таблице текст или число (Ctrl+F): адреса ячеек со строкой-контекстом. Где лежит клиент/кампания/сумма, в какой строке что исправить.',
       parameters: {
         type: 'object',
-        properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом Mac; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' }, text: { type: 'string' }, exact: { type: 'boolean', description: 'ячейка целиком равна text' }, limit: { type: 'number' } },
+        properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом компьютере; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' }, text: { type: 'string' }, exact: { type: 'boolean', description: 'ячейка целиком равна text' }, limit: { type: 'number' } },
         required: ['text'],
       },
       risk: 'low',
@@ -663,7 +663,7 @@ function toolDefs() {
       description: 'Прочитать диапазон с адресами ячеек (A1:H40). formulas:true — формулы вместо значений. Чтобы найти, куда писать, и проверить результат.',
       parameters: {
         type: 'object',
-        properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом Mac; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' }, range: { type: 'string', description: 'A1-диапазон, по умолчанию A1:Z60' }, formulas: { type: 'boolean' } },
+        properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом компьютере; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' }, range: { type: 'string', description: 'A1-диапазон, по умолчанию A1:Z60' }, formulas: { type: 'boolean' } },
       },
       risk: 'low',
       needsPermission: false,
@@ -675,8 +675,9 @@ function toolDefs() {
         'Любые итоги, суммы, средние, доли, топы — ТОЛЬКО через этот инструмент, не считай в уме. Строки «Итого» в данных не учитываются. ' +
         'query: {"filters":[{"column":"Город","op":"=|!=|>|>=|<|<=|contains|in|empty|not_empty","value":"Москва"}],"group_by":["Месяц"],' +
         '"aggregates":[{"fn":"sum","column":"Выручка"},{"fn":"ratio","column":"Клики","of":"Показы","as":"CTR"}],"sort":{"by":"sum(Выручка)","dir":"desc"},"limit":20}. ' +
+        'При группировке итог по всем подходящим строкам уже есть в конце результата. Не запрашивай его повторно. ' +
         'Без aggregates — просто отфильтрованные строки (columns — какие столбцы показать). Столбец — заголовок или буква.',
-      parameters: { type: 'object', properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом Mac; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' }, query: { type: 'object' } }, required: ['query'] },
+      parameters: { type: 'object', properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом компьютере; пусто — текущая таблица' }, sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' }, query: { type: 'object' } }, required: ['query'] },
       risk: 'low',
       needsPermission: false,
     },
@@ -689,7 +690,7 @@ function toolDefs() {
       parameters: {
         type: 'object',
         properties: {
-          file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом Mac; пусто — текущая таблица' },
+          file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом компьютере; пусто — текущая таблица' },
           sheet: { type: 'string', description: 'вкладка (лист) точно как в книге; пусто — первая/текущая' },
           start_cell: { type: 'string', description: 'левая верхняя ячейка, напр. E10' },
           values: { type: 'array', items: { type: 'array', items: {} } },
@@ -703,10 +704,10 @@ function toolDefs() {
     },
     {
       name: 'sheet_tabs',
-      description: 'Вкладки: action list | add (title) | rename (title → new_title, ссылки формул обновятся) | delete (title, только по прямой просьбе: allow_delete:true; откажет, если на лист ссылаются формулы).',
+      description: 'Вкладки: action list (только чтение) | add (title) | rename (title → new_title, ссылки формул обновятся) | delete (title, только по прямой просьбе: allow_delete:true; откажет, если на лист ссылаются формулы).',
       parameters: {
         type: 'object',
-        properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом Mac; пусто — текущая таблица' }, action: { type: 'string', enum: ['list', 'add', 'rename', 'delete'] }, title: { type: 'string' }, new_title: { type: 'string' }, allow_delete: { type: 'boolean' } },
+        properties: { file: { type: 'string', description: 'Google Таблица (ссылка, id или название) ИЛИ путь к .xlsx/.csv на этом компьютере; пусто — текущая таблица' }, action: { type: 'string', enum: ['list', 'add', 'rename', 'delete'] }, title: { type: 'string' }, new_title: { type: 'string' }, allow_delete: { type: 'boolean' } },
         required: ['action'],
       },
       risk: 'high',
@@ -2056,6 +2057,7 @@ function shellStageArgs(segment) {
 /** True when this exact tool call only reads state and needs no consent dialog. */
 function isReadOnlyToolCall(name, args = {}) {
   if (toolsExtra.EXTRA_READ_ONLY.has(name)) return true;
+  if (name === 'sheet_tabs') return args.action === 'list';
   if (
     name === 'network_diagnostics' ||
     name === 'app_diagnostics' ||
@@ -2313,7 +2315,9 @@ async function executeTool(name, args, ctx) {
         expand: (p) => assertAllowedPath(expandUserPath(p, workspace), workspace),
       });
       // Изменённый локальный файл — карточкой в чате, как у office_edit.
-      return require('./sheet-tools').WRITE_TOOLS.has(name) && r.source === 'local' ? { ...r, path: r.file?.path, changed: true } : r;
+      const changed = r.source === 'local' && require('./sheet-tools').WRITE_TOOLS.has(name) &&
+        !isReadOnlyToolCall(name, args);
+      return changed ? { ...r, path: r.file?.path, changed: true } : r;
     }
     case 'doc_overview':
     case 'doc_find':
