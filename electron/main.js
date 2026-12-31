@@ -4117,7 +4117,7 @@ function forwardFindToPage(input) {
 }
 
 function focusFindChrome() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!findBarOpen || uiOverlay === 'prompt' || !mainWindow || mainWindow.isDestroyed()) return;
   const page = livePageWebContents();
   try {
     page?.blur?.();
@@ -4133,7 +4133,7 @@ function focusFindChrome() {
 }
 
 function requestFindBar(action) {
-  if (htmlFullscreenTabId === activeTabId) return;
+  if (htmlFullscreenTabId === activeTabId || (uiOverlay === 'prompt' && action !== 'close')) return;
   hideSuggestOverlay();
   hideAutofillOverlay();
   if (action === 'close') {
@@ -4179,6 +4179,8 @@ function reopenClosedTab() {
 
 function attachKeyboardShortcuts(webContents) {
   webContents.on('before-input-event', (event, input) => {
+    // Модальное окно в оболочке должно первым получать ввод и Escape.
+    if (uiOverlay === 'prompt') return;
     if (isDevToolsShortcut(input)) {
       event.preventDefault();
       runChromeShortcut(() => {
@@ -4266,7 +4268,7 @@ function attachKeyboardShortcuts(webContents) {
       runChromeShortcut(() => requestFindBar(findBarOpen ? 'prev' : 'open'));
       return;
     }
-    if (isEscapeKey(input) && findBarOpen && uiOverlay !== 'prompt') {
+    if (isEscapeKey(input) && findBarOpen) {
       event.preventDefault();
       runChromeShortcut(() => requestFindBar('close'));
       return;

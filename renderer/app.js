@@ -1153,6 +1153,7 @@ function runFindInPage({ forward = true, findNext = true } = {}) {
 }
 
 function focusFindInput({ select = false } = {}) {
+  if (!findBarOpen || hasModalPrompt()) return;
   const { input } = findBarEls();
   if (!input) return;
   input.focus();
@@ -1171,6 +1172,7 @@ function closeFindBar() {
 
 function handleFindShortcut(payload) {
   const action = payload?.action || 'open';
+  if (action !== 'close' && hasModalPrompt()) return;
   if (action === 'close') {
     closeFindBar();
     return;
@@ -1363,27 +1365,22 @@ function isBookmarksModalOpen() {
   return !!(modal && !modal.classList.contains('hidden'));
 }
 
-function syncOverlay() {
-  // HTML overlays sit under WebContentsView. Hide the page for modal dialogs
-  // (update / text-prompt); panel mode only carves space beside the page.
-  // Address suggestions use a native WebContentsView — never shift the page.
-  if (
-    document.getElementById('firstVisit')?.open ||
+function hasModalPrompt() {
+  return !!document.getElementById('firstVisit')?.open ||
     isUpdateDialogOpen() ||
     isDownloadDangerOpen() ||
     isDialogOpen('checkoutExceptionDialog') ||
     isDialogOpen('externalProtocolDialog') ||
-    isDialogOpen('offlineDialog')
-  ) {
-    return window.schai.setUiOverlay?.('prompt');
-  }
-  const prompt = document.getElementById('textPrompt');
-  if (prompt && !prompt.classList.contains('hidden')) {
-    return window.schai.setUiOverlay?.('prompt');
-  }
-  if (isBookmarksModalOpen()) {
-    return window.schai.setUiOverlay?.('prompt');
-  }
+    isDialogOpen('offlineDialog') ||
+    isDialogOpen('textPrompt') ||
+    isBookmarksModalOpen();
+}
+
+function syncOverlay() {
+  // HTML overlays sit under WebContentsView. Hide the page for modal dialogs
+  // (update / text-prompt); panel mode only carves space beside the page.
+  // Address suggestions use a native WebContentsView — never shift the page.
+  if (hasModalPrompt()) return window.schai.setUiOverlay?.('prompt');
   if (currentPanel) {
     return window.schai.setUiOverlay?.('panel');
   }
@@ -3525,7 +3522,7 @@ function bindFindAndBookmarksUi() {
   });
   window.schai.onFindType?.((payload) => {
     const { input } = findBarEls();
-    if (!input || !findBarOpen) return;
+    if (!input || !findBarOpen || hasModalPrompt()) return;
     const ch = String(payload?.key || '');
     if (!ch) return;
     const start = input.selectionStart ?? input.value.length;

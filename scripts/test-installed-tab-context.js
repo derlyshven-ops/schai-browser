@@ -243,6 +243,9 @@ async function test(){
     await until(()=>shell.eval('document.getElementById("bookmarksSearchBtn")?.disabled === false'),'кнопка поиска');
     console.log('Fixture bookmark count',mode,await shell.eval(`window.schai.bookmarksList().then(rows=>({all:rows.length,fixture:rows.filter(b=>b.url.startsWith(${JSON.stringify(origin)})).length}))`));
     const open='document.getElementById("bookmarksSearchBtn").click()';
+    // With page search open, a modal must receive its own typing and Escape.
+    await shell.eval('openFindBar()');
+    await until(()=>shell.eval('document.activeElement?.id==="findInput"'),'поиск по странице');
     await shell.eval(open);
     async function waitForBookmarkModal(label){
       await until(async()=>{
@@ -252,6 +255,19 @@ async function test(){
       },label,4500);
     }
     await waitForBookmarkModal('закладки и фокус');
+    const letter = { key: 'l', code: 'KeyL', windowsVirtualKeyCode: 76 };
+    await shell.call('Input.dispatchKeyEvent', { type: 'keyDown', ...letter, text: 'l' });
+    await shell.call('Input.dispatchKeyEvent', { type: 'keyUp', ...letter });
+    await until(()=>shell.eval('document.getElementById("bookmarksModalSearch").value==="l"'),'ввод в закладки');
+    assert.equal(await shell.eval('document.getElementById("findInput").value'),'');
+    await shell.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await shell.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until(()=>shell.eval('document.getElementById("bookmarksModal").classList.contains("hidden")'),'Escape закрывает закладки');
+    assert.equal(await shell.eval('document.activeElement.id'),'bookmarksSearchBtn');
+    assert.equal(await shell.eval('document.getElementById("findBar").classList.contains("hidden")'),false);
+    await shell.eval('document.getElementById("findCloseBtn").click()');
+    await shell.eval(open);
+    await waitForBookmarkModal('закладки после завершения поиска по странице');
     async function filter(query){
       return shell.eval(`(() => {const input=document.getElementById('bookmarksModalSearch');input.value=${JSON.stringify(query)};input.dispatchEvent(new Event('input',{bubbles:true}));return [...document.querySelectorAll('.bm-modal-main strong')].map(e=>e.textContent)})()`);
     }
