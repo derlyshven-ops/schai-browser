@@ -43,6 +43,41 @@ test('explicit references to the current tab select its snapshot, without select
   assert.ok(!planPage(ctx('Покажи список открытых вкладок'))?.target);
   assert.equal(planPage(ctx('На текущей вкладке исправь код в файле')),null);
 });
+test('a background target cannot stand in for an unavailable current tab',()=>{
+  const c=ctx('Проверь активную вкладку');
+  c.helpers.getCurrentTabId=()=> 'blank-tab';
+  assert.ok(planPage(c).blocked);
+  assert.equal(planPage({...c,explicitTabId:'a'}).target.id,'a');
+  c.helpers.getCurrentTabId=()=> 'a';
+  assert.equal(planPage(c).target.id,'a');
+});
+
+test('a list-only request never submits a page snapshot, even after a model asks for one',async()=>{
+  const c=ctx('Покажи список вкладок, не читай открытую вкладку');
+  c.pagePlan=planPage(c);
+  assert.equal(c.pagePlan.listOnly,true);
+  assert.equal(c.pagePlan.target,null);
+  const calls=[];
+  const messages=[];
+  await runAgentLoop(c,{
+    classic:false,modelInfo:{id:'test'},config:{stream:false},systemPrompt:pagePrompt(defs,false),maxRounds:4,
+  },{
+    toolDefs:()=>defs,
+    askModel:async input=>{
+      messages.push(input.messages.at(-1).content);
+      return {content:messages.length===1?'<tool_call>{"name":"browser_snapshot","arguments":{}}</tool_call>':'Две вкладки.'};
+    },
+    runToolStep:async ({step})=>{
+      calls.push(step.tool);
+      return {tool:step.tool,result:{tabs:c.helpers.listTabs()}};
+    },
+  });
+  assert.deepEqual(calls,['browser_tabs']);
+  assert.match(messages[0],/browser_tabs/);
+  assert.doesNotMatch(messages[0],/browser_snapshot/);
+  assert.ok(planPage(ctx('Не открывай активную вкладку')).blocked);
+});
+
 test('disabled control, local work, files and planning keep the normal tool policy',()=>{
   for(const extras of [{planOnly:true},{attachments:[{}]},{canControlPage:()=>false},{ideContext:{viewer:{path:'a.md'}}},{reviewOnly:true}]){
     assert.equal(planPage({...ctx(),...extras}),null);

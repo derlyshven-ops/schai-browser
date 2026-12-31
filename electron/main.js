@@ -9549,6 +9549,7 @@ function agentHelpers() {
       },
       denyReason: pageControl.denyReasonForUrl,
     }),
+    getCurrentTabId: () => activeTab()?.id,
     listWebContents: listSchaiWebContents,
   };
 }

@@ -3009,6 +3009,7 @@ async function runApiAgent(ctx, selection) {
     (!ctx.suppressWebSearch || tool.name !== 'web_search') &&
     (!statusOnly || !metrikaReportTools.has(tool.name)) &&
     (!pagePlan || BROWSER_TOOLS.has(tool.name) || tool.name === "ask_user") &&
+    (!pagePlan?.listOnly || tool.name === 'browser_tabs') &&
     (!ctx.sidebarFallback || isSidebarToolAllowed(tool.name, ctx.canControlPage?.())) &&
     (ctx.canControlPage?.() !== false || (!PAGE_ACTION_TOOLS.has(tool.name) && tool.name !== 'open_url'))
   );

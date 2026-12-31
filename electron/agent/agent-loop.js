@@ -939,7 +939,7 @@ async function runAgentLoop(ctx, opts, deps) {
           'Не удалось разобрать ответ модели. Выполнение задачи не подтверждено.';
       }
       // Distinguish a genuine handoff (sign-in, consent) from a model denying tools it has.
-      if ((ctx.pagePlan || ctx.helpers?.listTabs) && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
+      if (!ctx.pagePlan?.listOnly && (ctx.pagePlan || ctx.helpers?.listTabs) && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
           && deniesControl(finalText) && !/(?:парол|код подтверждения|captcha|капч|войдите|отказал|запрещено)/iu.test(finalText)
           && !taskLedger.some(e=>!e.ok || /^(browser_click|browser_fill|browser_type)$/.test(e.tool))) {
         refreshed = true;
@@ -1125,6 +1125,12 @@ async function runAgentLoop(ctx, opts, deps) {
       if (!call.native && call.name==='schai_describe') {
         emit({type:'thinking',content:'Уточняю параметры инструментов…',phase:'tools'});
         resultBlocks.push(serializeResult(call.name,id,toolCatalog.describe(defsByName,call.args)));
+        continue;
+      }
+      if (ctx.pagePlan?.listOnly && call.name !== 'browser_tabs') {
+        const error = { error: 'Запрошен только список вкладок. Не читай их содержимое.' };
+        recordNativeResult(call, JSON.stringify(error), true);
+        resultBlocks.push(serializeResult(call.name, id, error));
         continue;
       }
       if (!isToolAllowed(ctx.toolProfile, call.name) || (call.native && (!defsByName.has(call.native.function.name) || !defsByName.has(call.name)))) {

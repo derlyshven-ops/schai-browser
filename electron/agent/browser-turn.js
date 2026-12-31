@@ -5,6 +5,7 @@
 const turns = new Map();
 const resume = /^(?:вс[её][, ]+)?(?:готов[оа]?|продолж(?:и|ай|аем)|вош[её]л|вошла|я вош[её]л|я вошла|заш[её]л|зашла|авторизовал(?:ся|ась)|проверяй|дальше|пробуй|сделал[аи]?|я в системе|давай дальше|попробуй ещ[её] раз|done|continue|logged in)[.!…\s]*$/iu;
 const currentPage = /(?:(?:^|[^\p{L}\p{N}_])(?:эт(?:а|у|ой)|текущ(?:ая|ую|ей)|(?:открыт|активн|данн)(?:ая|ую|ой))\s+вкладк(?:а|у|е|и|ой)(?![\p{L}\p{N}_])|на (?:этой|текущей|открытой) странице|текущей странице|в этом окне|active tab|current tab|this page)/iu;
+const noPageRead = /(?:не\s+(?:(?:надо|нужно|стоит|следует)\s+)?(?:чита|прочит|смотр|посмотр|открыва|откры|проверя|провер|анализир|снима|дела)|без\s+(?:чтения|просмотра|снимк|открытия))[^.!?\n]{0,75}(?:вкладк|вкладок|страниц|содержим|снимок|скриншот)/iu;
 const pageIntent = /вкладк|на сайт|на страниц|браузер|откро[йю]|перей(?:ти|ди)|наж[ам]|клик|заполн|верификац|авториз|войти в|вход в|в консоли|нажать|в меню|личн[а-яё]* кабинет|(?:click|browser|webpage|open tab|log in|sign in|on the page)\b/iu;
 const mixed = /файл|папк|исходник|репозитор|терминал|программи|напиши код|исправь|отлад|рефактор|создай (?:сайт|страниц)|скачай|загрузи|(?:ssh|github actions|git |terminal|file\b|codebase|download|upload)/iu;
 
@@ -59,6 +60,13 @@ function planPage(ctx, previous) {
   const requested=!again && task && task.length<=4000 ? destination(task) : '';
   const webVisit=visit.test(task||'') && /(?:зай(?:ди|ти)|перей(?:ди|ти)|загляни)\s+(?:на|в)\s+|https?:\/\/|открой сайт|go to |visit /iu.test(task);
   if (!task || task.length>4000 || mixed.test(task) || (!again && !requested && !webVisit && !pageIntent.test(task) && !currentPage.test(task))) return null;
+  // Запрет на чтение важнее совпадений имени сайта и выбора по ID.
+  if (noPageRead.test(task)) {
+    if (/(?:список|перечень|какие|перечисли|назови|покажи\s+все)[^.!?\n]{0,60}вклад(?:к|ок)/iu.test(task)) {
+      return { task, target: null, again: false, openUrl: '', listOnly: true };
+    }
+    return { blocked: 'Уточните, что нужно сделать без чтения страницы.' };
+  }
   const tabs = ctx.helpers.listTabs();
   const exact= requested && task.includes('://');
   const named = exact ? tabs.find(t=>t.url===requested) : findSite(tabs,task);
@@ -69,8 +77,16 @@ function planPage(ctx, previous) {
     if (!target) return { blocked:'Вкладка задачи закрыта или перешла на другой сайт. Повторите задачу с названием сайта или ссылкой.' };
   }
   target ||= named;
-  if (!target && !again && currentPage.test(task))
-    target = tabs.find(t=>t.selected);
+  if (!target && !again && currentPage.test(task)) {
+    // selected может быть последней страницей агента, пока в окне открыта пустая вкладка.
+    if (ctx.helpers.getCurrentTabId) {
+      const currentId = ctx.helpers.getCurrentTabId();
+      target = tabs.find(t=>t.id===currentId);
+      if (!target) return { blocked:'Текущая вкладка недоступна для чтения. Выберите страницу в списке вкладок.' };
+    } else {
+      target = tabs.find(t=>t.selected);
+    }
+  }
   if (!target && !again && !requested && !webVisit && !/(?:на сайт|в браузер|верификац|^открой https?:|вкладк|на страниц)/iu.test(task)) return null;
   return { task, target, again:!!again, openUrl:target?'':requested };
 }
