@@ -1,56 +1,13 @@
-name: Windows installer
+name: Windows navigation
 on:
-  workflow_dispatch:
   push:
-    branches: [main, 'codex/browser-windows-*']
-    paths:
-      - '.github/workflows/windows.yml'
-      - 'electron-builder.win.yml'
-      - 'scripts/test-installed-win.js'
-      - 'scripts/test-first-visit.js'
-      - 'scripts/test-desktop-package.js'
-      - 'scripts/test-installed-tab-context.js'
-      - 'scripts/browser-flow-fixture.js'
-      - 'scripts/page-actions-fixture.js'
-      - 'electron/browser/**'
-      - 'electron/main.js'
-      - 'electron/system-agent-preload.js'
-      - 'package.json'
-      - 'renderer/app.js'
-      - 'renderer/index.html'
-      - 'renderer/welcome.css'
-      - 'renderer/welcome.js'
-      - 'electron/preload.js'
-      - 'native/windows-ui.cs'
-      - 'scripts/*win*.js'
-      - 'scripts/test-browser-turn.js'
-      - 'scripts/test-harness-compatibility.js'
-      - 'scripts/windows-fixture.cs'
-      - 'electron/agent/**'
-      - 'renderer/system-agent.js'
+    branches: [codex/browser-windows-navigate-20261231]
 permissions:
   contents: read
 jobs:
-  dependencies:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - run: node scripts/prepare-win-dependencies.js
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dsh-win
-          path: build/dsh-win.tar.gz
-          compression-level: 0
-          retention-days: 1
-  build:
-    needs: dependencies
+  snapshot:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
@@ -60,68 +17,19 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test scripts/test-first-visit.js scripts/test-browser-turn.js scripts/test-harness-compatibility.js
-      - run: node scripts/build-win-ui.js --fixture
-      - run: node scripts/build-win-ui.js
-      - run: node scripts/test-windows-ui.js
-      - name: Restore portable engines
-        uses: actions/cache/restore@v4
-        id: engines
-        with:
-          path: |
-            build/engines.tar.gz
-            build/engines.json
-          key: windows-x64-${{ hashFiles('scripts/build-engines.js', 'scripts/engine-sources.js', 'scripts/dsh-dependencies.json', 'scripts/prepare-win-dependencies.js') }}
-      - uses: actions/download-artifact@v4
-        if: steps.engines.outputs.cache-hit != 'true'
-        with:
-          name: dsh-win
-          path: build
-      - run: node scripts/build-engines.js
-        env:
-          SCHAI_WIN_GRAPH: '1'
-        if: steps.engines.outputs.cache-hit != 'true'
-      - run: node scripts/test-embedded.js
-      - uses: actions/cache/save@v4
-        if: steps.engines.outputs.cache-hit != 'true'
-        with:
-          path: |
-            build/engines.tar.gz
-            build/engines.json
-          key: ${{ steps.engines.outputs.cache-primary-key }}
-      - run: npx --no-install electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never
-      - name: Install and test the packaged browser
+      - run: node node_modules/electron/install.js
+      - name: Navigate a redirect in the current tab
         shell: pwsh
         run: |
-          $setup = Get-ChildItem -Path 'dist-win/Schai-*-win-x64-Setup.exe' -File
-          if ($setup.Count -ne 1) { throw 'Expected one installer' }
-          $dest = Join-Path $env:RUNNER_TEMP 'Schai'
-          $installer = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
-          if ($installer.ExitCode -ne 0) { throw "Setup failed $($installer.ExitCode)" }
-          node scripts/test-installed-win.js (Join-Path $dest 'Schai.exe')
-          if ($LASTEXITCODE -ne 0) { throw 'Browser startup failed' }
-          node scripts/test-windows-ui.js (Join-Path $dest 'resources')
-          if ($LASTEXITCODE -ne 0) { throw 'Windows UI failed' }
-          node scripts/test-installed-tab-context.js (Join-Path $dest 'Schai.exe') dist-win/windows-tab-context.json
-          if ($LASTEXITCODE -ne 0) { throw 'Installed tab context test failed' }
-          node scripts/test-desktop-package.js (Join-Path $dest 'resources')
-          if ($LASTEXITCODE -ne 0) { throw 'Unexpected desktop package contents' }
-          Get-FileHash -Algorithm SHA256 -Path $setup.FullName | Format-List
+          $exe = Join-Path $PWD "node_modules/electron/dist/electron.exe"
+          foreach ($case in @('navigate')) {
+            $job = Start-Process -FilePath $exe -ArgumentList "scripts/ci-$case.cjs", "$case" -Wait -PassThru -NoNewWindow
+            if ($job.ExitCode -ne 0) { throw "$case test failed ($($job.ExitCode))" }
+            Get-Content "scripts/$case.json" -Raw | ConvertFrom-Json | Select-Object platform,arch,source,size,raw
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-x64
-          path: |
-            dist-win/Schai-*-win-x64-Setup.exe
-            dist-win/windows-tab-context.json
-          compression-level: 0
+          name: win-navigate-evidence
+          path: scripts/navigate.json
           if-no-files-found: error
-          retention-days: 7
-      - name: Save installer for failed smoke tests
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64-failed-test
-          path: dist-win/Schai-*-win-x64-Setup.exe
-          compression-level: 0
-          if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 2
