@@ -115,10 +115,12 @@ const FRAME_COLLECT_SCRIPT = `(() => {
     }
   }
   collect(document);
+  const documentText = String((document.body && document.body.innerText) || '');
   return {
     url: location.href,
     title: document.title,
-    text: String((document.body && document.body.innerText) || '').slice(0, 4000),
+    text: documentText.slice(0, 4000),
+    textTruncated: documentText.length > 4000,
     items,
   };
 })()`;
@@ -551,6 +553,7 @@ async function collectPierceExtras(webContents, snap = {}, map = new Map()) {
         try {
           const local = await evaluateInFrame(dbg, frame.id, FRAME_COLLECT_SCRIPT);
           if (local?.text) texts.push(local.text);
+          if (local?.textTruncated) iframes[iframes.length - 1].textTruncated = true;
           if (local?.url) iframes[iframes.length - 1].url = local.url;
           if (local?.title) iframes[iframes.length - 1].title = local.title;
           iframes[iframes.length - 1].reachable = true;

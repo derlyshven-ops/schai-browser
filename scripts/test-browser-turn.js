@@ -128,6 +128,21 @@ test('a compact snapshot keeps frame text separate and reports missing frames wi
   assert.ok(JSON.stringify(long).length<=13500);
   assert.match(long.items.at(-1),/e549/);
 });
+test('serialized snapshots keep valid JSON, source text and the final ref under the size limit',()=>{
+  const {serializeResult}=require('../electron/agent/agent-loop');
+  for (const count of [110,300,360]) {
+    const items = Array.from({length:count},(_,i)=>({tag:'a',ref:'e'+i,text:'Открыть заказ'.repeat(10)}));
+    const snapshot = {items, text:'Строка\n\n'.repeat(300), frameText:'"\n'.repeat(1000),iframes:[{reachable:true}]};
+    const encoded=serializeResult('browser_snapshot','view1',snapshot);
+    const json=encoded.slice(encoded.indexOf('\n')+1,encoded.lastIndexOf('\n'));
+    const view=JSON.parse(json);
+    assert.ok(json.length<=13500);
+    assert.ok(view.text && view.frameText && view.frameTextTruncated);
+    assert.match(view.items.at(-1),new RegExp('^e'+(count-1)+' '));
+  }
+  const view=compactPage({items:[],text:'Остаток',frameText:'Сверка',textTruncated:true,frameTextTruncated:true});
+  assert.ok(view.textTruncated && view.frameTextTruncated);
+});
 test('do not send two precomputed clicks before seeing updated references',()=>{
   const batch=splitDependentBatch([{name:'browser_click'},{name:'browser_click'}]);
   assert.equal(batch.run.length,1);assert.equal(batch.deferred.length,1);

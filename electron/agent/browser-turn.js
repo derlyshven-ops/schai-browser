@@ -114,6 +114,18 @@ function beginPage(ctx, owner) {
   return plan;
 }
 
+// JSON escapes control characters and quotes. Measure the serialized string, not its raw length.
+function fitText(value, budget) {
+  let low = 0;
+  let high = Math.min(value.length, Math.max(0, budget));
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (JSON.stringify(value.slice(0, middle)).length - 2 <= budget) low = middle;
+    else high = middle - 1;
+  }
+  return value.slice(0, low).replace(/[\uD800-\uDBFF]$/, '');
+}
+
 function compactPage(snapshot, max=13500) {
   if (!Array.isArray(snapshot?.items)) return snapshot;
   const items = snapshot.items.map(i=>{
@@ -130,24 +142,43 @@ function compactPage(snapshot, max=13500) {
     base.iframeCount = snapshot.iframes.length;
     base.unreadableFrames = snapshot.iframes.filter(frame => frame.reachable === false).length;
   }
-  // Reserve space for a source label and some text from both documents on dense pages.
-  const budget=max-JSON.stringify(base).length-(frameText ? 1200 : 400);
-  // Preserve late menu entries and their refs even on long list views.
-  const per = Math.max(34,Math.floor(budget/Math.max(1,items.length))-4);
-  const lines=items.map(line=>line.slice(0,per));
-  let result={...base,items:lines};
-  if(JSON.stringify(result).length>max){
-    const n=Math.max(1,Math.floor(lines.length*budget/JSON.stringify(lines).length/2)-1);
-    result={...base,items:[...lines.slice(0,n),'…',...lines.slice(-n)]};
+  const result = { ...base, items: [] };
+  if (text || snapshot.textTruncated) {
+    result.text = '';
+    result.textTruncated = true;
   }
-  const room = Math.min(3000, max-JSON.stringify(result).length-80);
-  if (room > 0) {
-    const frameReserve = frameText ? Math.min(frameText.length, Math.floor(room / 2)) : 0;
-    if (text) result.text = text.slice(0, room - frameReserve);
-    if (frameText) result.frameText = frameText.slice(0, room - (result.text?.length || 0));
+  if (frameText || snapshot.frameTextTruncated) {
+    result.frameText = '';
+    result.frameTextTruncated = true;
   }
-  if ((result.text?.length || 0) < text.length) result.textTruncated = true;
-  if ((result.frameText?.length || 0) < frameText.length) result.frameTextTruncated = true;
+  const room = Math.max(0, max - JSON.stringify(result).length);
+  const textBudget = Math.min(3000, Math.floor(room / 2),
+    JSON.stringify(text).length + JSON.stringify(frameText).length - 4);
+  const itemBudget = room - textBudget;
+  const per = Math.max(34, Math.floor(itemBudget / Math.max(1,items.length)) - 4);
+  const lines = items.map(line=>line.slice(0,per));
+  if (JSON.stringify(lines).length - 2 <= itemBudget) result.items = lines;
+  else {
+    // Preserve both ends, especially menu items near the end of the snapshot.
+    let remaining = itemBudget - JSON.stringify('…').length;
+    const first = [], last = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = i % 2 === 0 ? lines[first.length] : lines[lines.length - 1 - last.length];
+      const size = JSON.stringify(line).length + 1;
+      if (size > remaining) break;
+      remaining -= size;
+      if (i % 2 === 0) first.push(line);
+      else last.unshift(line);
+    }
+    result.items = [...first, '…', ...last];
+  }
+  const roomForText = Math.min(3000, max - JSON.stringify(result).length);
+  const frameReserve = Math.min(JSON.stringify(frameText).length - 2, Math.floor(roomForText / 2));
+  if (text) result.text = fitText(text, roomForText - frameReserve);
+  if (frameText) result.frameText = fitText(frameText,
+    Math.min(max - JSON.stringify(result).length, roomForText - (JSON.stringify(result.text || '').length - 2)));
+  if (!snapshot.textTruncated && result.text?.length === text.length) delete result.textTruncated;
+  if (!snapshot.frameTextTruncated && result.frameText?.length === frameText.length) delete result.frameTextTruncated;
   return result;
 }
 function pagePrompt(definitions, native) {

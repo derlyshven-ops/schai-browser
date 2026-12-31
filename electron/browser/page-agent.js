@@ -226,6 +226,7 @@ const SNAPSHOT_SCRIPT = `(() => {
     items.push(item);
   });
   const selection = String(window.getSelection?.() || '');
+  const documentText = String(document.body?.innerText || '').trim();
   const composers = items.filter(
     (i) => i.contentEditable || i.role === 'textbox' || i.tag === 'textarea' || i.composerHint
   );
@@ -233,7 +234,8 @@ const SNAPSHOT_SCRIPT = `(() => {
     url: location.href,
     title: document.title,
     scrollY: Math.round(window.scrollY),
-    text: String(document.body?.innerText || '').trim().slice(0, 2400),
+    text: documentText.slice(0, 2400),
+    textTruncated: documentText.length > 2400,
     selection: selection.slice(0, 2000),
     composers: composers.slice(0, 12).map((i) => ({
       ref: i.ref,
@@ -890,7 +892,9 @@ async function captureSnapshot(webContents, refs) {
     snap.iframes = pierce.iframes;
     snap.pierce = pierce.meta;
     if (pierce.texts?.length) {
-      snap.frameText = pierce.texts.join('\n\n').slice(0, 8000);
+      const allFrameText = pierce.texts.join('\n\n');
+      snap.frameText = allFrameText.slice(0, 8000);
+      snap.frameTextTruncated = allFrameText.length > 8000 || pierce.iframes.some(frame => frame.textTruncated);
     }
   } catch (err) {
     snap.pierce = { ok: false, error: String(err.message || err) };
