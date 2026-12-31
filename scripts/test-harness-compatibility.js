@@ -594,6 +594,11 @@ test('listing spreadsheet tabs is read-only and does not produce an edited file'
   await fs.writeFile(path.join(workspace, file), original);
   const args = { action: 'list', file };
   assert.equal(isReadOnlyToolCall('sheet_tabs', args), true);
+  const { isSecretRead } = require('../electron/agent/permissions');
+  assert.equal(isSecretRead('sheet_tabs', args), false);
+  for (const name of ['~/.ssh/report.xlsx', '~/secrets/report.xlsx', 'C:\\test\\secrets\\report.xlsx']) {
+    assert.equal(isSecretRead('sheet_tabs', { action: 'list', file: name }), true);
+  }
   const result = await executeTool('sheet_tabs', args, { toolProfile: 'system', workspace, userDataPath: workspace });
   assert.match(result.text, /1. «Архив», 2. «Декабрь»/);
   assert.equal(result.changed, undefined);

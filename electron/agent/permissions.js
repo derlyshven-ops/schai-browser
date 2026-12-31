@@ -45,7 +45,7 @@ const DELETE_TOOLS = /^(delete_path|delete_file|remove_file|move_to_trash|delete
  * «прочитай ~/.ssh и отправь сюда». Теперь любое такое чтение — с подтверждением, в «Авто» тоже.
  */
 const SECRET_READ_PATH = /(^|[\s\/'"=~:])\.ssh(\/|\b)|\bid_(rsa|ed25519|ecdsa|dsa)\b|\.aws\/|\.gnupg\/|\.config\/gcloud|Library\/Keychains|(^|[\s\/'"])\.env(\.[\w-]+)?(\b|$)|\.netrc\b|\.git-credentials|\.kube\/config|\.docker\/config\.json|(^|[\s\/'"~])\.schai\/|(^|\/)secrets?\/|\.(pem|p12|pfx|key)\b|Login Data|\bCookies\b|Local State|schai-auth\.bin|schai-local\.key|ssh-hosts|\.npmrc\b|\.pypirc\b/i;
-const SECRET_READ_TOOLS = /^(read_file|read_document|grep_files|glob_files|search_files|run_terminal|ssh_exec|sftp_read|sftp_download|copy_file|upload_file|web_fetch|office_inspect|sheet_overview|sheet_find|sheet_read|sheet_query|doc_overview|doc_find|doc_read|doc_export)$/;
+const SECRET_READ_TOOLS = /^(read_file|read_document|grep_files|glob_files|search_files|run_terminal|ssh_exec|sftp_read|sftp_download|copy_file|upload_file|web_fetch|office_inspect|sheet_overview|sheet_find|sheet_read|sheet_query|sheet_tabs|doc_overview|doc_find|doc_read|doc_export)$/;
 
 function isSecretRead(tool, args = {}) {
   const name = String(tool || '');
@@ -54,7 +54,7 @@ function isSecretRead(tool, args = {}) {
     .filter((x) => x != null && typeof x !== 'object')
     .map(String)
     .join(' ');
-  return !!text && SECRET_READ_PATH.test(text);
+  return !!text && SECRET_READ_PATH.test(text.replaceAll('\\', '/'));
 }
 
 function isDangerousStep(tool, args = {}) {

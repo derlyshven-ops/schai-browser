@@ -778,4 +778,4 @@ function quickProfile(filePath) {
 
 const WRITE_TOOLS = new Set(['sheet_write', 'sheet_tabs', 'sheet_format', 'sheet_undo', 'sheet_structure']);
 
-module.exports = { run, quickProfile, OPS, WRITE_TOOLS, toNumber, buildTable, profile, loadLocal };
+module.exports = { run, resolveFile, quickProfile, OPS, WRITE_TOOLS, toNumber, buildTable, profile, loadLocal };

@@ -7,6 +7,7 @@ const {
   buildDiff,
   permissionPrompt,
   expandUserPath,
+  assertAllowedPath,
   hasPrBranches,
   summarizeToolResult,
   isReadOnlyToolCall,
@@ -1648,6 +1649,20 @@ async function runToolStep({ step, ctx, onEvent }) {
       return { error: error.message };
     }
   }
+  // A short name or the current workbook can resolve to a protected local path.
+  if (step.tool === 'sheet_tabs' && step.args.action === 'list') {
+    try {
+      const { resolveFile } = require('./sheet-tools');
+      const ref = resolveFile(ctx.userDataPath, step.args.file || step.args.url || step.args.path,
+        file => assertAllowedPath(expandUserPath(file, ctx.workspace), ctx.workspace),
+        { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace });
+      step = { ...step, args: { ...step.args, file: ref.file } };
+    } catch (error) {
+      const summary = String(error.message || error);
+      onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
+      return { error: summary };
+    }
+  }
   // Resolve workspace aliases before the dialog. A folder can appear while the user decides.
   if (step.copyToClipboard) {
     step = { ...step, args: { path: expandUserPath(step.args.path, ctx.workspace) } };
@@ -1698,6 +1713,7 @@ async function runToolStep({ step, ctx, onEvent }) {
 
   // Чтение секретов спрашивает всегда, даже у инструментов «только чтение» (аудит 18.10.2026).
   const secretRead = isSecretRead(step.tool, step.args);
+  const protectedSheet = step.tool === 'sheet_tabs' && isDangerousStep(step.tool, step.args);
   // Песочница (из Codex): команда без подтверждения пользователя идёт в sandbox-exec;
   // sandbox:false — только с явным «Разрешить», даже в «Авто».
   const terminalTool = step.tool === 'run_terminal' || step.tool === 'exec_command';
@@ -1715,13 +1731,17 @@ async function runToolStep({ step, ctx, onEvent }) {
   }
   let userApproved = false;
   const requireWinApproval = process.platform === "win32" && (terminalTool || (step.tool === "write_stdin" && !!step.args.chars));
-  if (requireWinApproval || (def?.needsPermission && !isReadOnlyToolCall(step.tool, step.args)) || secretRead || escalate) {
+  if (requireWinApproval || protectedSheet || (def?.needsPermission && !isReadOnlyToolCall(step.tool, step.args)) || secretRead || escalate) {
     const prompt = secretRead
       ? {
           title: 'Агент хочет прочитать секретные данные',
           detail: `${humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
         }
       : permissionPrompt(step.tool, step.args, diff);
+    if (step.tool === 'sheet_tabs' && step.args.action === 'list') {
+      prompt.title = 'Schai хочет прочитать список листов';
+      prompt.detail = 'Таблица: ' + step.args.file;
+    }
     if (step.copyToClipboard && !secretRead) {
       prompt.detail = 'Файл: ' + step.args.path + '\nТекст будет скопирован локально в буфер обмена.';
     }
