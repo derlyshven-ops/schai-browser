@@ -2191,7 +2191,7 @@ async function executeTool(name, args, ctx) {
       const filePath = assertReadablePath(expandUserPath(args.path, workspace), workspace);
       const extension = path.extname(filePath).toLowerCase();
       const paginatedText = (args.offset != null || args.limit != null) && ['.txt', '.md'].includes(extension);
-      if (!paginatedText && docReader.isDocumentPath(filePath)) {
+      if (!ctx.clipboardSource && !paginatedText && docReader.isDocumentPath(filePath)) {
         const doc = await docReader.readDocumentFile(filePath, { maxRows: args.maxRows });
         return {
           path: filePath,
@@ -2205,12 +2205,17 @@ async function executeTool(name, args, ctx) {
       if (stat.size > maxKiB * 1024) throw new Error(`Файл слишком большой (лимит ${maxKiB} КБ).`);
       const raw = await fs.readFile(filePath);
       if (docReader.looksBinary(raw)) {
+        if (ctx.clipboardSource) throw new Error('Копирование доступно только для текстового файла.');
         // Незнакомый двоичный формат — пробуем вытащить текст через Quick Look macOS.
         const rich = await docReader.readRichText(filePath).catch(() => '');
         if (rich.trim()) return { path: filePath, kind: path.extname(filePath).slice(1) || 'binary', content: rich.slice(0, 60000) };
         throw new Error('Бинарный файл — текст не извлекается. Для фото используй вложение/vision, на сервере — upload_file + sftp.');
       }
       const content = raw.toString('utf8');
+      if (ctx.clipboardSource) {
+        if (!Buffer.from(content).equals(raw)) throw new Error('Текст файла не в UTF-8.');
+        return { path: filePath, content, truncated: false };
+      }
       const allLines = content.split(/\r?\n/);
       const offset = Math.max(1, Number(args.offset) || 1);
       const limit = Math.min(Math.max(Number(args.limit) || 2000, 1), 4000);
@@ -3639,6 +3644,17 @@ function permissionPrompt(name, args, diff) {
       return {
         title: 'Schai хочет искать в файлах',
         detail: `Путь: ${args.path || 'workspace'}\nЗапрос: ${args.query}\n\nИмена и совпадения могут быть отправлены модели.`,
+      };
+    case 'move_path':
+    case 'copy_path':
+      return {
+        title: name === 'move_path' ? 'Schai хочет переместить файл или папку' : 'Schai хочет скопировать файл или папку',
+        detail: `Откуда:\n${args.source}\n\nКуда:\n${args.destination}`,
+      };
+    case 'delete_path':
+      return {
+        title: 'Schai хочет удалить файл или папку',
+        detail: `Путь:\n${args.path}${args.recursive ? '\n\nВключая всё содержимое папки.' : ''}`,
       };
     case 'write_file':
       return {

@@ -20,7 +20,7 @@ const toolCatalog=require('./tool-catalog');
  */
 
 const { normalizeAgentToolCall, publicAssistantText } = require('./stream-filter');
-const { osLabel, toolDefs: allToolDefs } = require('./tools');
+const { osLabel, toolDefs: allToolDefs, summarizeToolResult } = require('./tools');
 const { isToolAllowed, PAGE_ACTION_TOOLS } = require('./tool-profiles');
 const compaction = require('./compaction');
 const { readNativeCalls, nativeAssistantMessage, projectNativeMessages } = require('./native-tool-calls');
@@ -643,6 +643,22 @@ function clampResult(name, payload) {
   return text;
 }
 
+// A path is a single literal in chat, never a line of markup or a card.
+function chatPath(value) {
+  const text = String(value).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069`]/g,
+    char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+  return '`' + text + '`';
+}
+
+function fileOperationMessage(tool, paths, refused) {
+  const target = tool === 'delete_path'
+    ? { path: chatPath(paths.path) }
+    : { source: chatPath(paths.source), destination: chatPath(paths.destination) };
+  if (!refused) return summarizeToolResult(tool, target);
+  const action = { delete_path: 'удаление', move_path: 'перемещение', copy_path: 'копирование' }[tool];
+  return 'Вы отклонили ' + action + ' ' + (target.path || target.source + ' → ' + target.destination) + '.';
+}
+
 function serializeResult(name, id, payload) {
   return `<tool_result name="${name}" id="${id}">\n${clampResult(name, payload)}\n</tool_result>`;
 }
@@ -682,6 +698,19 @@ function callKey(call) {
 }
 
 /* ---------------------------------------------------------------- loop */
+
+async function copyFileToClipboard(ctx, read, runToolStep) {
+  const file = read.result;
+  if (read.error === 'denied') return 'Вы отклонили чтение файла. Копирование остановлено.';
+  if (read.error || file?.truncated || file?.kind || typeof file?.content !== 'string' || !file.content) {
+    return 'Не удалось получить полный текст файла. Буфер обмена не изменён.';
+  }
+  if (ctx.signal?.aborted) return;
+  const copy = await runToolStep({ step: { tool: 'clipboard_write', args: { text: file.content } }, ctx, onEvent: ctx.onEvent });
+  if (copy.error === 'denied') return 'Вы отклонили запись в буфер обмена.';
+  if (copy.error || !copy.result?.written) return 'Запись в буфер обмена не подтверждена.';
+  return 'Содержимое файла ' + chatPath(file.path) + ' скопировано в буфер обмена.';
+}
 
 /**
  * @param {object} ctx       orchestrator ctx (text, history, onEvent, signal, toolProfile, …)
@@ -728,6 +757,7 @@ async function runAgentLoop(ctx, opts, deps) {
   let imageForRound = opts.imageBase64 || null;
   let liveTokens = tokens;
   const taskLedger = [];
+  const completedFileOps = [];
   let reviewedOutcome = false;
   let openSteps = 0;
   const browserGoal = ctx.pagePlan?.task || ctx.text;
@@ -915,6 +945,21 @@ async function runAgentLoop(ctx, opts, deps) {
         return norm?.tool ? { ...c, name: norm.tool, args: norm.args || {} } : c;
       })
       .filter((c) => c.name);
+
+    if (deps.copyFile) {
+      const read = calls.find(c => c.name === 'read_file' && !c.invalidArgs && c.args.path === deps.copyFile);
+      emit({ type: 'stream_clear' });
+      let content = 'Не удалось подтвердить путь к файлу. Буфер обмена не изменён.';
+      if (read && defsByName.has('read_file') && !aborted()) {
+        const step = { tool: 'read_file', args: { path: deps.copyFile }, copyToClipboard: true };
+        const result = await runToolStep({ step, ctx, onEvent: ctx.onEvent });
+        content = await copyFileToClipboard(ctx, result, runToolStep);
+      }
+      if (aborted()) return;
+      emit({ type: 'thinking_end' });
+      emit({ type: 'assistant', content });
+      return;
+    }
 
     if (!nativeTools && !calls.length && brokenJsonNudges < 2 && looksLikeBrokenToolJson(content)) {
       brokenJsonNudges += 1;
@@ -1184,6 +1229,17 @@ async function runAgentLoop(ctx, opts, deps) {
         out = await runToolStep({ step: { tool: call.name, args: call.args }, ctx, onEvent: ctx.onEvent });
       }
       if (aborted()) return;
+      if (out.fileRefusal) {
+        emit({ type: 'stream_clear' });
+        emit({ type: 'thinking_end' });
+        const refusal = fileOperationMessage(call.name, out.fileRefusal, true);
+        const content = [...completedFileOps, refusal, 'Задача остановлена.'].join('\n');
+        emit({ type: 'assistant', content });
+        return;
+      }
+      if (!out.error && out.summary && ['move_path', 'copy_path', 'delete_path'].includes(call.name)) {
+        completedFileOps.push(fileOperationMessage(call.name, out.result, false));
+      }
       // Stop the whole turn, including pending calls and completion checks, on SSH refusal.
       if (out.sshRefusal) {
         const refusal = {
@@ -1377,6 +1433,7 @@ async function runAgentLoop(ctx, opts, deps) {
 }
 
 module.exports = {
+  copyFileToClipboard,
   runAgentLoop,
   splitDependentBatch,
   toolExecutionTarget,
