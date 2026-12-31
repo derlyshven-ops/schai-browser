@@ -7,6 +7,7 @@
 
 const {
   collectPierceExtras,
+  readStablePage,
   resolvePierceRef,
   inspectPierceRef,
   clickPierceRef,
@@ -873,7 +874,11 @@ async function browserWait(webContents, ms = 350) {
   return { ok: true, waited: total, fingerprint: fp };
 }
 
-async function browserSnapshot(webContents) {
+function browserSnapshot(webContents) {
+  return readStablePage(webContents, captureSnapshot);
+}
+
+async function captureSnapshot(webContents) {
   if (webContents && !webContents.isDestroyed?.()) {
     await flashAgentWorking(webContents, 700);
   }
@@ -1555,15 +1560,13 @@ async function browserFill(webContents, fields) {
   return result || { ok: false, error: 'fill failed' };
 }
 
-async function browserPageText(webContents) {
+function browserPageText(webContents) {
+  return readStablePage(webContents, capturePageText);
+}
+
+async function capturePageText(webContents) {
   const mainFrame = webContents.mainFrame;
   const result = await webContents.executeJavaScript(PAGE_TEXT_SCRIPT);
-  const assertCurrentPage = () => {
-    if (webContents.isDestroyed() || webContents.mainFrame !== mainFrame || webContents.getURL() !== result.url || webContents.isLoadingMainFrame()) {
-      throw new Error('Страница изменилась во время чтения. Прочитайте вкладку ещё раз.');
-    }
-  };
-  assertCurrentPage();
   const childFrames = mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame);
   if (!childFrames.length) return result;
 
@@ -1578,7 +1581,6 @@ async function browserPageText(webContents) {
   } finally {
     clearTimeout(timeout);
   }
-  assertCurrentPage();
   const frames = childFrames.filter((frame) => !frame.isDestroyed()).map((frame) => {
     const page = pages.get(frame);
     return page && page.url === frame.url ? { ...page, reachable: true } : { url: frame.url, reachable: false };
@@ -1595,11 +1597,14 @@ async function browserPageText(webContents) {
 /**
  * Capture visible page as JPEG base64 (no data: prefix).
  */
-async function browserScreenshot(webContents, { maxWidth = 1280, quality = 72 } = {}) {
+function browserScreenshot(webContents, options) {
+  return readStablePage(webContents, wc => captureScreenshot(wc, options));
+}
+
+async function captureScreenshot(webContents, { maxWidth = 1280, quality = 72 } = {}) {
   if (!webContents || webContents.isDestroyed?.()) {
     throw new Error('Нет активной вкладки');
   }
-  const url = webContents.getURL();
   let image;
   try { image = await webContents.capturePage(); } catch { /* no compositor surface behind the chat */ }
   if (!image || image.isEmpty()) {
@@ -1628,7 +1633,6 @@ async function browserScreenshot(webContents, { maxWidth = 1280, quality = 72 } 
       if (!attached && !webContents.isDestroyed() && dbg.isAttached()) dbg.detach();
     }
   }
-  if (webContents.isDestroyed() || webContents.getURL() !== url) throw Error('Вкладка изменилась во время снимка. Проверьте адрес.');
   if (!image || image.isEmpty()) throw new Error('Пустой скриншот страницы');
   let out = image;
   const size = image.getSize();

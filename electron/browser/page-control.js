@@ -11,6 +11,7 @@ const { isPaymentHost, hostOf } = require('../adblock');
 const { isDeniedPageScheme, hostOf: originHost } = require('../agent-panel-origin');
 const {
   collectPierceExtras,
+  readStablePage,
   clickPierceRef,
   typePierceRef,
   clearPierceRefs,
@@ -451,7 +452,11 @@ async function readChatContext(webContents) {
   })()`);
 }
 
-async function readPage(webContents) {
+function readPage(webContents) {
+  return readStablePage(webContents, capturePage);
+}
+
+async function capturePage(webContents) {
   assertPageAllowed(webContents);
   await runRefWorld(webContents, INSTALL_REFS);
   const snap = await runRefWorld(webContents, SNAPSHOT_SCRIPT);

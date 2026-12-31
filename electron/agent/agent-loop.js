@@ -740,7 +740,9 @@ async function runAgentLoop(ctx, opts, deps) {
     const out = await runToolStep({step,ctx,onEvent:ctx.onEvent});
     if (aborted()) return '';
     const payload = out.error ? {error:out.error} : out.result;
-    if(name==='browser_navigate' && (out.error||payload?.error))throw Error(out.error||payload.error);
+    if ((name === 'browser_navigate' || name === 'browser_snapshot') && (out.error || payload?.error)) {
+      throw Error(out.error || payload.error);
+    }
     if (name==='browser_snapshot' && !out.error) currentView = clampResult(name,payload);
     runState.toolCalls++;
     taskLedger.push({tool:name, target:toolExecutionTarget(name) || 'external',

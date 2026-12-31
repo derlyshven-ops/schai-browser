@@ -149,6 +149,67 @@ test('page text reads current frames and discards data collected during navigati
   assert.equal(next.url, 'https://example.org/december');
   assert.doesNotMatch(JSON.stringify(next), /7340|2520|prices.example.net/);
 });
+test('a same-URL reload cannot mix the old document with the new embedded frame',async()=>{
+  const {EventEmitter}=require('node:events');
+  const {browserSnapshot}=require('../electron/browser/page-agent');
+  const wc=new EventEmitter();
+  const url='https://example.org/orders';
+  wc.getURL=()=>url;
+  wc.isDestroyed=()=>false;
+  wc.isLoadingMainFrame=()=>false;
+  wc.mainFrame={};
+  let reads=0;
+  wc.executeJavaScript=async code=>{
+    if (!code.includes('const composers = items.filter')) return true;
+    reads++;
+    if (reads===1) wc.emit('did-start-navigation',{url,isMainFrame:true});
+    return { url, title:'Склад', text:reads===1?'Старый остаток':'Новый остаток', items:[] };
+  };
+  const result=await browserSnapshot(wc);
+  assert.equal(result.text,'Новый остаток');
+  assert.equal(reads,2);
+  assert.equal(wc.listenerCount('did-start-navigation'),0);
+});
+
+test('navigation to another address or repeated reloads discard the snapshot without reading indefinitely',async()=>{
+  const {EventEmitter}=require('node:events');
+  const {readStablePage}=require('../electron/browser/cdp-pierce');
+  const url='https://example.org/orders';
+  const wc=new EventEmitter();
+  wc.getURL=()=>url;
+  wc.isDestroyed=()=>false;
+  wc.isLoadingMainFrame=()=>false;
+  for (const next of ['https://example.org/other',url]) {
+    let reads=0;
+    await assert.rejects(readStablePage(wc,async()=>{
+      reads++;
+      wc.emit('did-start-navigation',{url:next,isMainFrame:true});
+      return {url,text:'Устаревшее значение'};
+    }),/изменилась/);
+    assert.equal(reads,next===url?2:1);
+    assert.equal(wc.listenerCount('did-start-navigation'),0);
+  }
+  const result=await readStablePage(wc,async()=>{
+    wc.emit('did-start-navigation',{url:'https://example.org/subframe',isMainFrame:false});
+    return {url,text:'Основная страница'};
+  });
+  assert.equal(result.text,'Основная страница');
+});
+
+test('a failed initial observation cannot be presented to the model as the current page',async()=>{
+  const c=ctx('Посмотри открытую вкладку');
+  c.pagePlan=planPage(c);
+  let asked=false;
+  await assert.rejects(runAgentLoop(c,{
+    classic:false,modelInfo:{id:'test'},config:{stream:false},systemPrompt:pagePrompt(defs,false),
+  },{
+    toolDefs:()=>defs,
+    askModel:async()=>{asked=true;return {content:'Готово'};},
+    runToolStep:async()=>({error:'Страница изменилась во время чтения.'}),
+  }),/изменилась/);
+  assert.equal(asked,false);
+});
+
 test('false denial on login resume triggers a fresh read, then one click only',async()=>{
   const refusal='У меня сейчас нет доступного действия для открытия меню';
   assert(deniesControl(refusal));

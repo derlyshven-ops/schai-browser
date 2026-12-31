@@ -466,6 +466,47 @@ async function collectClosedShadowDom(dbg, seenBackend) {
   return items;
 }
 
+// A same-address reload may reuse the WebFrameMain object. Keep the DOM
+// and the CDP frame results from a single navigation, even in that case.
+async function readStablePage(webContents, read) {
+  if (!webContents || webContents.isDestroyed?.()) throw Error('Нет активной вкладки');
+  const initialUrl = webContents.getURL();
+  const changed = () => Error('Страница изменилась во время чтения. Прочитайте вкладку ещё раз.');
+  let navigations = 0;
+  let differentUrl = false;
+  const onNavigation = (event, url, _inPlace, isMainFrame) => {
+    if ((isMainFrame ?? event?.isMainFrame) === false) return;
+    navigations++;
+    if ((event?.url || url) !== initialUrl) differentUrl = true;
+  };
+  webContents.on?.('did-start-navigation', onNavigation);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const frame = webContents.mainFrame;
+      const version = navigations;
+      let result;
+      let failure;
+      try {
+        result = await read(webContents);
+      } catch (error) {
+        failure = error;
+      }
+      const invalid = webContents.isDestroyed?.() || differentUrl || webContents.getURL() !== initialUrl ||
+        webContents.isLoadingMainFrame?.();
+      if (invalid || version !== navigations || frame !== webContents.mainFrame ||
+          (result?.url && result.url !== initialUrl)) {
+        clearPierceRefs(webContents);
+        if (!invalid && navigations === 1 && version === 0 && attempt === 0) continue;
+        throw changed();
+      }
+      if (failure) throw failure;
+      return result;
+    }
+  } finally {
+    webContents.removeListener?.('did-start-navigation', onNavigation);
+  }
+}
+
 async function collectPierceExtras(webContents, snap = {}) {
   const existing = Array.isArray(snap.items)
     ? snap.items
@@ -784,6 +825,7 @@ async function evaluateInAllFrames(webContents, expression, { skipMain = false }
 
 module.exports = {
   collectPierceExtras,
+  readStablePage,
   resolvePierceRef,
   inspectPierceRef,
   clickPierceRef,
