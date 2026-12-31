@@ -29,7 +29,7 @@ let ask;
 const load=Module._load;
 Module._load=function(id,parent,...args){
   const lib=load.call(this,id,parent,...args);
-  if(parent?.filename.endsWith('/agent/orchestrator.js')){
+  if(parent?.filename === path.resolve('electron/agent/orchestrator.js')){
     if(id==='./config') return {...lib,loadConfig:()=>({model:'schai-cursor',stream:false,agentApproval:'manual'})};
     if(id==='./schai-session') return {...lib,ensureFreshTokens:async()=>({access_token:'synthetic-session'}),getUsageSnapshot:async()=>null,cursorEngineAvailable:async()=>true,delegatAvailable:async()=>false};
     if(id==='./integrations-api')return {...lib,googleStatus:async()=>null};
@@ -47,8 +47,8 @@ Module._load=function(id,parent,...args){
       return plugins;
     }};
   }
-  if(id==='electron' && parent?.filename.endsWith('/agent/tools.js'))return {...lib,clipboard:{writeText:text=>writes.push(text)}};
-  if(id==='os' && parent?.filename.endsWith('/agent/tools.js')) return {...lib,homedir:()=>fakeHome};
+  if(id==='electron' && parent?.filename === path.resolve('electron/agent/tools.js'))return {...lib,clipboard:{writeText:text=>writes.push(text)}};
+  if(id==='os' && parent?.filename === path.resolve('electron/agent/tools.js')) return {...lib,homedir:()=>fakeHome};
   return lib;
 };
 const instance=require(path.resolve('electron/agent/orchestrator'));
