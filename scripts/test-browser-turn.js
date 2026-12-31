@@ -109,6 +109,25 @@ test('compact snapshot retains last menu, drops secret field and query parameter
   assert.doesNotMatch(view,/private/);assert.match(view,/e80 div Меню профиля/);assert(view.length<14000);
   assert(pagePrompt(defs,false).length<5500);
 });
+test('a compact snapshot keeps frame text separate and reports missing frames without exposing URLs',()=>{
+  const snapshot = {
+    items:[], text:'Остаток 44 коробки', frameText:'Отгружено 17 коробок',
+    iframes:[{reachable:true,url:'https://example.org/a?private'},{reachable:false,url:'https://example.org/b?private'}],
+  };
+  const view = compactPage(snapshot);
+  assert.equal(view.text,snapshot.text);
+  assert.equal(view.frameText,snapshot.frameText);
+  assert.equal(view.iframeCount,2);
+  assert.equal(view.unreadableFrames,1);
+  assert.doesNotMatch(JSON.stringify(view),/private/);
+  const long = compactPage({...snapshot, text:'Склад '.repeat(500), frameText:'Поставка '.repeat(500),
+    items:Array.from({length:550},(_,i)=>({tag:'button',ref:'e'+i,text:'Открыть заказ'.repeat(10)}))});
+  assert.match(long.text,/Склад/);
+  assert.match(long.frameText,/Поставка/);
+  assert.ok(long.frameTextTruncated);
+  assert.ok(JSON.stringify(long).length<=13500);
+  assert.match(long.items.at(-1),/e549/);
+});
 test('do not send two precomputed clicks before seeing updated references',()=>{
   const batch=splitDependentBatch([{name:'browser_click'},{name:'browser_click'}]);
   assert.equal(batch.run.length,1);assert.equal(batch.deferred.length,1);
