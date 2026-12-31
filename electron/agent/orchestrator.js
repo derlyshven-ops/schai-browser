@@ -889,16 +889,27 @@ function looksLikeClipboardTask(text) {
   );
 }
 
-// File contents are a source, not a quoted clipboard literal. Keep the folder name intact.
+// A file copy must stay local, even if the requested path needs clarification.
+function clipboardFileRequest(text) {
+  return /^(?:пожалуйста,?\s+)?(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла(?:\s|$)/iu.test(String(text || '').trim()) &&
+    /(?:буфер\s+обмена|clipboard)/iu.test(text);
+}
+
 function clipboardFilePath(text) {
   const request = String(text || '').trim();
-  const match = request.match(/^(?:пожалуйста,?\s+)?скопируй(?:те)?\s+(?:содержимое|текст)\s+файла\s+([`"«]?[\p{L}\d_.-]+[`"»]?)\s+в\s+буфер\s+обмена\s+из\s+папки\s+(?:с\s+пробелом\s+)?(.+?)[.!]?$/iu);
+  const match = request.match(/^(?:пожалуйста,?\s+)?(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла\s+([^\r\n]+?)\s+в\s+буфер\s+обмена(?:\s+из\s+папки\s+(?:с\s+пробелом\s+)?(.+?))?[.!]?$/iu);
   if (!match) return;
-  const file = match[1].replace(/^[`"«]|[`"»]$/g, '');
-  const folder = match[2].match(/^(?:`([^`\r\n]+)`|"([^"\r\n]+)"|«([^»\r\n]+)»|([\p{L}\d_.-]+(?:[ \t]+[\p{L}\d_.-]+)*))$/u);
-  const name = folder?.slice(1).find(Boolean);
-  if (!name || /[\\/]/.test(name) || [name, file].some(part => part === '..' || part === '.')) return;
-  return name + '/' + file;
+  const part = value => {
+    const quoted = value.match(/^(?:\x60([^\x60\r\n]+)\x60|"([^"\r\n]+)"|«([^»\r\n]+)»|([\p{L}\d_.-]+(?:[ \t]+[\p{L}\d_.-]+)*))$/u);
+    const name = quoted?.slice(1).find(Boolean);
+    if (!name || name.trim() !== name || /[\\/\x00-\x1f]/.test(name) || name === '..' || name === '.') return;
+    return name;
+  };
+  const file = part(match[1]);
+  if (!file || (/\s/.test(file) && !/^[\x60"«]/.test(match[1]))) return;
+  if (!match[2]) return file;
+  const folder = part(match[2]);
+  if (folder) return folder + '/' + file;
 }
 
 function clipboardWriteTextFromText(text) {
@@ -1638,6 +1649,9 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
   }
   // Resolve workspace aliases before the dialog. A folder can appear while the user decides.
+  if (step.copyToClipboard) {
+    step = { ...step, args: { path: expandUserPath(step.args.path, ctx.workspace) } };
+  }
   if (step.tool === 'move_path' || step.tool === 'copy_path' || step.tool === 'delete_path') {
     const args = { ...step.args };
     const fields = step.tool === 'delete_path' ? ['path'] : ['source', 'destination'];
@@ -1708,6 +1722,13 @@ async function runToolStep({ step, ctx, onEvent }) {
           detail: `${humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
         }
       : permissionPrompt(step.tool, step.args, diff);
+    if (step.copyToClipboard && !secretRead) {
+      prompt.detail = 'Файл: ' + step.args.path + '\nТекст будет скопирован локально в буфер обмена.';
+    }
+    if (step.clipboardFile) {
+      prompt.title = 'Schai хочет скопировать текст файла в буфер обмена';
+      prompt.detail = 'Файл: ' + step.clipboardFile + '\nСимволов: ' + step.args.text.length;
+    }
     // Режим «Авто» (владелец, 15.10.2026): обычные команды и правки идут без вопросов,
     // опасное (удаление, sudo, ключи, системные папки, прод) спрашивает всегда.
     const approval = String(loadConfig(ctx.userDataPath).agentApproval || 'manual');
@@ -1717,7 +1738,7 @@ async function runToolStep({ step, ctx, onEvent }) {
       ...prompt,
       toolName: step.tool,
       auto: approval === 'auto',
-      remember: !dangerous && step.tool !== 'move_path' && step.tool !== 'copy_path',
+      remember: !dangerous && !step.copyToClipboard && !step.clipboardFile && step.tool !== 'move_path' && step.tool !== 'copy_path',
       dangerous,
       signal: ctx.signal,
     });
@@ -2980,6 +3001,9 @@ async function runApiAgent(ctx, selection) {
   }
   const copyFile = !ctx.planOnly && !ctx.reviewOnly && !pagePlan && !ctx.sidebarFallback &&
     ctx.toolProfile === 'system' && !ctx.projectSkill && !ctx.attachments?.length && clipboardFilePath(ctx.text);
+  if (clipboardFileRequest(ctx.text) && !copyFile) {
+    return emitAgentStop(ctx, 'Укажите одно имя файла в рабочей папке или добавьте «из папки …». Для копирования используйте системного агента без вложений.');
+  }
   const openFileBlock = !copyFile && ctx.toolProfile === 'system' && !ctx.planOnly ? await openFileContext(ctx) : '';
   const attachedVision = external || ctx.planOnly ? { note: '', imageBase64: null } : await attachmentVision(ctx, tokens, classic);
   ctx.attachmentNote = attachedVision.note || ''; // stop hook видит текст ошибки со скриншота

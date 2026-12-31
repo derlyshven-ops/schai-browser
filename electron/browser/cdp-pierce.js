@@ -475,9 +475,16 @@ async function readStablePage(webContents, read, { publishRefs = false } = {}) {
     navigations++;
     if ((event?.url || url) !== initialUrl) differentUrl = true;
   };
+  const onCommit = (event, url) => {
+    // A navigation may already be pending when the first listener is attached.
+    if (!navigations) onNavigation(event, url, false, true);
+    else if ((event?.url || url) !== initialUrl) differentUrl = true;
+  };
   webContents.on?.('did-start-navigation', onNavigation);
+  webContents.on?.('did-navigate', onCommit);
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (webContents.isLoadingMainFrame?.()) throw changed();
       const frame = webContents.mainFrame;
       const refs = publishRefs ? new Map() : undefined;
       const version = navigations;
@@ -507,6 +514,7 @@ async function readStablePage(webContents, read, { publishRefs = false } = {}) {
     }
   } finally {
     webContents.removeListener?.('did-start-navigation', onNavigation);
+    webContents.removeListener?.('did-navigate', onCommit);
   }
 }
 

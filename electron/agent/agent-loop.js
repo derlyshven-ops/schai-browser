@@ -706,7 +706,7 @@ async function copyFileToClipboard(ctx, read, runToolStep) {
     return 'Не удалось получить полный текст файла. Буфер обмена не изменён.';
   }
   if (ctx.signal?.aborted) return;
-  const copy = await runToolStep({ step: { tool: 'clipboard_write', args: { text: file.content } }, ctx, onEvent: ctx.onEvent });
+  const copy = await runToolStep({ step: { tool: 'clipboard_write', args: { text: file.content }, clipboardFile: file.path }, ctx, onEvent: ctx.onEvent });
   if (copy.error === 'denied') return 'Вы отклонили запись в буфер обмена.';
   if (copy.error || !copy.result?.written) return 'Запись в буфер обмена не подтверждена.';
   return 'Содержимое файла ' + chatPath(file.path) + ' скопировано в буфер обмена.';

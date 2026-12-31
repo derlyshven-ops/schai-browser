@@ -545,6 +545,13 @@ test('clipboard file requests retain the whole unquoted folder and never copy th
   assert.equal(plan.args.path, file);
   assert.equal(plan.copyToClipboard, true);
   assert.equal(localPlan(text.replace(folder, '«' + folder + '»'))[0].args.path, file);
+  for (const name of ['notes.txt', '«notes.txt»', '"notes.txt"']) {
+    assert.deepEqual(localPlan('Скопируй содержимое файла ' + name + ' в буфер обмена'), [
+      { tool: 'read_file', args: { path: 'notes.txt' }, copyToClipboard: true },
+    ]);
+  }
+  assert.equal(localPlan('Скопируй текст файла ../notes.txt в буфер обмена'), null);
+  assert.equal(localPlan('Скопируй текст файла один или другой в буфер обмена'), null);
   assert.equal(localPlan('Скопируй «Привет» в буфер обмена')[0].args.text, 'Привет');
   for (const literal of ['текст файла config', 'содержимое файла config']) {
     assert.equal(localPlan('Скопируй «' + literal + '» в буфер обмена')[0].args.text, literal);

@@ -205,6 +205,34 @@ test('a same-URL reload cannot mix the old document with the new embedded frame'
   assert.equal(wc.listenerCount('did-start-navigation'),0);
 });
 
+test('an already pending reload cannot publish mixed page and frame data', async () => {
+  const { EventEmitter } = require('node:events');
+  const { readStablePage } = require('../electron/browser/cdp-pierce');
+  const wc = new EventEmitter();
+  const url = 'https://example.org/orders';
+  wc.getURL = () => url;
+  wc.mainFrame = {};
+  let loading = true;
+  wc.isLoadingMainFrame = () => loading;
+  let reads = 0;
+  const capture = async () => {
+    reads++;
+    if (reads === 1) {
+      loading = false;
+      wc.emit('did-navigate', {}, url);
+      return { url, text: 'Старый остаток', frameText: 'Новая поставка' };
+    }
+    return { url, text: 'Новый остаток', frameText: 'Новая поставка' };
+  };
+  await assert.rejects(readStablePage(wc, capture), /изменилась/);
+  assert.equal(reads, 0);
+  loading = false;
+  assert.equal((await readStablePage(wc, capture)).text, 'Новый остаток');
+  assert.equal(reads, 2);
+  assert.equal(wc.listenerCount('did-start-navigation'), 0);
+  assert.equal(wc.listenerCount('did-navigate'), 0);
+});
+
 test('navigation to another address or repeated reloads discard the snapshot without reading indefinitely',async()=>{
   const {EventEmitter}=require('node:events');
   const {readStablePage}=require('../electron/browser/cdp-pierce');
