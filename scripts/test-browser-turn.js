@@ -27,6 +27,22 @@ test('reading this page always gets a fresh observation, even without a verb lik
   }
   assert.equal(planPage(ctx('На этой странице исправь код в файле')),null);
 });
+test('explicit references to the current tab select its snapshot, without selecting arbitrary tabs',()=>{
+  for (const input of [
+    'Посмотри открытую вкладку и сверь накладную',
+    'На текущей вкладке сколько коробок?',
+    'Проверь активную вкладку',
+    'Что в этой вкладке?',
+    'Что показывает открытая вкладка?',
+  ]) {
+    assert.equal(planPage(ctx(input)).target.id,other.id);
+    assert.equal(planPage({...ctx(input),explicitTabId:consoleTab.id}).target.id,consoleTab.id);
+    assert.equal(planPage(ctx(input,[consoleTab])).target,undefined);
+  }
+  assert.ok(!planPage(ctx('Какие вкладки открыты?')).target);
+  assert.ok(!planPage(ctx('Покажи список открытых вкладок'))?.target);
+  assert.equal(planPage(ctx('На текущей вкладке исправь код в файле')),null);
+});
 test('disabled control, local work, files and planning keep the normal tool policy',()=>{
   for(const extras of [{planOnly:true},{attachments:[{}]},{canControlPage:()=>false},{ideContext:{viewer:{path:'a.md'}}},{reviewOnly:true}]){
     assert.equal(planPage({...ctx(),...extras}),null);
