@@ -21,7 +21,7 @@ const toolCatalog=require('./tool-catalog');
 
 const { normalizeAgentToolCall, publicAssistantText } = require('./stream-filter');
 const { osLabel, toolDefs: allToolDefs } = require('./tools');
-const { isToolAllowed } = require('./tool-profiles');
+const { isToolAllowed, PAGE_ACTION_TOOLS } = require('./tool-profiles');
 const compaction = require('./compaction');
 const { readNativeCalls, nativeAssistantMessage, projectNativeMessages } = require('./native-tool-calls');
 
@@ -1197,6 +1197,12 @@ async function runAgentLoop(ctx, opts, deps) {
         return;
       }
       // An explicit refusal ends the turn before pending calls or completion checks.
+      if (out.error === 'denied' && PAGE_ACTION_TOOLS.has(call.name)) {
+        emit({ type: 'stream_clear' });
+        emit({ type: 'thinking_end' });
+        emit({ type: 'assistant', content: 'Вы отклонили действие на странице. Действие не выполнено. Задача остановлена.' });
+        return;
+      }
       const macDenied = ctx.macUi?.denied && ['mac_snapshot', 'mac_action'].includes(call.name);
       const windowsDenied = ctx.windowsUi?.denied && ['win_snapshot', 'win_action', 'app_control'].includes(call.name);
       if (out.error && (macDenied || windowsDenied)) {

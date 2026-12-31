@@ -414,6 +414,40 @@ test('SSH partial failure retains evidence and prompts one independent check wit
   assert.match(answer,/доступен/);
 });
 
+test('denying a page action stops the turn before retries or other pending actions', async () => {
+  for (const name of ['browser_type', 'browser_fill', 'browser_click', 'browser_control']) {
+    const c = ctx('Заполни черновик на текущей вкладке');
+    c.pagePlan = planPage(c);
+    const calls = [];
+    const answers = [];
+    c.onEvent = event => {
+      if (event.type === 'assistant') answers.push(event.content);
+    };
+    await runAgentLoop(c, {
+      classic: false, modelInfo: { id: 'cursor/composer-2.5-fast' }, config: {},
+      systemPrompt: pagePrompt(defs, true), maxRounds: 4,
+      nativeTools: defs.map(t => ({ type: 'function', function: t })),
+    }, {
+      toolDefs: () => defs,
+      async askModel() {
+        calls.push('model');
+        return { tool_calls: [
+          { id: 'a', type: 'function', function: { name, arguments: '{"ref":"e0","text":"Черновик"}' } },
+          { id: 'b', type: 'function', function: { name: 'browser_snapshot', arguments: '{}' } },
+        ] };
+      },
+      async runToolStep({ step }) {
+        calls.push(step.tool);
+        if (step.tool === 'browser_snapshot') return { result: { items: [{ ref: 'e0' }] } };
+        return { error: 'denied' };
+      },
+    });
+    assert.deepEqual(calls, ['browser_snapshot', 'model', name]);
+    assert.equal(answers.length, 1);
+    assert.match(answers[0], /Вы отклонили.*Действие не выполнено.*Задача остановлена/);
+  }
+});
+
 test('SSH refusal stops before another model call, including pending actions', async () => {
   for (const sshRefusal of ['host', 'action', 'key']) {
     const r = await diagnosticTurn({ error: 'denied', sshRefusal }, ['Связь не подтверждена.']);
