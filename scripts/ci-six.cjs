@@ -35,9 +35,11 @@ global.fetch=async(url,opts)=>{
 const cp=require('node:child_process');
 const old=cp.execFile;
 const {promisify}=require('node:util');
+let unreachable=false;
 const stub=()=>{throw Error('Only stubbed diagnostic output is allowed')};
 stub[promisify.custom]=async(cmd,args)=>{
- const data={ipconfig:'Test adapter',route:'Test route',netsh:'Direct access (no proxy server).',netstat:'No records',ping:'Packets: Sent = 3, Received = 3, Lost = 0'};
+ const data={ipconfig:'Test adapter',route:'Test route',netsh:'Direct access (no proxy server).',netstat:'No records',ping:'Reply from 1.1.1.1: bytes=32 time=20ms TTL=50\r\n'.repeat(3)+'Packets: Sent = 3, Received = 3, Lost = 0'};
+ if(cmd==='ping' && unreachable)return {stdout:'Reply from 192.168.0.1: Destination host unreachable.\r\n'.repeat(3)+'Packets: Sent = 3, Received = 3, Lost = 0',stderr:''};
  if(cmd==='curl')throw Object.assign(Error('Could not resolve host: api.ipify.org'),{code:6,stderr:'Could not resolve host: api.ipify.org'});
  assert.ok(cmd in data);
  return {stdout:data[cmd],stderr:''};
@@ -101,6 +103,11 @@ async function main(){
   assert.equal(network.systemProxyEnabled,null);
   assert.match(network.urlCheck,/не установлена/);
   assert.equal(network.externalIp,null);
+  unreachable=true;
+  const denied=await runToolStep({step:{tool:'network_diagnostics',args:{}},ctx,onEvent:ctx.onEvent});
+  assert.equal(denied.result.ping.replies,0);
+  assert.match(denied.result.ipCheck,/Нет ответов/);
+  report.unreachable=denied.result.ipCheck;
  }
  const clip=await run('generate_video',{prompt:video,duration:8});
  assert.equal(clip.charged_pt,42);
