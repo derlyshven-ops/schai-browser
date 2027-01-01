@@ -76,7 +76,6 @@ function planPage(ctx, previous) {
     target = tabs.find(t=>t.id===previous.id && origin(t.url)===previous.origin);
     if (!target) return { blocked:'Вкладка задачи закрыта или перешла на другой сайт. Повторите задачу с названием сайта или ссылкой.' };
   }
-  target ||= named;
   if (!target && !again && currentPage.test(task)) {
     // selected может быть последней страницей агента, пока в окне открыта пустая вкладка.
     if (ctx.helpers.getCurrentTabId) {
@@ -87,6 +86,7 @@ function planPage(ctx, previous) {
       target = tabs.find(t=>t.selected);
     }
   }
+  if (!target && (again || !currentPage.test(task))) target = named;
   if (!target && !again && !requested && !webVisit && !/(?:на сайт|в браузер|верификац|^открой https?:|вкладк|на страниц)/iu.test(task)) return null;
   return { task, target, again:!!again, openUrl:target?'':requested };
 }

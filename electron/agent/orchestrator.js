@@ -1663,7 +1663,10 @@ async function runToolStep({ step, ctx, onEvent }) {
       const ref = resolveFile(ctx.userDataPath, step.args.file || step.args.url || step.args.path,
         file => assertAllowedPath(expandUserPath(file, ctx.workspace), ctx.workspace),
         { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace });
-      step = { ...step, args: { ...step.args, file: ref.file } };
+      const file = ref.local
+        ? assertAllowedPath(await require('node:fs/promises').realpath(ref.file), ctx.workspace)
+        : ref.file;
+      step = { ...step, args: { ...step.args, file } };
     } catch (error) {
       const summary = String(error.message || error);
       onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
@@ -3053,7 +3056,7 @@ async function runApiAgent(ctx, selection) {
 
   // Project rules (.schai/rules.json) for the active workspace.
   let projectRules = '';
-  if (!pagePlan && ctx.toolProfile === 'system' && ctx.workspace) {
+  if (!copyFile && !pagePlan && ctx.toolProfile === 'system' && ctx.workspace) {
     try {
       const rulesStore = require('./rules-store');
       projectRules = rulesStore.promptBlock(await rulesStore.load(ctx.workspace));
@@ -3064,7 +3067,7 @@ async function runApiAgent(ctx, selection) {
 
   // AGENTS.md (как в Codex): локальный проект, иначе рабочая папка.
   let agentsMd = '';
-  if (!pagePlan && ctx.toolProfile === 'system') {
+  if (!copyFile && !pagePlan && ctx.toolProfile === 'system') {
     const dir = ctx.project && ctx.project.type !== 'ssh' && ctx.project.path ? ctx.project.path : ctx.workspace;
     try {
       agentsMd = dir ? require('./agents-md').promptBlock(dir) : '';
@@ -3074,10 +3077,10 @@ async function runApiAgent(ctx, selection) {
   }
 
   let learned='';
-  if (!pagePlan && ctx.toolProfile==='system' && !ctx.reviewOnly && ctx.project?.type!=='ssh' && !ctx.conversationId?.startsWith('cloud:')) {
+  if (!copyFile && !pagePlan && ctx.toolProfile==='system' && !ctx.reviewOnly && ctx.project?.type!=='ssh' && !ctx.conversationId?.startsWith('cloud:')) {
     try { learned=require('./automation').get(ctx.userDataPath).hint(ctx.workspace,ctx.text); } catch {}
   }
-  const extraBlocks = pagePlan ? [] : [
+  const extraBlocks = pagePlan || copyFile ? [] : [
     learned,
     ctx.toolProfile==='system' && !ctx.planOnly && pluginSettings(config).analysis && ctx.project?.type!=='ssh'
       ? 'Для сложной отладки, TDD, ревью и рефакторинга используй development_guide. При спорном плане или сложной ошибке проверь выводы через deep_analysis. Не копируй секреты в запрос. Ты сам отвечаешь за действия и их проверку.' : '',

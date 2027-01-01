@@ -693,7 +693,7 @@ function pruneTranscript(messages) {
 function indexRequest(text) {
   if (!/(?:по|через)\s+индекс(?:у)?\s+кода|\bcodebase_search\b/iu.test(text)) return null;
   if (/не\s+(?:используй|использовать|ищи|искать|вызывай|вызывать)\s+(?:по\s+|через\s+)?(?:индекс|codebase_search)/iu.test(text)) return null;
-  const read = /(?:прочита|провер|свер|откро)[^.!?\n]{0,60}(?:файл|исходник|исходн[а-яё]*\s+код|реализац|тело\s+функции)|\bread_file\b/iu.test(text);
+  const read = /(?:прочита|провер|свер|откро)[^.!?\n]{0,60}(?:файл|исходник|исходн[а-яё]*\s+код|реализац|тело\s+функции)|\bread_file\b|(?:объясни|опиши|разбери|расскажи)[^.!?\n]{0,60}(?:реализац|логику|работу|поведение)|как\s+(?:работает|устроен|реализован)|что\s+возвращает/iu.test(text);
   return { read, cite: /(?:назови|укажи|покажи|напиши)[^.!?\n]{0,40}(?:путь|файл)/iu.test(text) };
 }
 
@@ -1014,7 +1014,8 @@ async function runAgentLoop(ctx, opts, deps) {
         const verified = [...indexedFiles].filter(file => !lookup.read || readFiles.has(file));
         const citations = (finalText.match(/[\p{L}\d_./\\-]+/gu) || [])
           .map(token => token.replace(/\.+$/u, ''))
-          .filter(token => /[/\\]/.test(token) || /\.[a-z][a-z\d]{0,9}$/iu.test(token));
+          .filter(token => /[/\\]/.test(token) || /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|sql|sh|md|json|css|html|vue|svelte|swift|kt|ya?ml)$/iu.test(token) ||
+            [...indexedFiles].some(file => path.basename(file) === token));
         const unsupported = citations.some(token => !verified.includes(localPath(token)));
         if (!verified.length || unsupported || (lookup.cite && !citations.length)) {
           const next = !indexedFiles.size ? 'codebase_search' : !verified.length ? 'read_file' : '';

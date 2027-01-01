@@ -414,7 +414,14 @@ function systemProxyState(raw) {
   return null;
 }
 
-function pingReplies(output) {
+function pingReplies(output, target) {
+  if (process.platform === 'win32') {
+    const replies = output.split(/\r?\n/).filter(line =>
+      line.includes(' ' + target + ':') && /\bTTL\s*=\s*\d+/iu.test(line));
+    if (replies.length) return replies.length;
+    if (/unreachable|недоступен|timed out|превышен интервал|(?:Received|Получено)\s*=\s*0\b/iu.test(output)) return 0;
+    return null;
+  }
   const count = output.match(/\b(\d+)\s+(?:packets?\s+)?received\b/i)
     || output.match(/(?:Received|Получено)\s*=\s*(\d+)/iu);
   return count ? Number(count[1]) : null;
@@ -2797,7 +2804,7 @@ async function executeTool(name, args, ctx) {
       const probe = await read('curl', ['-sS', '-m', '6', probeUrl], 200);
       const externalIp = isIP(probe) ? probe : null;
       const probeError = externalIp ? null : probe.startsWith('(не удалось:') ? probe : 'Сервис не вернул IP-адрес';
-      const replies = pingReplies(raw.ping);
+      const replies = pingReplies(raw.ping, pingTarget);
       const ipCheck = replies == null ? 'Число ответов неизвестно' :
         replies > 0 ? `Есть связь по IP с ${pingTarget}, ответов: ${replies}` : `Нет ответов от ${pingTarget}`;
       const urlCheck = probeExitCode === 6

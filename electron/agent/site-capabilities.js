@@ -336,7 +336,12 @@ async function siteGenerateVideo({
         status: lastStatus,
       };
     }
-    if (url && ['completed', 'succeeded', 'done'].includes(lastStatus)) {
+    if (url && ['completed', 'succeeded', 'done'].includes(data.status)) {
+      const parsed = URL.canParse(url) ? new URL(url) : null;
+      if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+        return { ok: false, error: 'Сервис вернул некорректную ссылку на видео.', taskId, status: lastStatus };
+      }
+      const charge = [data.charged_pt, created.data.charged_pt].find(value => Number.isFinite(value) && value >= 0);
       return {
         ok: true,
         url: String(url),
@@ -344,8 +349,8 @@ async function siteGenerateVideo({
         taskId,
         status: lastStatus,
         model: data.model || created.data.model || null,
-        duration: created.data.duration ?? body.duration,
-        charged_pt: Number.isFinite(data.charged_pt) && data.charged_pt >= 0 ? data.charged_pt : null,
+        duration: data.duration ?? created.data.duration ?? body.duration,
+        charged_pt: charge ?? null,
       };
     }
   }

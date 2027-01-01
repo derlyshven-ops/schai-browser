@@ -43,6 +43,42 @@ test('explicit references to the current tab select its snapshot, without select
   assert.ok(!planPage(ctx('Покажи список открытых вкладок'))?.target);
   assert.equal(planPage(ctx('На текущей вкладке исправь код в файле')),null);
 });
+test('a site mentioned in a question cannot override the current tab',()=>{
+  const github = {id:'gh',title:'GitHub',url:'https://github.com/'};
+  const current = {id:'docs',title:'Docs',url:'https://docs.example.org/',selected:true};
+  const c = ctx('Прочитай текущую вкладку и найди упоминания GitHub', [current, github]);
+  c.helpers.getCurrentTabId = () => current.id;
+  assert.equal(planPage(c).target.id, current.id);
+  assert.equal(planPage({...c,explicitTabId:github.id}).target.id, github.id);
+});
+
+test('source questions require a read and method names are not file references',async()=>{
+  const c = ctx('Найди по индексу кода функцию, укажи путь и объясни реализацию', []);
+  c.workspace = process.cwd();
+  const events = [];
+  c.onEvent = event => events.push(event);
+  const answer = 'В src/calc.js метод Math.max ограничивает значение.';
+  const replies = [
+    '<tool_call>{"name":"codebase_search","arguments":{"query":"calc"}}</tool_call>',
+    answer,
+    '<tool_call>{"name":"read_file","arguments":{"path":"src/calc.js"}}</tool_call>',
+    answer,
+  ];
+  const calls = [];
+  await runAgentLoop(c, {classic:true,modelInfo:{id:'test'},config:{},systemPrompt:'test',maxRounds:5},{
+    toolDefs,
+    askModel: async()=>({content:replies.shift()}),
+    runToolStep: async({step})=>{
+      calls.push(step.tool);
+      return {result: step.tool === 'codebase_search'
+        ? {hits:[{relative:'src/calc.js'}]}
+        : {path:'src/calc.js', content:'return Math.max(0, value);'}};
+    },
+  });
+  assert.deepEqual(calls, ['codebase_search','read_file']);
+  assert.equal(events.find(e=>e.type==='assistant').content,answer);
+});
+
 test('a background target cannot stand in for an unavailable current tab',()=>{
   const c=ctx('Проверь активную вкладку');
   c.helpers.getCurrentTabId=()=> 'blank-tab';

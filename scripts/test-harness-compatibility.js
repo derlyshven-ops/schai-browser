@@ -585,6 +585,23 @@ test('clipboard file requests retain the whole unquoted folder and never copy th
   assert.deepEqual(await copy(file, true), []);
 });
 
+test('video polls require an explicit final result and retain reported billing', async context => {
+  const { siteGenerateVideo } = require('../electron/agent/site-capabilities');
+  const url = 'https://media.example.test/clip.mp4';
+  const replies = [
+    {ok:true, taskId:'clip', status:'completed', charged_pt:55, duration:4},
+    {ok:true, url:'https://media.example.test/preview.mp4'},
+    {ok:true, status:'completed', url, duration:8},
+  ];
+  context.mock.method(globalThis, 'fetch', async()=>Response.json(replies.shift()));
+  context.mock.method(globalThis, 'setTimeout', callback=>queueMicrotask(callback));
+  const result = await siteGenerateVideo({prompt:'Белая лодка', accessToken:'test'});
+  assert.equal(result.url, url);
+  assert.equal(result.duration, 8);
+  assert.equal(result.charged_pt, 55);
+  assert.equal(replies.length, 0);
+});
+
 test('listing spreadsheet tabs is read-only and does not produce an edited file', async context => {
   const { executeTool, isReadOnlyToolCall } = require('../electron/agent/tools');
   const { xlsxCreate } = require('../electron/agent/office-docs');
@@ -937,6 +954,21 @@ test('file operations confirm each target and deletion still prompts in auto mod
       assert.equal((await run('copy_path', { source: 'item.txt', destination: 'copy.txt' })).error, 'denied');
       assert.equal(prompts.length, 2);
       assert.equal(fs.existsSync(path.join(sensitive, 'copy.txt')), false);
+      if (process.platform !== 'win32') {
+        ctx.workspace = workspace;
+        const target = path.join(sensitive, 'private.xlsx');
+        const { xlsxCreate } = require('./electron/agent/office-docs');
+        fs.writeFileSync(target, xlsxCreate([{name:'Private'}]).toBuffer());
+        fs.symlinkSync(target, path.join(workspace, 'link.xlsx'));
+        for (const agentApproval of ['manual', 'auto']) {
+          saveConfig(workspace, { agentApproval });
+          const before = prompts.length;
+          const result = await run('sheet_tabs', { action:'list', file:'link.xlsx' });
+          assert.equal(result.error, 'denied');
+          assert.equal(prompts.length, before + 1);
+          assert.ok(prompts.at(-1).detail.includes(target));
+        }
+      }
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `;
   await promisify(execFile)(process.execPath, ['-e', source, workspace], { cwd: path.join(__dirname, '..') });
