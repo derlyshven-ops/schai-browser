@@ -301,6 +301,10 @@ async function siteGenerateVideo({
   const taskId = String(created.data.taskId);
   const started = Date.now();
   let lastStatus = String(created.data.status || 'pending');
+  let durationReported = Number.isFinite(created.data.duration) && created.data.duration > 0
+    ? created.data.duration : body.duration;
+  let charge = Number.isFinite(created.data.charged_pt) && created.data.charged_pt >= 0
+    ? created.data.charged_pt : null;
   if (typeof onProgress === 'function') {
     onProgress({ taskId, status: lastStatus, elapsed: 0 });
   }
@@ -313,6 +317,8 @@ async function siteGenerateVideo({
     );
     const data = polled.data || {};
     lastStatus = String(data.status || lastStatus);
+    if (Number.isFinite(data.duration) && data.duration > 0) durationReported = data.duration;
+    if (Number.isFinite(data.charged_pt) && data.charged_pt >= 0) charge = data.charged_pt;
     if (typeof onProgress === 'function') {
       onProgress({
         taskId,
@@ -341,7 +347,6 @@ async function siteGenerateVideo({
       if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
         return { ok: false, error: 'Сервис вернул некорректную ссылку на видео.', taskId, status: lastStatus };
       }
-      const charge = [data.charged_pt, created.data.charged_pt].find(value => Number.isFinite(value) && value >= 0);
       return {
         ok: true,
         url: String(url),
@@ -349,8 +354,8 @@ async function siteGenerateVideo({
         taskId,
         status: lastStatus,
         model: data.model || created.data.model || null,
-        duration: data.duration ?? created.data.duration ?? body.duration,
-        charged_pt: charge ?? null,
+        duration: durationReported,
+        charged_pt: charge,
       };
     }
   }

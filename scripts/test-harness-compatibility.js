@@ -550,6 +550,10 @@ test('clipboard file requests retain the whole unquoted folder and never copy th
       { tool: 'read_file', args: { path: 'notes.txt' }, copyToClipboard: true },
     ]);
   }
+  assert.deepEqual(localPlan('Скопируй в буфер обмена содержимое файла AGENTS.md'), [
+    { tool: 'read_file', args: { path: 'AGENTS.md' }, copyToClipboard: true },
+  ]);
+  assert.equal(localPlan('Скопируй в буфер обмена содержимое файла ../AGENTS.md'), null);
   assert.equal(localPlan('Скопируй текст файла ../notes.txt в буфер обмена'), null);
   assert.equal(localPlan('Скопируй текст файла один или другой в буфер обмена'), null);
   assert.equal(localPlan('Скопируй «Привет» в буфер обмена')[0].args.text, 'Привет');
@@ -600,6 +604,17 @@ test('video polls require an explicit final result and retain reported billing',
   assert.equal(result.duration, 8);
   assert.equal(result.charged_pt, 55);
   assert.equal(replies.length, 0);
+  for (const charge of [20, 0]) {
+    replies.push(
+      {ok:true, taskId:'clip', status:'pending'},
+      {ok:true, status:'processing', charged_pt:charge, duration:6},
+      {ok:true, status:'done', url},
+    );
+    const final = await siteGenerateVideo({prompt:'Белая лодка', accessToken:'test'});
+    assert.equal(final.duration, 6);
+    assert.equal(final.charged_pt, charge);
+    assert.equal(replies.length, 0);
+  }
 });
 
 test('listing spreadsheet tabs is read-only and does not produce an edited file', async context => {
@@ -962,11 +977,16 @@ test('file operations confirm each target and deletion still prompts in auto mod
         fs.symlinkSync(target, path.join(workspace, 'link.xlsx'));
         for (const agentApproval of ['manual', 'auto']) {
           saveConfig(workspace, { agentApproval });
-          const before = prompts.length;
-          const result = await run('sheet_tabs', { action:'list', file:'link.xlsx' });
-          assert.equal(result.error, 'denied');
-          assert.equal(prompts.length, before + 1);
-          assert.ok(prompts.at(-1).detail.includes(target));
+          for (const tool of ['sheet_tabs', 'sheet_overview', 'sheet_read', 'sheet_find', 'sheet_query']) {
+            const before = prompts.length;
+            const result = await run(tool, { action:'list', file:'link.xlsx' });
+            assert.equal(result.error, 'denied');
+            assert.equal(prompts.length, before + 1);
+            assert.ok(prompts.at(-1).detail.includes(target));
+          }
+          ctx.ideContext = {viewer:{path:path.join(workspace, 'link.xlsx')}};
+          assert.equal((await run('sheet_overview', {})).error, 'denied');
+          ctx.ideContext = undefined;
         }
       }
     })().catch(error => { console.error(error); process.exitCode = 1; });

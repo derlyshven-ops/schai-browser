@@ -9549,7 +9549,13 @@ function agentHelpers() {
       },
       denyReason: pageControl.denyReasonForUrl,
     }),
-    getCurrentTabId: () => activeTab()?.id,
+    getCurrentTabId: () => {
+      const active = activeTab();
+      if (!active?.isSystemAgent || active.isIncognito || active.isMask) return active?.id;
+      const previous = tabs.get(lastAgentPageTabId);
+      return previous && !previous.isSystemAgent && !previous.isNtp && !previous.isIncognito && !previous.isMask
+        ? previous.id : active.id;
+    },
     listWebContents: listSchaiWebContents,
   };
 }

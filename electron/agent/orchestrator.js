@@ -892,12 +892,18 @@ function looksLikeClipboardTask(text) {
 
 // A file copy must stay local, even if the requested path needs clarification.
 function clipboardFileRequest(text) {
-  return /^(?:пожалуйста,?\s+)?(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла(?:\s|$)/iu.test(String(text || '').trim()) &&
-    /(?:буфер\s+обмена|clipboard)/iu.test(text);
+  const request = String(text || '').trim();
+  return /(?:буфер\s+обмена|clipboard)/iu.test(request) &&
+    /(?:скопируй|запиши|помести|положи|копировать|copy)/iu.test(request) &&
+    /(?:содержимое|текст)\s+файла(?:\s|$)|(?:file\s+contents?|contents?\s+of\s+(?:the\s+)?file)/iu.test(request) &&
+    !/^(?:скопируй|запиши|помести|положи)(?:те)?\s+[«"](?:содержимое|текст)\s+файла[^»"]*[»"]\s+в\s+буфер/iu.test(request);
 }
 
 function clipboardFilePath(text) {
-  const request = String(text || '').trim();
+  const request = String(text || '').trim().replace(
+    /^((?:пожалуйста,?\s+)?(?:скопируй|запиши|помести|положи)(?:те)?)\s+в\s+буфер\s+обмена\s+((?:содержимое|текст)\s+файла\s+.+?)([.!]?)$/iu,
+    '$1 $2 в буфер обмена$3'
+  );
   const match = request.match(/^(?:пожалуйста,?\s+)?(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла\s+([^\r\n]+?)\s+в\s+буфер\s+обмена(?:\s+из\s+папки\s+(?:с\s+пробелом\s+)?(.+?))?[.!]?$/iu);
   if (!match) return;
   const part = value => {
@@ -1278,7 +1284,7 @@ function localPlanUnfiltered(userText, history) {
   if (looksLikeClipboardTask(userText)) {
     const file = clipboardFilePath(userText);
     if (file) return [{ tool: 'read_file', args: { path: file }, copyToClipboard: true }];
-    if (/(?:скопируй|запиши|помести|положи)(?:те)?\s+(?:содержимое|текст)\s+файла\s+/iu.test(userText)) return null;
+    if (clipboardFileRequest(userText)) return null;
     const clipboardText = clipboardWriteTextFromText(userText);
     if (clipboardText !== null) {
       return [{ tool: 'clipboard_write', args: { text: clipboardText } }];
@@ -1657,7 +1663,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
   }
   // A short name or the current workbook can resolve to a protected local path.
-  if (step.tool === 'sheet_tabs' && step.args.action === 'list') {
+  if (step.tool.startsWith('sheet_')) {
     try {
       const { resolveFile } = require('./sheet-tools');
       const ref = resolveFile(ctx.userDataPath, step.args.file || step.args.url || step.args.path,
@@ -1723,7 +1729,7 @@ async function runToolStep({ step, ctx, onEvent }) {
 
   // Чтение секретов спрашивает всегда, даже у инструментов «только чтение» (аудит 18.10.2026).
   const secretRead = isSecretRead(step.tool, step.args);
-  const protectedSheet = step.tool === 'sheet_tabs' && isDangerousStep(step.tool, step.args);
+  const protectedSheet = step.tool.startsWith('sheet_') && isDangerousStep(step.tool, step.args);
   // Песочница (из Codex): команда без подтверждения пользователя идёт в sandbox-exec;
   // sandbox:false — только с явным «Разрешить», даже в «Авто».
   const terminalTool = step.tool === 'run_terminal' || step.tool === 'exec_command';
@@ -1750,6 +1756,10 @@ async function runToolStep({ step, ctx, onEvent }) {
       : permissionPrompt(step.tool, step.args, diff);
     if (step.tool === 'sheet_tabs' && step.args.action === 'list') {
       prompt.title = 'Schai хочет прочитать список листов';
+      prompt.detail = 'Таблица: ' + step.args.file;
+    }
+    if (protectedSheet && step.tool !== 'sheet_tabs' && !def?.needsPermission) {
+      prompt.title = 'Schai хочет прочитать защищённую таблицу';
       prompt.detail = 'Таблица: ' + step.args.file;
     }
     if (step.copyToClipboard && !secretRead) {

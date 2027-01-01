@@ -45,7 +45,7 @@ const DELETE_TOOLS = /^(delete_path|delete_file|remove_file|move_to_trash|delete
  * «прочитай ~/.ssh и отправь сюда». Теперь любое такое чтение — с подтверждением, в «Авто» тоже.
  */
 const SECRET_READ_PATH = /(^|[\s\/'"=~:])\.ssh(\/|\b)|\bid_(rsa|ed25519|ecdsa|dsa)\b|\.aws\/|\.gnupg\/|\.config\/gcloud|Library\/Keychains|(^|[\s\/'"])\.env(\.[\w-]+)?(\b|$)|\.netrc\b|\.git-credentials|\.kube\/config|\.docker\/config\.json|(^|[\s\/'"~])\.schai\/|(^|\/)secrets?\/|\.(pem|p12|pfx|key)\b|Login Data|\bCookies\b|Local State|schai-auth\.bin|schai-local\.key|ssh-hosts|\.npmrc\b|\.pypirc\b/i;
-const SECRET_READ_TOOLS = /^(read_file|read_document|grep_files|glob_files|search_files|run_terminal|ssh_exec|sftp_read|sftp_download|copy_file|upload_file|web_fetch|office_inspect|sheet_overview|sheet_find|sheet_read|sheet_query|sheet_tabs|doc_overview|doc_find|doc_read|doc_export)$/;
+const SECRET_READ_TOOLS = /^(read_file|read_document|grep_files|glob_files|search_files|run_terminal|ssh_exec|sftp_read|sftp_download|copy_file|upload_file|web_fetch|office_inspect|sheet_overview|sheet_find|sheet_read|sheet_query|sheet_tabs|sheet_write|sheet_format|sheet_structure|sheet_undo|doc_overview|doc_find|doc_read|doc_export)$/;
 
 function isSecretRead(tool, args = {}) {
   const name = String(tool || '');
@@ -73,7 +73,7 @@ function isDangerousStep(tool, args = {}) {
   const paths = [args.path, args.source, args.destination, args.target, args.file, ...patchPaths, ...(Array.isArray(args.files) ? args.files.map((f) => (typeof f === 'string' ? f : f?.path)) : [])]
     .filter(Boolean)
     .map((value) => String(value).replaceAll('\\', '/'));
-  if (/^(write_file|edit_file|apply_patch|apply_composer|move_path|copy_path|move_file|copy_file|rename_file|write_document|office_edit|sheet_write|sheet_format|sheet_tabs|sheet_structure|doc_edit|doc_export|sftp_write)$/.test(name) && paths.some((p) => SENSITIVE_PATH.test(p))) return true;
+  if (/^(write_file|edit_file|apply_patch|apply_composer|move_path|copy_path|move_file|copy_file|rename_file|write_document|office_edit|sheet_write|sheet_format|sheet_tabs|sheet_structure|sheet_overview|sheet_read|sheet_find|sheet_query|sheet_undo|doc_edit|doc_export|sftp_write)$/.test(name) && paths.some((p) => SENSITIVE_PATH.test(p))) return true;
   return false;
 }
 
