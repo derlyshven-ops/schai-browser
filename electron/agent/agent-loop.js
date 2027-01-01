@@ -1,4 +1,5 @@
 'use strict';
+const path = require('node:path');
 const { resultIssue, commandIssue, serviceGuidance, needsDiagnosticReview } = require('./command-outcome');
 const {protectAnswer}=require('./answer-blocks');
 const toolCatalog=require('./tool-catalog');
@@ -689,6 +690,13 @@ function pruneTranscript(messages) {
   return messages;
 }
 
+function indexRequest(text) {
+  if (!/(?:по|через)\s+индекс(?:у)?\s+кода|\bcodebase_search\b/iu.test(text)) return null;
+  if (/не\s+(?:используй|использовать|ищи|искать|вызывай|вызывать)\s+(?:по\s+|через\s+)?(?:индекс|codebase_search)/iu.test(text)) return null;
+  const read = /(?:прочита|провер|свер|откро)[^.!?\n]{0,60}(?:файл|исходник|исходн[а-яё]*\s+код|реализац|тело\s+функции)|\bread_file\b/iu.test(text);
+  return { read, cite: /(?:назови|укажи|покажи|напиши)[^.!?\n]{0,40}(?:путь|файл)/iu.test(text) };
+}
+
 function callKey(call) {
   try {
     return `${call.name}:${JSON.stringify(call.args || {})}`;
@@ -735,8 +743,11 @@ async function runAgentLoop(ctx, opts, deps) {
     opts.environment?.workspace ? `Workspace: ${opts.environment.workspace}` : '',
     opts.environment?.activeTab ? `Активная вкладка: ${opts.environment.activeTab}` : '',
   ].filter(Boolean);
+  const lookup = ctx.workspace && !ctx.planOnly && !ctx.reviewOnly && !ctx.pagePlan && indexRequest(ctx.text || '');
   const userContent =
-    (opts.userText || ctx.text) + (envFooter.length ? `\n\n[Среда]\n${envFooter.join('\n')}` : '');
+    (opts.userText || ctx.text) + (envFooter.length ? `\n\n[Среда]\n${envFooter.join('\n')}` : '') +
+    (lookup ? '\nСначала вызови codebase_search. Используй путь из hits.' +
+      (lookup.read ? ' Затем прочитай этот файл через read_file. Сниппет не подтверждает реализацию.' : '') : '');
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -758,7 +769,13 @@ async function runAgentLoop(ctx, opts, deps) {
   let liveTokens = tokens;
   const taskLedger = [];
   const completedFileOps = [];
+  const indexedFiles = new Set();
+  const readFiles = new Set();
+  let indexReminder = false;
+  const localPath = file => path.resolve(ctx.workspace, file);
   let reviewedOutcome = false;
+  let rewriteNetworkAnswer = false;
+  let networkSummary = '';
   let openSteps = 0;
   const browserGoal = ctx.pagePlan?.task || ctx.text;
   let refreshed = false;
@@ -961,6 +978,14 @@ async function runAgentLoop(ctx, opts, deps) {
       return;
     }
 
+    if (rewriteNetworkAnswer) {
+      const corrected = publicAssistantText(prose).trim();
+      const useSummary = calls.length || !corrected || looksLikeBrokenToolJson(content);
+      emit({ type: 'stream_clear' });
+      emit({ type: 'thinking_end' });
+      emit({ type: 'assistant', content: useSummary ? networkSummary : corrected });
+      return;
+    }
     if (!nativeTools && !calls.length && brokenJsonNudges < 2 && looksLikeBrokenToolJson(content)) {
       brokenJsonNudges += 1;
       if (DEBUG) console.error('[agent-loop] broken tool JSON → nudge');
@@ -984,6 +1009,29 @@ async function runAgentLoop(ctx, opts, deps) {
         finalText =
           finalText.replace(/\{\s*"(?:name|tool)"[\s\S]*$/, '').trim() ||
           'Не удалось разобрать ответ модели. Выполнение задачи не подтверждено.';
+      }
+      if (lookup) {
+        const verified = [...indexedFiles].filter(file => !lookup.read || readFiles.has(file));
+        const citations = (finalText.match(/[\p{L}\d_./\\-]+/gu) || [])
+          .map(token => token.replace(/\.+$/u, ''))
+          .filter(token => /[/\\]/.test(token) || /\.[a-z][a-z\d]{0,9}$/iu.test(token));
+        const unsupported = citations.some(token => !verified.includes(localPath(token)));
+        if (!verified.length || unsupported || (lookup.cite && !citations.length)) {
+          const next = !indexedFiles.size ? 'codebase_search' : !verified.length ? 'read_file' : '';
+          const declined = /(?:доступ|разрешение)[^.!?\n]{0,28}(?:отклон|запрещ|отказ)|пользователь\s+отказ|permission denied/iu.test(finalText);
+          const attempted = taskLedger.some(entry => entry.tool === next);
+          emit({ type: 'stream_clear' });
+          if (!declined && !attempted && !indexReminder && round + 1 < maxRounds && (!next || defsByName.has(next))) {
+            indexReminder = true;
+            messages.push({ role: 'user', content: next
+              ? `Вызови ${next} сейчас. Для чтения используй путь из hits. Не описывай реализацию до чтения.`
+              : 'Укажи в ответе точный путь из подтверждённого результата инструмента.' });
+            continue;
+          }
+          emit({ type: 'thinking_end' });
+          emit({ type: 'assistant', content: 'Не удалось подтвердить результат по запрошенным источникам.' });
+          return;
+        }
       }
       // Distinguish a genuine handoff (sign-in, consent) from a model denying tools it has.
       if (!ctx.pagePlan?.listOnly && (ctx.pagePlan || ctx.helpers?.listTabs) && !refreshed && ctx.canControlPage?.()!==false && defsByName.has('browser_click')
@@ -1065,6 +1113,12 @@ async function runAgentLoop(ctx, opts, deps) {
           completionReviews += 1;
           emit({ type: 'stream_clear' });
           messages.push({ role: 'assistant', content: finalText.slice(0, 8000) });
+          if (review.rewriteOnly) {
+            rewriteNetworkAnswer = true;
+            messages.push({ role: 'user', content: 'Исправь только текст ответа по результатам диагностики. ' +
+              'Не вызывай инструменты. ' + review.reason });
+            continue;
+          }
           const browserOnly = taskLedger.length > 0 && taskLedger.every(entry => entry.tool.startsWith('browser_'));
           const injectedCalls = (Array.isArray(review.nextCalls) ? review.nextCalls : [])
             .map((call) => {
@@ -1283,6 +1337,26 @@ async function runAgentLoop(ctx, opts, deps) {
         emit({ type: 'assistant', content: 'Создание Pull Request отменено. Запрос на публикацию не отправлен.' });
         return;
       }
+      if (lookup && ['codebase_search', 'read_file'].includes(call.name)) {
+        if (out.error === 'denied') {
+          emit({ type: 'thinking_end' });
+          emit({ type: 'assistant', content: 'Доступ отклонён. Проверка исходников остановлена.' });
+          return;
+        }
+        if (!out.error && call.name === 'codebase_search') {
+          for (const hit of out.result?.hits || []) {
+            const file = hit.relative || hit.path;
+            if (typeof file === 'string' && file) indexedFiles.add(localPath(file));
+          }
+        }
+        if (!out.error && call.name === 'read_file' && out.result?.path && out.result.content &&
+            !out.result.truncated && (out.result.offset ?? 1) === 1) {
+          const file = localPath(out.result.path);
+          if (indexedFiles.has(file) && JSON.stringify(out.result).length <= READ_RESULT_MAX_CHARS) {
+            readFiles.add(file);
+          }
+        }
+      }
       if (!out.error && call.name === 'todo_write' && Number.isInteger(out.result?.completed))
         openSteps = Math.max(0, out.result.total - out.result.completed);
       if (clickKey && !out.error) pageClicks.add(clickKey);
@@ -1359,6 +1433,12 @@ async function runAgentLoop(ctx, opts, deps) {
         : issue ? '\nЭто действие не подтверждено. Уточни причину по результату, выбери другой разрешённый метод проверки. Не повторяй действия с побочными эффектами.' : '';
       if (!out.error && /^(edit_file|apply_patch|write_file|sftp_write|write_document|office_edit|sheet_write|sheet_structure|doc_edit|apply_composer)$/.test(call.name)) {
         toolFeedback += '\nИзменение записано. Сверь результат с запросом через чтение, тест или другой независимый способ. Не повторяй запись.';
+      }
+      if (!out.error && call.name === 'network_diagnostics') {
+        networkSummary = out.summary;
+        toolFeedback += '\nОтветь по отдельным результатам ipCheck и urlCheck. ' +
+          'Укажи, что именно проверено и что осталось неизвестным. Если не разрешилось одно имя, ' +
+          'не приписывай ошибку конкретному DNS-серверу или всем сайтам. Настройки прокси не доказывают его работоспособность.';
       }
       const argIssues = describeArgIssues(defsByName.get(call.name), call.args);
       if (argIssues) toolFeedback += `\n${argIssues}`;

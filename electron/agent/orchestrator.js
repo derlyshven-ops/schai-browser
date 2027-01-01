@@ -1166,17 +1166,26 @@ function diagnosticFallbackAnswer(state = {}) {
     }
   }
   if (network) {
+    if (network.ipCheck) {
+      lines.push(network.ipCheck + '.');
+    } else if (network.ping?.target && network.ping.result) {
+      lines.push(`Ping ${network.ping.target}. ${network.ping.result}`);
+    }
     const externalIp = String(network.externalIp || '');
     if (externalIp && !/не удалось|не определ/i.test(externalIp)) {
       lines.push(`Выход в интернет есть, внешний IP: ${externalIp}.`);
+    } else if (network.probeError) {
+      lines.push(network.urlCheck || 'Внешний IP не определён.');
+      lines.push(network.probeError);
     }
     lines.push(`VPN-интерфейсы: ${network.vpnInterfaces || 'не обнаружены'}.`);
-    lines.push(`Системный прокси: ${network.systemProxyEnabled ? 'включён' : 'выключен'}.`);
-    if (network.forwardingEnabled === false) lines.push('IP-forwarding на Mac выключен.');
+    const proxy = network.systemProxyEnabled;
+    lines.push(`Системный прокси: ${proxy == null ? 'неизвестно' : proxy ? 'включён' : 'выключен'}.`);
+    if (network.forwardingEnabled === false) lines.push('IP-forwarding выключен.');
   }
   if (app?.running && network) {
     lines.push(
-      'Само приложение работает и не падает; если трафик не проходит, проблема находится в туннеле или маршрутизации, а не в запуске приложения.'
+      'Процесс приложения запущен. По этим данным нельзя установить причину сбоя соединения.'
     );
   }
   return lines.join(' ') || 'Диагностика выполнена, но однозначную причину по собранным данным определить не удалось.';
@@ -1568,11 +1577,9 @@ async function runGenerationShortcut(ctx, kind) {
     });
     return;
   }
-  const url = out.result?.url;
-  const label = kind === 'video' ? 'Видео' : 'Картинка';
   ctx.onEvent({
     type: 'assistant',
-    content: url ? `${label} готова:\n${url}` : out.summary || 'Готово.',
+    content: out.summary || 'Готово.',
   });
 }
 
@@ -2417,6 +2424,9 @@ async function reviewAgentCompletion(
     'ask_user',
   ]);
   const browserOnly = ledger?.length && ledger.every(entry => entry.tool.startsWith('browser_'));
+  const sourceCheck = ledger?.some(entry => entry.tool === 'codebase_search' && entry.ok) &&
+    ledger.some(entry => entry.tool === 'read_file' && entry.ok);
+  const networkOnly = ledger?.length && ledger.every(entry => entry.tool === 'network_diagnostics');
   const completionTools = profileToolDefs(ctx.toolProfile)
     .filter((tool) => completionToolNames.has(tool.name) && (!browserOnly || tool.name.startsWith('browser_')))
     .map((tool) => ({
@@ -2428,6 +2438,13 @@ async function reviewAgentCompletion(
     'Ты stop-hook агентного цикла уровня Cursor Agent. Проверь, можно ли завершать задачу.',
     'Решай по СМЫСЛУ исходной просьбы и по ФАКТИЧЕСКИМ результатам инструментов, а не по словам-маркерам.',
     'Информационный вопрос можно завершить хорошим текстовым ответом без tools.',
+    sourceCheck ? 'Сверь каждое утверждение о реализации с содержимым read_file для соответствующего пути. ' +
+      'Проверь вычисления по фактическим условиям и возвращаемым значениям. Если вывод противоречит коду, ' +
+      'верни complete=false и объясни расхождение. Сигнатура в codebase_search не подтверждает поведение функции.' : '',
+    networkOnly ? 'Для сетевой диагностики сверь ответ с ipCheck и urlCheck. Если ответ противоречит им, ' +
+      'объявляет недоступным DNS-сервер или объясняет сбой всех сайтов ошибкой одного имени, верни complete=false. ' +
+      'Для исправления текста укажи kind=answer и nextCalls=[] без новых вызовов. Если пользователь ограничил проверку ' +
+      'одним инструментом, достаточно точного ответа о результатах и пределах проверки.' : '',
     'Если пользователь ожидает проверку, изменение или устранение проблемы, инструкция пользователю вместо доступных tool calls — НЕ завершение.',
     browserOnly ? 'Переключение вкладки не заполняет форму. Снимки разных вкладок независимы. Не повторяй отправку формы. Верни следующий вызов только для чтения страницы, если нужны ещё данные.' :
     process.platform === 'win32' ? 'Локальный компьютер работает на Windows. Для проверки интерфейса используй win_apps и win_snapshot. Не повторяй действия при отказе.' :
@@ -2444,7 +2461,9 @@ async function reviewAgentCompletion(
     'ask_user в nextCalls — только для того, что инструментами сделать нельзя (нажать кнопку в приложении пользователя, ввести пароль).',
     'Проверка правок таблиц и документов — sheet_read / sheet_find / doc_read / doc_find / office_inspect, НЕ run_terminal с python (терминал для этого запрещён). ' +
     'НЕ предлагай в nextCalls вызовы, которые уже есть в ledger с ok=true (тем более с теми же аргументами): ' +
-      'их результат известен, повтор — пустая трата. Если всё нужное уже в ledger — complete=true, даже если ответ можно улучшить словами.',
+      'их результат известен, повтор — пустая трата. Если всё нужное уже в ledger и ответ фактически верен — complete=true.',
+    networkOnly ? 'При ошибке в интерпретации сетевых данных используй complete=false, kind=answer, nextCalls=[]. ' +
+      'В reason укажи, какой вывод нужно исправить по уже полученным данным.' :
     'При complete=false ОБЯЗАТЕЛЬНО выбери до 4 безопасных следующих tool calls в nextCalls. Это реальные вызовы, которые harness выполнит сразу. ' +
       'Не пиши команды для пользователя. Для этого компьютера выбирай локальные tools; для сервера — ssh_exec с hostId активного проекта. ' +
       'Оставь nextCalls пустым только если действительно нужен ask_user.',
@@ -2529,6 +2548,10 @@ async function reviewAgentCompletion(
     };
   }
   // Keep review actions within the browser-only list shown to the model.
+  if (networkOnly && review?.complete === false && review.kind === 'answer') {
+    review.nextCalls = [];
+    review.rewriteOnly = true;
+  }
   if (browserOnly && review) {
     const allowed = new Set(completionTools.map(tool => tool.name));
     review.nextCalls = review.nextCalls.filter(call => allowed.has(call.name));

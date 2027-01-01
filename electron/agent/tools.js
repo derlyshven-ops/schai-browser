@@ -4,6 +4,7 @@ const fs = require('fs/promises');
 const fsSync = require('fs');
 const path = require('path');
 const os = require('os');
+const { isIP } = require('node:net');
 const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const { shell, clipboard } = require('electron');
@@ -404,6 +405,20 @@ function resetClickLoop(helpers) {
 }
 
 const execFileAsync = promisify(execFile);
+
+function systemProxyState(raw) {
+  const flags = Array.from(String(raw || '').matchAll(
+    /^\s*(?:HTTP|HTTPS|SOCKS|FTP|RTSP|Gopher|ProxyAutoConfig|ProxyAutoDiscovery)Enable\s*:\s*([01])\s*$/gim
+  ));
+  if (flags.length) return flags.some((flag) => flag[1] === '1');
+  return null;
+}
+
+function pingReplies(output) {
+  const count = output.match(/\b(\d+)\s+(?:packets?\s+)?received\b/i)
+    || output.match(/(?:Received|Получено)\s*=\s*(\d+)/iu);
+  return count ? Number(count[1]) : null;
+}
 const http = require('http');
 const { normalizeEscapedContent, wouldCorruptExistingHtml } = require('./build-intent');
 
@@ -993,7 +1008,8 @@ function toolDefs() {
     },
     {
       name: 'codebase_search',
-      description: 'Семантический/лексический поиск по индексу codebase workspace',
+      description: 'Поиск по индексу кода workspace. Возвращает пути и фрагменты. ' +
+        'Если нужно проверить реализацию, прочитай выбранный файл по пути из hits через read_file. Не делай вывод о теле функции по сигнатуре.',
       parameters: {
         type: 'object',
         properties: { query: { type: 'string' }, limit: { type: 'number' } },
@@ -1204,9 +1220,13 @@ function toolDefs() {
     {
       name: 'network_diagnostics',
       description:
+        (process.platform === 'win32' ? 'Windows: данные WinHTTP в systemProxy относятся только к WinHTTP. Если параметр неизвестен, не утверждай, что он выключен. ' : '') +
         'Прочитать сетевое состояние этого компьютера одним шагом: интерфейсы (включая VPN utun), ' +
         'таблица маршрутов и шлюз по умолчанию, DNS, системный прокси, IP-forwarding (раздаёт ли ' +
         'машина трафик), NAT/pf, слушающие порты и внешний IP. Только чтение, ничего не меняет. ' +
+        'Поле ping содержит адрес внешнего узла и результат проверки по IP. Шлюз из defaultRoute отдельно не проверялся. ' +
+        'Сначала сообщи результат ping по IP, отдельно — результат запроса к probeUrl. ' +
+        'Ошибка разрешения одного имени не доказывает отказ DNS для всех сайтов. Настройки прокси не подтверждают его доступность. ' +
         'Вызывай это первым для любой задачи «трафик не идёт / нет интернета / не работает прокси или VPN».',
       parameters: {
         type: 'object',
@@ -1829,7 +1849,8 @@ function toolDefs() {
       name: 'generate_video',
       description:
         'Сгенерировать короткое видео по описанию (как на schai.ru /api/skills/video). ' +
-        'Для «сделай видео/ролик/клип». duration только 4, 6 или 8 секунд. Возвращает URL. Музыку не генерируй.',
+        'Для «сделай видео/ролик/клип». duration только 4, 6 или 8 секунд. Возвращает URL и charged_pt — списание в РТ. ' +
+        'Если charged_pt равен null, сумма неизвестна. Музыку не генерируй.',
       parameters: {
         type: 'object',
         properties: {
@@ -2717,6 +2738,7 @@ async function executeTool(name, args, ctx) {
         throw new Error('probeUrl должен быть http(s) ссылкой');
       }
       const cwd = safeCwd(workspace);
+      let probeExitCode = null;
       const read = async (cmd, cmdArgs, limit = 2500) => {
         try {
           const { stdout, stderr } = await execFileAsync(cmd, cmdArgs, {
@@ -2728,13 +2750,15 @@ async function executeTool(name, args, ctx) {
           });
           return String(stdout || '').trim().slice(0, limit) || String(stderr || '').trim().slice(0, limit);
         } catch (err) {
+          if (cmd === 'curl' && Number.isInteger(err.code)) probeExitCode = err.code;
           const partial = String(err?.stdout || '').trim();
-          if (partial) return partial.slice(0, limit);
-          const why = String(err?.message || err).split('\n')[0];
+          if (partial && cmd !== 'curl') return partial.slice(0, limit);
+          const why = String(err?.stderr || err?.message || err).trim().split('\n')[0];
           return `(не удалось: ${why.slice(0, 200)})`;
         }
       };
 
+      const pingTarget = '1.1.1.1';
       const steps =
         process.platform === 'darwin'
           ? [
@@ -2748,7 +2772,7 @@ async function executeTool(name, args, ctx) {
               ['ipForwarding', 'sysctl', ['-n', 'net.inet.ip.forwarding'], 40],
               ['natRules', 'pfctl', ['-s', 'nat'], 1500],
               ['listeningPorts', 'lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], 3000],
-              ['pingGateway', 'ping', ['-c', '3', '-t', '5', '1.1.1.1'], 1000],
+              ['ping', 'ping', ['-c', '3', '-t', '5', pingTarget], 1000],
             ]
           : process.platform === 'win32'
             ? [
@@ -2756,13 +2780,13 @@ async function executeTool(name, args, ctx) {
                 ['routes', 'route', ['print'], 3000],
                 ['systemProxy', 'netsh', ['winhttp', 'show', 'proxy'], 800],
                 ['listeningPorts', 'netstat', ['-ano'], 3000],
-                ['pingGateway', 'ping', ['-n', '3', '1.1.1.1'], 1000],
+                ['ping', 'ping', ['-n', '3', pingTarget], 1000],
               ]
             : [
                 ['interfaces', 'ip', ['addr'], 4000],
                 ['routes', 'ip', ['route'], 2000],
                 ['listeningPorts', 'ss', ['-tlnp'], 3000],
-                ['pingGateway', 'ping', ['-c', '3', '1.1.1.1'], 1000],
+                ['ping', 'ping', ['-c', '3', pingTarget], 1000],
               ];
 
       const raw = {};
@@ -2770,7 +2794,15 @@ async function executeTool(name, args, ctx) {
         // eslint-disable-next-line no-await-in-loop
         raw[key] = await read(cmd, cmdArgs, limit);
       }
-      const externalIp = await read('curl', ['-sS', '-m', '6', probeUrl], 200);
+      const probe = await read('curl', ['-sS', '-m', '6', probeUrl], 200);
+      const externalIp = isIP(probe) ? probe : null;
+      const probeError = externalIp ? null : probe.startsWith('(не удалось:') ? probe : 'Сервис не вернул IP-адрес';
+      const replies = pingReplies(raw.ping);
+      const ipCheck = replies == null ? 'Число ответов неизвестно' :
+        replies > 0 ? `Есть связь по IP с ${pingTarget}, ответов: ${replies}` : `Нет ответов от ${pingTarget}`;
+      const urlCheck = probeExitCode === 6
+        ? 'Не удалось разрешить имя узла проверки. Причина недоступности остальных сайтов не установлена.'
+        : externalIp ? 'Сервис вернул внешний IP' : 'Получить внешний IP не удалось';
 
       // Node's own view — survives a missing ifconfig and names VPN tunnels plainly.
       const nics = os.networkInterfaces();
@@ -2788,17 +2820,20 @@ async function executeTool(name, args, ctx) {
       // can be huge. Previously DNS/proxy/external IP were truncated before the model saw them.
       return {
         os: osLabel(),
+        ipCheck,
+        urlCheck,
+        ping: { target: pingTarget, replies, result: raw.ping },
         probeUrl,
         externalIp,
+        probeError,
         activeAddresses,
         vpnInterfaces,
-        forwardingEnabled: String(raw.ipForwarding || '').trim() === '1',
-        systemProxyEnabled: /Enabled\s*:\s*1/i.test(String(raw.systemProxy || '')),
+        forwardingEnabled: /^[01]$/.test(raw.ipForwarding) ? raw.ipForwarding === '1' : null,
+        systemProxyEnabled: process.platform === 'win32' ? null : systemProxyState(raw.systemProxy),
         defaultRoute: raw.defaultRoute,
         systemProxy: raw.systemProxy,
         dns: raw.dns,
         vpnConnections: raw.vpnConnections,
-        pingGateway: raw.pingGateway,
         routes: raw.routes,
         networkServices: raw.networkServices,
         natRules: raw.natRules,
@@ -4067,7 +4102,9 @@ function summarizeToolResult(name, result) {
     return result?.url ? `Картинка готова:\n${result.url}` : JSON.stringify(result);
   }
   if (name === 'generate_video') {
-    return result?.url ? `Видео готово:\n${result.url}` : JSON.stringify(result);
+    if (!result?.url) return JSON.stringify(result);
+    const charge = result.charged_pt == null ? 'сумма неизвестна' : `${result.charged_pt} РТ`;
+    return `Видео готово · ${result.duration} с · Списание: ${charge}\n${result.url}`;
   }
   if (name === 'corp_ask') {
     return `Ответ корпоративного ИИ:\n${String(result?.answer || '').slice(0, 12000)}`;
@@ -4188,10 +4225,13 @@ function summarizeToolResult(name, result) {
       value ? `\n[${title}]\n${String(value).trim()}` : '';
     return (
       `Сеть на этом компьютере (${result.os})\n` +
-      `IP-forwarding (раздаёт трафик): ${result.forwardingEnabled ? 'ВКЛ' : 'выкл'}\n` +
-      `Системный прокси: ${result.systemProxyEnabled ? 'ВКЛ' : 'выкл'}\n` +
+      (result.ipCheck ? `Проверка по IP: ${result.ipCheck}\n` : '') +
+      (result.urlCheck ? `Запрос к сервису: ${result.urlCheck}\n` : '') +
+      `IP-forwarding (раздаёт трафик): ${result.forwardingEnabled == null ? 'неизвестно' : result.forwardingEnabled ? 'ВКЛ' : 'выкл'}\n` +
+      `Системный прокси: ${result.systemProxyEnabled == null ? 'неизвестно' : result.systemProxyEnabled ? 'ВКЛ' : 'выкл'}\n` +
       `VPN-интерфейсы: ${result.vpnInterfaces || 'нет'}\n` +
       `Внешний IP: ${result.externalIp || '(не определён)'}` +
+      block('Проверка внешнего IP', result.probeError) +
       block('Адреса', result.activeAddresses) +
       block('Шлюз по умолчанию', result.defaultRoute) +
       block('Системный прокси', result.systemProxy) +
@@ -4202,7 +4242,7 @@ function summarizeToolResult(name, result) {
       block('Сетевые службы', result.networkServices) +
       block('Слушающие порты', result.listeningPorts) +
       block('Интерфейсы', result.interfaces) +
-      block('Ping 1.1.1.1', result.pingGateway)
+      block(`Ping ${result.ping?.target || 'внешнего узла'}`, result.ping?.result || result.pingGateway)
     );
   }
   if (name === 'app_diagnostics') {

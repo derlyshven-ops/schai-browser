@@ -328,7 +328,15 @@ async function siteGenerateVideo({
       data.result?.url ||
       data.data?.url ||
       null;
-    if (url && (lastStatus === 'completed' || lastStatus === 'succeeded' || lastStatus === 'done' || data.ok)) {
+    if (!polled.ok || data.ok === false || ['failed', 'error', 'cancelled', 'canceled'].includes(lastStatus)) {
+      return {
+        ok: false,
+        error: String(data.error || data.details || `Видео: ${lastStatus}`),
+        taskId,
+        status: lastStatus,
+      };
+    }
+    if (url && ['completed', 'succeeded', 'done'].includes(lastStatus)) {
       return {
         ok: true,
         url: String(url),
@@ -336,15 +344,8 @@ async function siteGenerateVideo({
         taskId,
         status: lastStatus,
         model: data.model || created.data.model || null,
-        duration: body.duration,
-      };
-    }
-    if (['failed', 'error', 'cancelled', 'canceled'].includes(lastStatus) || data.ok === false) {
-      return {
-        ok: false,
-        error: String(data.error || data.details || `Видео: ${lastStatus}`),
-        taskId,
-        status: lastStatus,
+        duration: created.data.duration ?? body.duration,
+        charged_pt: Number.isFinite(data.charged_pt) && data.charged_pt >= 0 ? data.charged_pt : null,
       };
     }
   }
