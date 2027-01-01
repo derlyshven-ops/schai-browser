@@ -100,7 +100,7 @@ async function main(){
   assert.equal(network.forwardingEnabled,null);
   assert.equal(network.systemProxyEnabled,null);
   assert.match(network.urlCheck,/не установлена/);
-  assert.equal(network.externalIp,'');
+  assert.equal(network.externalIp,null);
  }
  const clip=await run('generate_video',{prompt:video,duration:8});
  assert.equal(clip.charged_pt,42);
