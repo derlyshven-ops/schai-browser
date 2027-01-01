@@ -617,6 +617,31 @@ test('video polls require an explicit final result and retain reported billing',
   }
 });
 
+test('source indexing and cache reuse exclude private folders and linked files', async context => {
+  const workspace = await tempDirectory(context);
+  const indexPath = require.resolve('../electron/agent/code-index');
+  const saved = require.cache[indexPath];
+  const embeddings = require('../electron/agent/embeddings-engine');
+  context.mock.method(embeddings, 'embedText', async () => new Float32Array(384));
+  delete require.cache[indexPath];
+  context.after(() => { require.cache[indexPath] = saved; });
+  const { buildIndex, getIndex } = require(indexPath);
+  const privateDir = path.join(workspace, 'secrets');
+  const linked = path.join(workspace, 'linked');
+  await fs.mkdir(privateDir);
+  await fs.writeFile(path.join(privateDir, 'hidden.js'), 'function hiddenOnly() {}');
+  await fs.writeFile(path.join(workspace, 'public.js'), 'function publicOnly() {}');
+  await fs.symlink(privateDir, linked, 'junction');
+  if (process.platform !== 'win32') {
+    await fs.symlink(path.join(privateDir, 'hidden.js'), path.join(workspace, 'alias.js'));
+  }
+  await buildIndex(workspace);
+  assert.deepEqual(getIndex(workspace).docs.map(doc => doc.relative), ['public.js']);
+  delete require.cache[indexPath];
+  const restored = await require(indexPath).ensureIndex(workspace);
+  assert.deepEqual(restored.docs.map(doc => doc.relative), ['public.js']);
+});
+
 test('a workbook alias cannot expose protected cells in the automatic viewer context', async context => {
   const { openFileContext } = require('../electron/agent/orchestrator');
   const { xlsxCreate } = require('../electron/agent/office-docs');
@@ -632,8 +657,12 @@ test('a workbook alias cannot expose protected cells in the automatic viewer con
   const viewer = { path: path.join(workspace, 'linked', 'private.xlsx') };
   const ctx = { workspace, userDataPath: workspace, ideContext: { viewer }, onEvent() {} };
   const protectedContext = await openFileContext(ctx);
-  assert.ok(protectedContext.includes(viewer.path));
+  assert.ok(protectedContext.includes(JSON.stringify(viewer.path)));
   assert.ok(!protectedContext.includes(marker));
+  const remote = { path: alias, remotePath: '/reports/annual.xlsx', hostId: 'qa-host' };
+  const remoteContext = await openFileContext({ ...ctx, ideContext: { viewer: remote } });
+  assert.ok(remoteContext.includes(JSON.stringify({ hostId: remote.hostId, path: remote.remotePath })));
+  assert.ok(!remoteContext.includes(alias));
   await fs.writeFile(alias, book);
   viewer.path = alias;
   assert.ok((await openFileContext(ctx)).includes(marker));
@@ -1009,6 +1038,31 @@ test('file operations confirm each target and deletion still prompts in auto mod
           ctx.ideContext = {viewer:{path:path.join(workspace, 'link.xlsx')}};
           assert.equal((await run('sheet_overview', {})).error, 'denied');
           ctx.ideContext = undefined;
+        }
+        const { docxCreate } = require('./electron/agent/office-docs');
+        const doc = path.join(sensitive, 'private.docx');
+        const alias = path.join(workspace, 'report.docx');
+        const content = docxCreate('# Private').toBuffer();
+        fs.writeFileSync(doc, content);
+        fs.symlinkSync(doc, alias);
+        const publicBook = path.join(workspace, 'public.xlsx');
+        fs.copyFileSync(target, publicBook);
+        const protectedAlias = path.join(sensitive, 'public.xlsx');
+        fs.symlinkSync(publicBook, protectedAlias);
+        for (const agentApproval of ['manual', 'auto']) {
+          saveConfig(workspace, { agentApproval });
+          for (const tool of ['doc_export', 'doc_edit', 'doc_undo']) {
+            const before = prompts.length;
+            const result = await run(tool, { file: alias, format: 'md', ops: [{ op: 'append', text: 'Test' }] });
+            assert.equal(result.error, 'denied');
+            assert.equal(prompts.length, before + 1);
+            assert.ok(prompts.at(-1).detail.includes(doc));
+            assert.deepEqual(fs.readFileSync(doc), content);
+          }
+          assert.equal(fs.existsSync(path.join(sensitive, 'private.md')), false);
+          const before = prompts.length;
+          assert.equal((await run('sheet_tabs', { file: protectedAlias, action: 'list' })).error, 'denied');
+          assert.equal(prompts.length, before + 1);
         }
       }
     })().catch(error => { console.error(error); process.exitCode = 1; });

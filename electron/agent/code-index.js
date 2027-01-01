@@ -8,6 +8,7 @@
 const fsp = require('fs/promises');
 const fs = require('fs');
 const path = require('path');
+const { isSecretRead } = require('./permissions');
 const { loadIgnoreRules, isIgnored } = require('./ignore');
 const { embedText, cosineDense, getBackend, embeddingDim } = require('./embeddings-engine');
 
@@ -56,6 +57,26 @@ const TEXT_EXT = new Set([
 
 /** @type {Map<string, any>} */
 const INDEXES = new Map();
+const CACHE_VERSION = 2;
+
+function isIndexedFile(file) {
+  return TEXT_EXT.has(path.extname(file).toLowerCase());
+}
+
+// Index only regular files under the workspace, including when restoring cached entries.
+function indexablePath(root, relative) {
+  if (typeof relative !== 'string' || path.isAbsolute(relative) || !isIndexedFile(relative)) return false;
+  const file = path.resolve(root, relative);
+  if (path.relative(root, file) !== relative || relative.startsWith('..' + path.sep) ||
+      isSecretRead('read_file', { path: file })) return false;
+  try {
+    const canonical = fs.realpathSync(file);
+    return canonical === path.join(fs.realpathSync(root), relative) &&
+      !isSecretRead('read_file', { path: canonical }) && fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
 
 function indexDir(root) {
   return path.join(root, '.schai', 'index');
@@ -79,13 +100,13 @@ async function walkFiles(root, rules, maxFiles = 4000) {
       if (out.length >= maxFiles) break;
       if (ent.name.startsWith('.') && ent.name !== '.schai') continue;
       const full = path.join(dir, ent.name);
+      if (isSecretRead('read_file', { path: full })) continue;
       if (ent.isDirectory()) {
         if (SKIP_DIRS.has(ent.name)) continue;
         if (isIgnored(root, full, rules)) continue;
         await walk(full);
       } else {
-        const ext = path.extname(ent.name).toLowerCase();
-        if (!TEXT_EXT.has(ext)) continue;
+        if (!ent.isFile() || !isIndexedFile(ent.name)) continue;
         if (isIgnored(root, full, rules)) continue;
         out.push(full);
       }
@@ -113,7 +134,10 @@ function chunkForEmbed(relative, text) {
 async function loadCache(root) {
   try {
     const raw = await fsp.readFile(cachePath(root), 'utf8');
-    return JSON.parse(raw);
+    const cache = JSON.parse(raw);
+    if (cache.version !== CACHE_VERSION || !Array.isArray(cache.docs)) return null;
+    cache.docs = cache.docs.filter(doc => indexablePath(root, doc?.relative));
+    return cache;
   } catch {
     return null;
   }
@@ -138,10 +162,11 @@ async function buildIndex(workspace, { force = false } = {}) {
 
   for (const file of files) {
     try {
+      const relative = path.relative(root, file);
+      if (!indexablePath(root, relative)) continue;
       const st = await fsp.stat(file);
       if (st.size > 500 * 1024) continue;
       const text = await fsp.readFile(file, 'utf8');
-      const relative = path.relative(root, file);
       const mtimeMs = st.mtimeMs;
       const prev = cachedDocs.get(relative);
       let embedding;
@@ -177,6 +202,7 @@ async function buildIndex(workspace, { force = false } = {}) {
   INDEXES.set(root, idx);
 
   await saveCache(root, {
+    version: CACHE_VERSION,
     builtAt: idx.builtAt,
     backend: idx.backend,
     dim: idx.dim,
@@ -287,7 +313,7 @@ async function searchIndex(workspace, query, { limit = 20 } = {}) {
   }
   hits.sort((a, b) => b.score - a.score);
   return {
-    hits: hits.slice(0, limit),
+    hits: hits.filter(hit => indexablePath(idx.root, hit.relative)).slice(0, limit),
     indexed: true,
     kind: idx.kind,
     backend: idx.backend,
@@ -312,6 +338,7 @@ function suggestCompletions(workspace, prefix, { limit = 40 } = {}) {
 }
 
 module.exports = {
+  isIndexedFile,
   buildIndex,
   ensureIndex,
   getIndex,

@@ -56,7 +56,7 @@ test('a site mentioned in a question cannot override the current tab',()=>{
 
 test('source questions require a read and method names are not file references',async()=>{
   for (const question of ['объясни реализацию', 'покажи её реализацию', 'объясни, как она работает',
-    'объясни, что она делает', 'что делает функция', 'что она возвращает']) {
+    'объясни, что она делает', 'что делает функция', 'что она возвращает', 'объясни, как функция calc работает']) {
     const file = question === 'объясни, что она делает' ? 'src/first folder/calc.js' : 'src/calc.js';
     const c = ctx('Найди по индексу кода функцию, укажи путь и ' + question, []);
     c.workspace = process.cwd();
@@ -86,18 +86,20 @@ test('source questions require a read and method names are not file references',
 });
 
 test('a second unverified path cannot be hidden by a verified path containing spaces', async () => {
-  const c = ctx('Найди по индексу кода функцию и укажи путь', []);
-  c.workspace = process.cwd();
-  const events = [];
-  c.onEvent = event => events.push(event);
-  const answer = 'src/first folder/calc.js и src/other.js';
-  const replies = ['<tool_call>{"name":"codebase_search","arguments":{"query":"calc"}}</tool_call>'];
-  await runAgentLoop(c, {classic:true,modelInfo:{id:'test'},config:{},systemPrompt:'test',maxRounds:4},{
-    toolDefs,
-    askModel: async () => ({content:replies.shift() || answer}),
-    runToolStep: async () => ({result:{hits:[{relative:'src/first folder/calc.js'}]}}),
-  });
-  assert.match(events.find(e=>e.type==='assistant').content, /Не удалось подтвердить/);
+  const file = 'src/first folder/calc.js';
+  for (const answer of [file + ' и src/other.js', file + ' и src/other.toml', '[' + file + '](src/other)']) {
+    const c = ctx('Найди по индексу кода функцию и укажи путь', []);
+    c.workspace = process.cwd();
+    const events = [];
+    c.onEvent = event => events.push(event);
+    const replies = ['<tool_call>{"name":"codebase_search","arguments":{"query":"calc"}}</tool_call>'];
+    await runAgentLoop(c, {classic:true,modelInfo:{id:'test'},config:{},systemPrompt:'test',maxRounds:4},{
+      toolDefs,
+      askModel: async () => ({content:replies.shift() || answer}),
+      runToolStep: async () => ({result:{hits:[{relative:file}]}}),
+    });
+    assert.match(events.find(e=>e.type==='assistant').content, /Не удалось подтвердить/);
+  }
 });
 
 test('a background target cannot stand in for an unavailable current tab',()=>{

@@ -478,9 +478,9 @@ function projectPromptBlock(project) {
   );
 }
 
-async function localReadTarget(file, workspace) {
-  const requested = assertReadablePath(expandUserPath(file, workspace), workspace);
-  const path = assertReadablePath(await require('node:fs/promises').realpath(requested), workspace);
+async function localReadTarget(file, workspace, validate = assertReadablePath) {
+  const requested = validate(expandUserPath(file, workspace), workspace);
+  const path = validate(await require('node:fs/promises').realpath(requested), workspace);
   return { path, protected: isDangerousStep('read_file', { path: requested }) ||
     isDangerousStep('read_file', { path }) };
 }
@@ -523,6 +523,10 @@ const OPEN_FILE_DEICTIC =
  */
 async function openFileContext(ctx) {
   const viewer = ctx.ideContext?.viewer;
+  if (viewer?.remotePath && viewer.hostId) {
+    const args = { hostId: viewer.hostId, path: viewer.remotePath };
+    return 'Открыт документ на SSH-сервере. Для чтения вызови read_document с параметрами ' + JSON.stringify(args);
+  }
   if (!viewer?.path) return '';
   const path = await previewTarget(viewer.path, ctx.workspace);
   if (!path) {
@@ -1686,32 +1690,35 @@ async function runToolStep({ step, ctx, onEvent }) {
       return { error: error.message };
     }
   }
-  // A short name or the current workbook can resolve to a protected local path.
+  // Resolve aliases and implicit documents before asking for permission or reading content.
   const localRead = ['read_file', 'office_inspect'].includes(step.tool) ||
     (step.tool === 'read_document' && !step.args.hostId);
-  const docRead = ['doc_overview', 'doc_find', 'doc_read'].includes(step.tool);
+  const docTool = ['doc_overview', 'doc_find', 'doc_read', 'doc_export', 'doc_edit', 'doc_undo'].includes(step.tool);
+  const sheetTool = step.tool.startsWith('sheet_');
+  const officeEdit = step.tool === 'office_edit' && step.args.action !== 'create' &&
+    require('node:fs').existsSync(expandUserPath(step.args.path, ctx.workspace));
   let protectedRead = false;
-  if (localRead || docRead || step.tool.startsWith('sheet_')) {
+  if (localRead || docTool || sheetTool || officeEdit) {
     try {
-      if (localRead || docRead) {
-        const requested = docRead
-          ? require('./docx-tools').resolveDocPath(ctx.userDataPath, step.args.file || step.args.path,
-            file => assertReadablePath(expandUserPath(file, ctx.workspace), ctx.workspace),
-            { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace })
-          : step.args.path;
-        const target = await localReadTarget(requested, ctx.workspace);
+      const validate = localRead || ['doc_overview', 'doc_find', 'doc_read'].includes(step.tool)
+        ? assertReadablePath : assertAllowedPath;
+      const expand = file => validate(expandUserPath(file, ctx.workspace), ctx.workspace);
+      const hints = { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace };
+      const field = docTool || sheetTool ? 'file' : 'path';
+      let requested = step.args.path;
+      if (docTool) {
+        requested = require('./docx-tools').resolveDocPath(ctx.userDataPath,
+          step.args.file || step.args.path, expand, hints);
+      } else if (sheetTool) {
+        const ref = require('./sheet-tools').resolveFile(ctx.userDataPath,
+          step.args.file || step.args.url || step.args.path, expand, hints);
+        requested = ref.local ? ref.file : null;
+        if (!ref.local) step = { ...step, args: { ...step.args, file: ref.file } };
+      }
+      if (requested) {
+        const target = await localReadTarget(requested, ctx.workspace, validate);
         protectedRead = target.protected;
-        const field = docRead ? 'file' : 'path';
         step = { ...step, args: { ...step.args, [field]: target.path } };
-      } else {
-        const { resolveFile } = require('./sheet-tools');
-        const ref = resolveFile(ctx.userDataPath, step.args.file || step.args.url || step.args.path,
-          file => assertAllowedPath(expandUserPath(file, ctx.workspace), ctx.workspace),
-          { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace });
-        const file = ref.local
-          ? assertAllowedPath(await require('node:fs/promises').realpath(ref.file), ctx.workspace)
-          : ref.file;
-        step = { ...step, args: { ...step.args, file } };
       }
     } catch (error) {
       const summary = String(error.message || error);
@@ -1766,7 +1773,7 @@ async function runToolStep({ step, ctx, onEvent }) {
 
   // Чтение секретов спрашивает всегда, даже у инструментов «только чтение» (аудит 18.10.2026).
   const secretRead = protectedRead || isSecretRead(step.tool, step.args);
-  const protectedSheet = step.tool.startsWith('sheet_') && isDangerousStep(step.tool, step.args);
+  const protectedSheet = sheetTool && isDangerousStep(step.tool, step.args);
   // Песочница (из Codex): команда без подтверждения пользователя идёт в sandbox-exec;
   // sandbox:false — только с явным «Разрешить», даже в «Авто».
   const terminalTool = step.tool === 'run_terminal' || step.tool === 'exec_command';
@@ -1785,12 +1792,15 @@ async function runToolStep({ step, ctx, onEvent }) {
   let userApproved = false;
   const requireWinApproval = process.platform === "win32" && (terminalTool || (step.tool === "write_stdin" && !!step.args.chars));
   if (requireWinApproval || protectedSheet || (def?.needsPermission && !isReadOnlyToolCall(step.tool, step.args)) || secretRead || escalate) {
-    const prompt = secretRead
+    const prompt = secretRead && !def?.needsPermission
       ? {
           title: 'Агент хочет прочитать секретные данные',
           detail: `${protectedRead ? step.args.file || step.args.path : humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
         }
       : permissionPrompt(step.tool, step.args, diff);
+    if (protectedRead && def?.needsPermission && !sheetTool) {
+      prompt.detail = 'Файл: ' + (step.args.file || step.args.path) + '\n' + prompt.detail;
+    }
     if (step.tool === 'sheet_tabs' && step.args.action === 'list') {
       prompt.title = 'Schai хочет прочитать список листов';
       prompt.detail = 'Таблица: ' + step.args.file;

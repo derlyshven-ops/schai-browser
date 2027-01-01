@@ -694,7 +694,8 @@ function indexRequest(text) {
   if (!/(?:по|через)\s+индекс(?:у)?\s+кода|\bcodebase_search\b/iu.test(text)) return null;
   if (/не\s+(?:используй|использовать|ищи|искать|вызывай|вызывать)\s+(?:по\s+|через\s+)?(?:индекс|codebase_search)/iu.test(text)) return null;
   const read = /(?:прочита|провер|свер|откро)[^.!?\n]{0,60}(?:файл|исходник|исходн[а-яё]*\s+код|реализац|тело\s+функции)|\bread_file\b/iu.test(text) ||
-    /(?:объясн|опиш|разбер|расскаж|поясн|проанализир|покажи)[^.!?\n]{0,60}(?:реализац|логику|работу|поведение)|как\s+(?:(?:он|она|оно|они|функция|метод|код)\s+)?(?:работает|устроен|реализован|вычисляется)|что\s+(?:(?:он|она|оно|они|функция|метод|код)\s+)?(?:дела[ею]т|возвраща[ею]т|вычисля[ею]т)/iu.test(text);
+    /(?:объясн|опиш|разбер|расскаж|поясн|проанализир)|покажи[^.!?\n]{0,60}(?:реализац|логику|работу|поведение)/iu.test(text) ||
+    /как\s+[^.!?\n]{0,60}(?:работает|устроен|реализован|вычисляется)|что\s+[^.!?\n]{0,60}(?:дела[ею]т|возвраща[ею]т|вычисля[ею]т)/iu.test(text);
   return { read, cite: /(?:назови|укажи|покажи|напиши)[^.!?\n]{0,40}(?:путь|файл)/iu.test(text) };
 }
 
@@ -707,7 +708,11 @@ function sourceCitations(text, files, workspace) {
   })
     .filter(Boolean).map(normalize).sort((a, b) => b.length - a.length);
   const citations = [];
-  let rest = normalizedText;
+  // The visible label and the destination of a Markdown link are separate claims.
+  let rest = normalizedText.replace(/\]\(\s*<?([^)\n>]+)>?\s*\)/gu, (_, destination) => {
+    citations.push(destination.trim());
+    return ']';
+  });
   // Match whole indexed paths before scanning for other names. A path may contain spaces.
   for (const name of names) {
     const literal = name.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
@@ -718,11 +723,12 @@ function sourceCitations(text, files, workspace) {
     });
   }
   // A slash on its own can be arithmetic. Keep checking other filenames, including bare names.
+  const { isIndexedFile } = require('./code-index');
   const basenames = new Set([...files].map(file => path.basename(file)));
   const tokens = rest.match(/[\p{L}\d_./-]+/gu) || [];
   for (const token of tokens.map(value => value.replace(/\.+$/u, ''))) {
     if (token === '/') continue;
-    if (/^\.?\.?\/|\/[^/]+\//u.test(token) || /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|sql|sh|md|json|css|html|vue|svelte|swift|kt|ya?ml)$/iu.test(token) ||
+    if (isIndexedFile(token) || /^\.?\.?\/|\/[^/]+\//u.test(token) || /\.(?:[cm][jt]sx?|vue|svelte|swift|kt)$/iu.test(token) ||
         basenames.has(token)) citations.push(token);
   }
   return citations;

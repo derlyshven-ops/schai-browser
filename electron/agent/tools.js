@@ -586,6 +586,7 @@ function assertReadablePath(targetPath, workspace) {
     '/Library',
     '/tmp',
   ].map((root) => path.resolve(root));
+  if (process.platform === 'darwin') roots.push('/private/tmp');
   const ok = roots.some((root) => {
     const rel = path.relative(root, resolved);
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
