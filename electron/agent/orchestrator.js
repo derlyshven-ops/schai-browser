@@ -8,6 +8,7 @@ const {
   permissionPrompt,
   expandUserPath,
   assertAllowedPath,
+  assertReadablePath,
   hasPrBranches,
   summarizeToolResult,
   isReadOnlyToolCall,
@@ -477,7 +478,24 @@ function projectPromptBlock(project) {
   );
 }
 
-function ideContextBlock(ideContext) {
+async function localReadTarget(file, workspace) {
+  const requested = assertReadablePath(expandUserPath(file, workspace), workspace);
+  const path = assertReadablePath(await require('node:fs/promises').realpath(requested), workspace);
+  return { path, protected: isDangerousStep('read_file', { path: requested }) ||
+    isDangerousStep('read_file', { path }) };
+}
+
+async function previewTarget(file, workspace) {
+  if (!file) return null;
+  try {
+    const target = await localReadTarget(file, workspace);
+    return target.protected ? null : target.path;
+  } catch {
+    return null;
+  }
+}
+
+async function ideContextBlock(ideContext, workspace) {
   if (!ideContext?.tabs?.length) return '';
   const lines = ['[Открытые файлы в редакторе — можно read_document по path без повторного открытия]'];
   for (const tab of ideContext.tabs.slice(0, 8)) {
@@ -487,7 +505,7 @@ function ideContextBlock(ideContext) {
         ? `ssh:${tab.hostId || '?'}:${tab.path || ''}`
         : tab.path || tab.label || '';
     lines.push(`${mark}${loc}${tab.dirty ? ' (несохранён)' : ''}`);
-    if (tab.active && tab.preview) {
+    if (tab.active && tab.preview && (tab.root === 'ssh' || await previewTarget(tab.path, workspace))) {
       lines.push('--- содержимое активной вкладки (начало) ---');
       lines.push(String(tab.preview).slice(0, 6000));
     }
@@ -504,8 +522,14 @@ const OPEN_FILE_DEICTIC =
  * что «это» — про него. Текст читаем заранее, фото отдаём модели как изображение.
  */
 async function openFileContext(ctx) {
-  const f = ctx.ideContext?.viewer;
-  if (!f?.path) return '';
+  const viewer = ctx.ideContext?.viewer;
+  if (!viewer?.path) return '';
+  const path = await previewTarget(viewer.path, ctx.workspace);
+  if (!path) {
+    return 'Открытый файл: ' + JSON.stringify(viewer.path) +
+      '. Для чтения вызови read_document или соответствующий инструмент таблиц с этим путём.';
+  }
+  const f = { ...viewer, path };
   const docReader = require('./document-reader');
   const label = f.name || require('path').basename(String(f.path));
   const where = f.remotePath ? ` с SSH-сервера ${f.hostId || ''}: ${f.remotePath}` : '';
@@ -1663,16 +1687,32 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
   }
   // A short name or the current workbook can resolve to a protected local path.
-  if (step.tool.startsWith('sheet_')) {
+  const localRead = ['read_file', 'office_inspect'].includes(step.tool) ||
+    (step.tool === 'read_document' && !step.args.hostId);
+  const docRead = ['doc_overview', 'doc_find', 'doc_read'].includes(step.tool);
+  let protectedRead = false;
+  if (localRead || docRead || step.tool.startsWith('sheet_')) {
     try {
-      const { resolveFile } = require('./sheet-tools');
-      const ref = resolveFile(ctx.userDataPath, step.args.file || step.args.url || step.args.path,
-        file => assertAllowedPath(expandUserPath(file, ctx.workspace), ctx.workspace),
-        { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace });
-      const file = ref.local
-        ? assertAllowedPath(await require('node:fs/promises').realpath(ref.file), ctx.workspace)
-        : ref.file;
-      step = { ...step, args: { ...step.args, file } };
+      if (localRead || docRead) {
+        const requested = docRead
+          ? require('./docx-tools').resolveDocPath(ctx.userDataPath, step.args.file || step.args.path,
+            file => assertReadablePath(expandUserPath(file, ctx.workspace), ctx.workspace),
+            { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace })
+          : step.args.path;
+        const target = await localReadTarget(requested, ctx.workspace);
+        protectedRead = target.protected;
+        const field = docRead ? 'file' : 'path';
+        step = { ...step, args: { ...step.args, [field]: target.path } };
+      } else {
+        const { resolveFile } = require('./sheet-tools');
+        const ref = resolveFile(ctx.userDataPath, step.args.file || step.args.url || step.args.path,
+          file => assertAllowedPath(expandUserPath(file, ctx.workspace), ctx.workspace),
+          { viewer: ctx.ideContext?.viewer?.path, workspace: ctx.workspace });
+        const file = ref.local
+          ? assertAllowedPath(await require('node:fs/promises').realpath(ref.file), ctx.workspace)
+          : ref.file;
+        step = { ...step, args: { ...step.args, file } };
+      }
     } catch (error) {
       const summary = String(error.message || error);
       onEvent({ type: 'tool_result', tool: step.tool, ok: false, summary });
@@ -1680,9 +1720,6 @@ async function runToolStep({ step, ctx, onEvent }) {
     }
   }
   // Resolve workspace aliases before the dialog. A folder can appear while the user decides.
-  if (step.copyToClipboard) {
-    step = { ...step, args: { path: expandUserPath(step.args.path, ctx.workspace) } };
-  }
   if (step.tool === 'move_path' || step.tool === 'copy_path' || step.tool === 'delete_path') {
     const args = { ...step.args };
     const fields = step.tool === 'delete_path' ? ['path'] : ['source', 'destination'];
@@ -1728,7 +1765,7 @@ async function runToolStep({ step, ctx, onEvent }) {
   }
 
   // Чтение секретов спрашивает всегда, даже у инструментов «только чтение» (аудит 18.10.2026).
-  const secretRead = isSecretRead(step.tool, step.args);
+  const secretRead = protectedRead || isSecretRead(step.tool, step.args);
   const protectedSheet = step.tool.startsWith('sheet_') && isDangerousStep(step.tool, step.args);
   // Песочница (из Codex): команда без подтверждения пользователя идёт в sandbox-exec;
   // sandbox:false — только с явным «Разрешить», даже в «Авто».
@@ -1751,7 +1788,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     const prompt = secretRead
       ? {
           title: 'Агент хочет прочитать секретные данные',
-          detail: `${humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
+          detail: `${protectedRead ? step.args.file || step.args.path : humanToolLabel(step.tool, step.args)}\n\nЭто ключи, пароли или токены. Разрешайте, только если вы сами об этом просили.`,
         }
       : permissionPrompt(step.tool, step.args, diff);
     if (step.tool === 'sheet_tabs' && step.args.action === 'list') {
@@ -1772,7 +1809,7 @@ async function runToolStep({ step, ctx, onEvent }) {
     // Режим «Авто» (владелец, 15.10.2026): обычные команды и правки идут без вопросов,
     // опасное (удаление, sudo, ключи, системные папки, прод) спрашивает всегда.
     const approval = String(loadConfig(ctx.userDataPath).agentApproval || 'manual');
-    const dangerous = requireWinApproval || escalate || stdinUnsandboxed || isDangerousStep(step.tool, step.args);
+    const dangerous = requireWinApproval || escalate || stdinUnsandboxed || secretRead || isDangerousStep(step.tool, step.args);
     const autoPass = approval === 'auto' && !dangerous;
     const allowed = await askPermission(ctx.win, {
       ...prompt,
@@ -3100,7 +3137,7 @@ async function runApiAgent(ctx, selection) {
     ctx.toolProfile === 'system' ? projectPromptBlock(ctx.project) : '',
     agentsMd,
     ctx.toolProfile === 'system' && !ctx.planOnly ? memoryPromptBlock(ctx.userDataPath) : '',
-    !copyFile && ctx.toolProfile === 'system' && !ctx.planOnly ? ideContextBlock(ctx.ideContext) : '',
+    !copyFile && ctx.toolProfile === 'system' && !ctx.planOnly ? await ideContextBlock(ctx.ideContext, ctx.workspace) : '',
     openFileBlock,
     ctx.planOnly ? '' : attachmentsBlock((ctx.attachments || []).filter((a) => !(ctx.ideContext?.viewer?.path && a?.path === ctx.ideContext.viewer.path))),
     attachedVision.note,

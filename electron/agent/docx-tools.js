@@ -113,7 +113,7 @@ function runsMarkdown(pXml) {
 
 // ── загрузка, сохранение, старые форматы ─────────────────────────────────────────────────────
 
-async function resolveDoc(ud, file, expand, hints = {}, forWrite = false) {
+function resolveDocPath(ud, file, expand, hints = {}) {
   let raw = String(file || '').trim();
   if (!raw) {
     const v = hints.viewer && ANY_DOC.test(hints.viewer) ? hints.viewer : '';
@@ -130,6 +130,11 @@ async function resolveDoc(ud, file, expand, hints = {}, forWrite = false) {
   }
   if (!fs.existsSync(p)) throw new Error(`Документ не найден: ${p}`);
   if (!ANY_DOC.test(p)) throw new Error('Поддерживаются .docx, а также .doc, .rtf, .odt, .pages (через конвертацию в .docx)');
+  return p;
+}
+
+async function resolveDoc(ud, file, expand, hints = {}, forWrite = false) {
+  let p = resolveDocPath(ud, file, expand, hints);
   let note = '';
   if (!DOCX_EXT.test(p)) {
     const conv = require('./office-convert');
@@ -972,4 +977,4 @@ async function run(name, args = {}, ctx = {}, { expand } = {}) {
   throw new Error(`Неизвестный инструмент ${name}`);
 }
 
-module.exports = { run, WRITE_TOOLS, overview, toMarkdown, tablesOf };
+module.exports = { run, resolveDocPath, WRITE_TOOLS, overview, toMarkdown, tablesOf };

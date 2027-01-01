@@ -693,8 +693,39 @@ function pruneTranscript(messages) {
 function indexRequest(text) {
   if (!/(?:по|через)\s+индекс(?:у)?\s+кода|\bcodebase_search\b/iu.test(text)) return null;
   if (/не\s+(?:используй|использовать|ищи|искать|вызывай|вызывать)\s+(?:по\s+|через\s+)?(?:индекс|codebase_search)/iu.test(text)) return null;
-  const read = /(?:прочита|провер|свер|откро)[^.!?\n]{0,60}(?:файл|исходник|исходн[а-яё]*\s+код|реализац|тело\s+функции)|\bread_file\b|(?:объясни|опиши|разбери|расскажи|покажи)[^.!?\n]{0,60}(?:реализац|логику|работу|поведение)|как\s+(?:(?:он|она|оно|они|функция|метод|код)\s+)?(?:работает|устроен|реализован)|что\s+возвращает/iu.test(text);
+  const read = /(?:прочита|провер|свер|откро)[^.!?\n]{0,60}(?:файл|исходник|исходн[а-яё]*\s+код|реализац|тело\s+функции)|\bread_file\b/iu.test(text) ||
+    /(?:объясн|опиш|разбер|расскаж|поясн|проанализир|покажи)[^.!?\n]{0,60}(?:реализац|логику|работу|поведение)|как\s+(?:(?:он|она|оно|они|функция|метод|код)\s+)?(?:работает|устроен|реализован|вычисляется)|что\s+(?:(?:он|она|оно|они|функция|метод|код)\s+)?(?:дела[ею]т|возвраща[ею]т|вычисля[ею]т)/iu.test(text);
   return { read, cite: /(?:назови|укажи|покажи|напиши)[^.!?\n]{0,40}(?:путь|файл)/iu.test(text) };
+}
+
+function sourceCitations(text, files, workspace) {
+  const normalize = value => value.replaceAll('\\', '/');
+  const normalizedText = normalize(text.replaceAll('\\ ', ' ').replaceAll('%20', ' '));
+  const names = [...files].flatMap(file => {
+    const relative = path.relative(workspace, file);
+    return [file, relative, './' + relative];
+  })
+    .filter(Boolean).map(normalize).sort((a, b) => b.length - a.length);
+  const citations = [];
+  let rest = normalizedText;
+  // Match whole indexed paths before scanning for other names. A path may contain spaces.
+  for (const name of names) {
+    const literal = name.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+    const pattern = new RegExp('(?<![\\p{L}\\d_./:-])' + literal + '(?![\\p{L}\\d_/-]|\\.[\\p{L}\\d])', 'gu');
+    rest = rest.replace(pattern, match => {
+      citations.push(match);
+      return ' ';
+    });
+  }
+  // A slash on its own can be arithmetic. Keep checking other filenames, including bare names.
+  const basenames = new Set([...files].map(file => path.basename(file)));
+  const tokens = rest.match(/[\p{L}\d_./-]+/gu) || [];
+  for (const token of tokens.map(value => value.replace(/\.+$/u, ''))) {
+    if (token === '/') continue;
+    if (/^\.?\.?\/|\/[^/]+\//u.test(token) || /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|sql|sh|md|json|css|html|vue|svelte|swift|kt|ya?ml)$/iu.test(token) ||
+        basenames.has(token)) citations.push(token);
+  }
+  return citations;
 }
 
 function callKey(call) {
@@ -1012,10 +1043,7 @@ async function runAgentLoop(ctx, opts, deps) {
       }
       if (lookup) {
         const verified = [...indexedFiles].filter(file => !lookup.read || readFiles.has(file));
-        const citations = (finalText.match(/[\p{L}\d_./\\-]+/gu) || [])
-          .map(token => token.replace(/\.+$/u, ''))
-          .filter(token => /[/\\]/.test(token) || /\.(?:[cm]?[jt]sx?|py|go|rs|java|cs|cpp|c|h|rb|php|sql|sh|md|json|css|html|vue|svelte|swift|kt|ya?ml)$/iu.test(token) ||
-            [...indexedFiles].some(file => path.basename(file) === token));
+        const citations = sourceCitations(finalText, indexedFiles, ctx.workspace);
         const unsupported = citations.some(token => !verified.includes(localPath(token)));
         if (!verified.length || unsupported || (lookup.cite && !citations.length)) {
           const next = !indexedFiles.size ? 'codebase_search' : !verified.length ? 'read_file' : '';
@@ -1024,9 +1052,11 @@ async function runAgentLoop(ctx, opts, deps) {
           emit({ type: 'stream_clear' });
           if (!declined && !attempted && !indexReminder && round + 1 < maxRounds && (!next || defsByName.has(next))) {
             indexReminder = true;
+            const paths = verified.map(file => path.relative(ctx.workspace, file));
             messages.push({ role: 'user', content: next
               ? `Вызови ${next} сейчас. Для чтения используй путь из hits. Не описывай реализацию до чтения.`
-              : 'Укажи в ответе точный путь из подтверждённого результата инструмента.' });
+              : 'Укажи в ответе точный путь из списка ' + JSON.stringify(paths) +
+                '. Сохрани пробелы, без Markdown-ссылок и сокращений. Не добавляй другие пути.' });
             continue;
           }
           emit({ type: 'thinking_end' });

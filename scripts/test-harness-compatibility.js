@@ -617,6 +617,28 @@ test('video polls require an explicit final result and retain reported billing',
   }
 });
 
+test('a workbook alias cannot expose protected cells in the automatic viewer context', async context => {
+  const { openFileContext } = require('../electron/agent/orchestrator');
+  const { xlsxCreate } = require('../electron/agent/office-docs');
+  const workspace = await tempDirectory(context);
+  const folder = path.join(workspace, 'secrets');
+  await fs.mkdir(folder);
+  const file = path.join(folder, 'private.xlsx');
+  const alias = path.join(workspace, 'report.xlsx');
+  const marker = 'SYNTHETIC_CELL_759';
+  const book = xlsxCreate([{ name: 'Data', rows: [['Label'], [marker]] }]).toBuffer();
+  await fs.writeFile(file, book);
+  await fs.symlink(folder, path.join(workspace, 'linked'), 'junction');
+  const viewer = { path: path.join(workspace, 'linked', 'private.xlsx') };
+  const ctx = { workspace, userDataPath: workspace, ideContext: { viewer }, onEvent() {} };
+  const protectedContext = await openFileContext(ctx);
+  assert.ok(protectedContext.includes(viewer.path));
+  assert.ok(!protectedContext.includes(marker));
+  await fs.writeFile(alias, book);
+  viewer.path = alias;
+  assert.ok((await openFileContext(ctx)).includes(marker));
+});
+
 test('listing spreadsheet tabs is read-only and does not produce an edited file', async context => {
   const { executeTool, isReadOnlyToolCall } = require('../electron/agent/tools');
   const { xlsxCreate } = require('../electron/agent/office-docs');
